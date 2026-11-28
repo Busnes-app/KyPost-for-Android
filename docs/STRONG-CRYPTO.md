@@ -140,8 +140,9 @@ recovery-file importer; the server/browser recovery-file limit is owned there.
 The enrollment-key publication and every enrollment-state report carry
 `openpgp: ["v4", "v6", "rfc9980"]`; the key publication sends it beside its matching envelope
 suite. The server reads an omitted list as v4-only, and the account moves to v6 only once every
-enrolled device reports v6. Devices enrolled by earlier builds restate their state once, silently,
-on the next authenticated sync; no new enrollment is needed. This is a read-codec claim, never proof of durable enrollment. Classical sending
+enrolled device reports v6. Each app start restates the state once, silently, on the first
+authenticated sync: an older server accepts the list without storing it, so the device cannot
+know when it has landed. No new enrollment is needed. This is a read-codec claim, never proof of durable enrollment. Classical sending
 remains the default for a dual-active ring; v6 sending waits for P4's profile and split groups.
 A different stored ring still requires explicit recovery; this change does not loosen replacement
 safety. QR fingerprints carry all 40 or 64 hex digits.

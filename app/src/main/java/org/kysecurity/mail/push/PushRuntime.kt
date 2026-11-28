@@ -39,7 +39,7 @@ class PushGraph(context: Context) {
             }
         },
         ensurePeriodic = { PullScheduler.ensurePeriodic(appContext) },
-        refreshCapabilities = { org.kysecurity.mail.pgp.EnrollmentStateWorker.refreshCapabilities(appContext) },
+        refreshCapabilities = { org.kysecurity.mail.pgp.EnrollmentStateWorker.enqueue(appContext) },
     )
     val syncCoordinator = PushSyncCoordinator(
         repository = repository,

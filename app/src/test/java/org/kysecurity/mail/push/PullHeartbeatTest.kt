@@ -3,6 +3,9 @@ package org.kysecurity.mail.push
 import org.kysecurity.mail.testing.FakeCallFactory
 import org.kysecurity.mail.testing.response
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,7 +33,7 @@ class PullHeartbeatTest {
     private val threshold = PullSyncCoordinator.PUSH_QUIET_THRESHOLD_MS
     private val now = 10 * threshold
 
-    private class Harness(store: FakePushStore, now: Long, body: String) {
+    private class Harness(store: FakePushStore, now: Long, body: String, onRefresh: () -> Unit = {}) {
         val requests = AtomicInteger()
         val shown = mutableListOf<IncomingPush>()
         val armed = AtomicInteger()
@@ -45,7 +48,7 @@ class PullHeartbeatTest {
             ),
             notifier = { shown += it },
             ensurePeriodic = { armed.incrementAndGet() },
-            refreshCapabilities = { refreshed.incrementAndGet() },
+            refreshCapabilities = { refreshed.incrementAndGet(); onRefresh() },
             clock = { now },
         )
     }
@@ -141,7 +144,7 @@ class PullHeartbeatTest {
     }
 
     /** Devices enrolled before the client sent `openpgp` are v4-only on the server until they
-     *  restate it. The hook runs on every credentialed pull, push-healthy included, and never unpaired. */
+     *  restate it. The hook runs on a credentialed pull, push-healthy included, and never unpaired. */
     @Test
     fun credentialedPullRefreshesCapabilitiesEvenWhenPushIsHealthy() = runBlocking {
         val h = Harness(pushModeStore(lastPushAt = now), now, """{"deliveryMode":"push","cursor":0,"notifications":[]}""")
@@ -151,5 +154,38 @@ class PullHeartbeatTest {
         val unpaired = Harness(FakePushStore(), now, "{}")
         assertEquals(PullOutcome.NotPaired, unpaired.coordinator.pullOnce())
         assertEquals(0, unpaired.refreshed.get())
+    }
+
+    /** An old server answers `{"ok":true}` and drops `openpgp`, so that answer cannot count as
+     *  reported. Once per process (bounded), and again after a restart, once the server is upgraded. */
+    @Test
+    fun capabilitiesReachAServerUpgradedAfterTheFirstReport() = runBlocking {
+        var upgraded = false
+        var stored = listOf("v4")
+        val server = org.kysecurity.mail.pgp.EnrollmentClients(
+            callFactory = FakeCallFactory { req ->
+                val body = okio.Buffer().also { req.body!!.writeTo(it) }.readUtf8()
+                val sent = kotlinx.serialization.json.Json.parseToJsonElement(body)
+                    .jsonObject["openpgp"]!!.jsonArray.map { it.jsonPrimitive.content }
+                if (upgraded) stored = sent
+                response(req, """{"ok":true}""", 200)
+            },
+        )
+        val report = {
+            val r = runBlocking { server.reportState(pairing.serverUrl, "dev-1", "secret-1", org.kysecurity.mail.pgp.EnrollmentReport.Legacy) }
+            assertTrue(r is org.kysecurity.mail.pgp.EnrollmentCallResult.Ok)
+        }
+        val body = """{"deliveryMode":"push","cursor":0,"notifications":[]}"""
+
+        val before = Harness(pushModeStore(lastPushAt = now), now, body, report)
+        before.coordinator.pullOnce()
+        before.coordinator.pullOnce()
+        assertEquals(1, before.refreshed.get())
+        assertEquals(listOf("v4"), stored)
+
+        upgraded = true
+        val after = Harness(pushModeStore(lastPushAt = now), now, body, report)
+        after.coordinator.pullOnce()
+        assertEquals(listOf("v4", "v6", "rfc9980"), stored)
     }
 }

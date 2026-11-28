@@ -24,7 +24,7 @@ class PullSyncCoordinator(
     // which is exactly where a concurrency bug hides.
     private val notifier: (IncomingPush) -> Unit,
     private val ensurePeriodic: () -> Unit,
-    /** Runs once a device credential is in hand; restates this device's OpenPGP capabilities. */
+    /** Restates this device's OpenPGP capabilities; see [capabilitiesRestated]. */
     private val refreshCapabilities: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -38,6 +38,11 @@ class PullSyncCoordinator(
      *  by `messageId`; the system notification manager is handed each payload regardless, so the
      *  user simply sees every message twice. */
     private val pullGate = Mutex()
+
+    /** Once per process, never persisted. The server answers `{"ok":true}` whether or not it stored
+     *  `openpgp` (old servers ignore it), and no device-credential read returns the stored list, so
+     *  nothing confirms the report. A server upgraded since the last start gets it on the next. */
+    private val capabilitiesRestated = java.util.concurrent.atomic.AtomicBoolean()
 
     /** Fire-and-forget pull, used on app foreground and after pairing. */
     fun pullNowAsync() {
@@ -59,7 +64,7 @@ class PullSyncCoordinator(
 
         // Armed in both modes: the worker is the heartbeat, and pullOnce decides whether to poll.
         ensurePeriodic()
-        refreshCapabilities()
+        if (capabilitiesRestated.compareAndSet(false, true)) refreshCapabilities()
         val now = clock()
         val heartbeat = state.deliveryMode == DeliveryMode.PUSH
         if (heartbeat && now - pushQuietSince(state) < PUSH_QUIET_THRESHOLD_MS) return PullOutcome.PushHealthy
