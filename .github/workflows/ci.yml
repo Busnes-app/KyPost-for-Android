@@ -9,6 +9,9 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue tests each PR on top of the queue before it merges.
+  merge_group:
+    types: [checks_requested]
   # Manual trigger. Present because this workflow could not be made to fire on its own
   # events when it first landed — push and pull_request both produced no run at all,
   # in a repository where no user-defined workflow had ever run (`.github` was
