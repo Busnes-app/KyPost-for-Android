@@ -661,13 +661,8 @@ jobs:
     name: ci-instrumented
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: instrumented
+    needs: [unit, release-build, instrumented, play-release, fdroid-release]
     if: (always()) && github.event.pull_request.draft != true
     steps:
-      # Every leg, including 36, which is no longer advisory — see the matrix comment. If this
-      # goes red on 36 again, read the keyguard dump the emulator step prints before assuming the
-      # app; that is the failure mode it was silent about for four runs.
-      - name: require every required emulator leg
-        run: |
-          echo "ci-emulator matrix result (Play on 31/34/36 and Fdroid on 34, all required): ${{ needs.instrumented.result }}"
-          test "${{ needs.instrumented.result }}" = "success"
+      - name: Require every CI job to succeed
+        run: test "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}" = true
