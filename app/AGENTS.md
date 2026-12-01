@@ -107,8 +107,17 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   consumed once: `InboxActivity` strips the extras from its Intent and ignores them on a recreate,
   or a rotation reopens the message and resets the folder.
 - Avoid hardcoded secrets in committed files.
+- Display names come from the vendored ky-ui config in `/brand` (refresh per `brand/README.md`).
+  A string that names a product goes in `src/main/brand-strings.xml` with a `{kypost}`-style token,
+  never a typed name; `BrandStrings` in `build.gradle.kts` renders it per variant, `{channel}` being
+  the flavor's label suffix. Kotlin text with no Context uses `BuildConfig.BRAND_*`. `app_name`
+  (full name) is the application label; `launcher_label` ("Mail") labels only `MainActivity`.
+  `BrandTest` keeps old names out of resources, Kotlin literals and the store listing;
+  `StaysKyTest` pins the identifiers that stay Ky (ids, contacts account, channel ids, keystore
+  aliases, `kypost://`, PRODID). New encrypted mail uses `OUTER_PLACEHOLDER_SUBJECT`; anything that
+  recognises it calls `isOuterPlaceholderSubject`, which also accepts the pre-rename subject.
 - For user-visible behavior changes, update this file or a closer child AGENTS.md.
-- Settings ends with a Support KyPost action. The `play` flavor opens `TipActivity`, which sells
+- Settings ends with a Support action (`settings_support`). The `play` flavor opens `TipActivity`, which sells
   and consumes the Play Console one-time product `1offtips` and subscription product
   `monthlycoffee`; `github` and `fdroid` open
   `https://buymeacoffee.com/yoshiofthewire` and must not package Play Billing.
@@ -118,7 +127,7 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   displayed as active instead of being offered again, and link to Google Play for management or
   cancellation. Never render purchase options until both INAPP and SUBS ownership queries succeed.
 - Settings links to the canonical KyPost privacy policy at
-  `https://busnes.app/privacy.html`, immediately before the final Support KyPost action.
+  `https://busnes.app/privacy.html`, immediately before the final Support action.
 - Contact autocomplete (docs/ContactAutocomplete.md): `ComposeActivity`'s TO/CC/BCC fields are
   `RecipientInputView`s backed by `ContactDao.search` (name/email substring match, debounced
   150ms, top 5 shown). The address-book icon on the TO row opens `AddressBookSheet`

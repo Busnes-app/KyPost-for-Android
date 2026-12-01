@@ -17,7 +17,7 @@ import org.kysecurity.mail.mail.MailRepository
 import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.mail.ScheduledSend
 import org.kysecurity.mail.mail.userFacingMessage
-import org.kysecurity.mail.pgp.OUTER_PLACEHOLDER_SUBJECT
+import org.kysecurity.mail.pgp.isOuterPlaceholderSubject
 import org.kysecurity.mail.security.LockedActivity
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -108,7 +108,7 @@ class ScheduledActivity : LockedActivity() {
 
     private fun describe(send: ScheduledSend): String {
         // An encrypted message's real subject is inside the ciphertext.
-        val subject = send.subject.takeUnless { it.isBlank() || it == OUTER_PLACEHOLDER_SUBJECT }
+        val subject = send.subject.takeUnless { it.isBlank() || isOuterPlaceholderSubject(it) }
             ?: getString(R.string.scheduled_no_subject)
         val state = getString(statusLabel(send.status)) + send.reason.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
         return listOf(subject, send.to.joinToString(", "), sendTime(send), state).filter { it.isNotBlank() }.joinToString("\n")

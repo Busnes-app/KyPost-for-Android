@@ -119,9 +119,11 @@
             android:exported="false"
             android:launchMode="singleTop" />
 
+        <!-- The launcher shows this label under the icon; everything else shows app_name. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:label="@string/launcher_label"
             android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

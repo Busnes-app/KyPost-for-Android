@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.kysecurity.mail.BuildConfig
 
 /** `POST /api/calendar/rsvp` body (KyPost-Server docs/NATIVE-RSVP.md). Never carries the ics:
  *  the server reads the invitation from the message itself. Always the series master. */
@@ -25,8 +26,8 @@ sealed interface CalendarAnswer {
     data class Failed(val message: String) : CalendarAnswer
 }
 
-internal const val KYCALENDAR_UNREACHABLE = "KyCalendar could not be reached; try again."
-internal const val KYCALENDAR_NOT_CONFIRMED = "KyCalendar did not confirm the answer; try again."
+internal const val KYCALENDAR_UNREACHABLE = "${BuildConfig.BRAND_CALENDAR_NAME} could not be reached; try again."
+internal const val KYCALENDAR_NOT_CONFIRMED = "${BuildConfig.BRAND_CALENDAR_NAME} did not confirm the answer; try again."
 private const val MAX_ERROR_CHARS = 200
 
 /** Maps one `/api/calendar/rsvp` response. [body] is server text and is never logged. */

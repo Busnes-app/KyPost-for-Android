@@ -20,7 +20,7 @@ import java.io.File
  *  and both are one edit away from silently reverting to three identical "KyPost" rows:
  *
  *   1. the exported forwarder declares no `android:label`, so it inherits the application's; and
- *   2. each flavor's `app_name` is distinct.
+ *   2. each flavor's `app_name` is distinct (its channel suffix).
  *
  *  Neither would fail a build. Hence this test. */
 class PairingChooserIsLegibleTest {
@@ -28,11 +28,6 @@ class PairingChooserIsLegibleTest {
     private fun repoFile(path: String): File =
         listOf(File(path), File("app/$path")).firstOrNull { it.exists() }
             ?: error("Could not locate $path from ${File(".").absolutePath}")
-
-    private fun appName(stringsPath: String): String? {
-        val text = repoFile(stringsPath).readText()
-        return APP_NAME.find(text)?.groupValues?.get(1)
-    }
 
     /** `ResolveInfo.loadLabel()` prefers the ACTIVITY's label and only falls back to the
      *  application's. A label here — even a well-meaning "Pair device" — would be identical
@@ -50,41 +45,37 @@ class PairingChooserIsLegibleTest {
         )
     }
 
-    /** The application label is what the forwarder inherits, so it has to be a resource that a
-     *  flavor can override rather than a literal. */
+    /** The application label is what the forwarder inherits, so it has to be the resource each
+     *  channel renders with its own suffix rather than a literal. */
     @Test
     fun theApplicationLabelIsTheOverridableResource() {
         val manifest = repoFile("src/main/AndroidManifest.xml").readText()
 
         assertTrue(
             "<application> must carry android:label=\"@string/app_name\" — that is the string " +
-                "each flavor overrides to make the chooser legible.",
+                "each channel renders with its suffix to make the chooser legible.",
             manifest.contains("""android:label="@string/app_name""""),
         )
     }
 
-    /** play deliberately has no override and keeps the plain name; the other two must differ from
-     *  it and from each other, or the chooser names two channels the same thing. */
+    /** app_name is the brand name plus the channel's suffix (BrandStrings in app/build.gradle.kts).
+     *  play keeps the plain name; the other two must differ from it and from each other, or the
+     *  chooser names two channels the same thing. BrandLabelsTest checks the installed labels. */
     @Test
     fun everyChannelHasItsOwnNameInTheChooser() {
-        val play = appName("src/main/res/values/strings.xml")
-        val github = appName("src/github/res/values/strings.xml")
-        val fdroid = appName("src/fdroid/res/values/strings.xml")
+        val template = repoFile("src/main/brand-strings.xml").readText()
+        assertEquals("{kypost}{channel}", APP_NAME.find(template)?.groupValues?.get(1))
 
-        val names = listOf("play" to play, "github" to github, "fdroid" to fdroid)
-        names.forEach { (flavor, name) ->
-            requireNotNull(name) { "$flavor has no app_name; the chooser would fall back to another channel's." }
-        }
-
-        assertEquals(
-            "Two channels share a chooser label: $names",
-            3,
-            names.mapNotNull { it.second }.toSet().size,
-        )
+        val line = repoFile("build.gradle.kts").readLines().single { it.startsWith("val channelLabelSuffix = ") }
+        val suffixes = SUFFIX.findAll(line).associate { it.groupValues[1] to it.groupValues[2] }
+        assertEquals(setOf("play", "github", "fdroid"), suffixes.keys)
+        assertEquals("", suffixes["play"])
+        assertEquals("Two channels share a chooser label: $suffixes", 3, suffixes.values.toSet().size)
     }
 
     private companion object {
-        val APP_NAME = Regex("""<string name="app_name">([^<]*)</string>""")
+        val APP_NAME = Regex("""<string name="app_name"[^>]*>([^<]*)</string>""")
+        val SUFFIX = Regex(""""(\w+)" to "([^"]*)"""")
         val ACTIVITY_BLOCK = Regex("""<activity[^>]*PushPairingLinkActivity.*?</activity>""", RegexOption.DOT_MATCHES_ALL)
         val LABEL = Regex("""android:label\s*=""")
     }

@@ -7,6 +7,15 @@
   rechecked, so it stayed through pull-to-refresh and the daily resync. Both now ask the server
   which of those messages are still there (KyPost-Server `present=`); an older server is left as
   it was. No migration.
+- The app is now Zentri.me Mail: the full name in Settings, About, prompts, notifications and the
+  contacts account label, and "Mail" under the launcher icon (the GitHub and F-Droid builds keep
+  their "(GitHub)"/"(F-Droid)" suffix on both). Other products appear under their Zentri.me names
+  (Zentri.me Account, Auth, Calendar). Names are read from the vendored ky-ui brand config in
+  `brand/`. The existing notification channel is renamed in place, keeping its settings. New
+  client-encrypted mail has the outer subject "[Encrypted] Email sent by Zentri.me Mail"; mail
+  with the old "[Encrypted] Email Sent by KyPost" is still recognised. Package IDs, the contacts
+  account, channel IDs, keystore aliases and the `kypost://` link are unchanged, so no data,
+  account, key or pairing migration.
 
 - Report this device's OpenPGP v6 support on every enrollment-state write. Earlier builds left
   each Android device marked v4-only, which kept its account from moving to v6. Devices enrolled

@@ -1,1 +1,1 @@
-Email client for a self-hosted KyPost server
+Email client for Zentri.me Mail and self-hosted KyPost servers

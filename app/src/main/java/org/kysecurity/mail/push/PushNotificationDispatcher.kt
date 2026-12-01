@@ -77,11 +77,14 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         pruneLegacyChannels(manager)
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val name = context.getString(R.string.brand_name)
+        if (manager.getNotificationChannel(CHANNEL_ID)?.name == name) return
 
+        // On an existing id this updates only the name and description: an upgrade renames the
+        // channel in place and keeps the user's settings for it.
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "KyPost",
+            name,
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
             description = "Push notifications for labeled email events"

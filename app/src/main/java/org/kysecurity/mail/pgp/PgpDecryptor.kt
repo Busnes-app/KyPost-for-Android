@@ -18,6 +18,7 @@ import org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider
 import org.bouncycastle.openpgp.operator.bc.BcPublicKeyDataDecryptorFactory
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import org.kysecurity.mail.BuildConfig
 
 internal const val MAX_DECRYPTED_PLAINTEXT_BYTES = org.kysecurity.mail.MemoryBudget.PGP_PLAINTEXT_BYTES
 
@@ -68,8 +69,8 @@ internal sealed class DecryptResult {
 
 /** Bc* operators, never Jce*: Android's stripped "BC" JCE provider makes the Jce path differ. */
 internal object PgpDecryptor {
-    internal const val REFUSED_CIPHER = "this message uses a cipher KyPost refuses"
-    internal const val REFUSED_KEY = "this message is encrypted to a key below KyPost's strength requirement"
+    internal const val REFUSED_CIPHER = "this message uses a cipher ${BuildConfig.BRAND_NAME} refuses"
+    internal const val REFUSED_KEY = "this message is encrypted to a key below ${BuildConfig.BRAND_NAME}'s strength requirement"
 
     fun decrypt(
         /** The enrolled key as a [CharArray], never a `String`: [EnrollmentSession] holds it in a

@@ -74,7 +74,7 @@ class KyIdentitySignOnClientTest {
     @Test
     fun signOn_refusalTextIsSanitised() = runBlocking {
         suspend fun at(body: String) = (KyIdentitySignOnClient(FakeCallFactory { req -> response(req, body, 403) }).signOn(server, origin, "t", keys) as PairingParseResult.Error).reason
-        assertEquals("KyIdentity sign-in was refused", at("<html><body>Blocked by WAF</body></html>"))
+        assertEquals("Zentri.me Account sign-in was refused", at("<html><body>Blocked by WAF</body></html>"))
         val long = "Access denied: this token was already used." + "x".repeat(300) + "\n" + "y".repeat(10 * 1024)
         val msg = at(long)
         assertTrue(msg.length <= 200)
@@ -92,7 +92,7 @@ class KyIdentitySignOnClientTest {
     @Test
     fun config_404_meansNoSignOn() = runBlocking {
         val r = KyIdentitySignOnClient(FakeCallFactory { req -> response(req, "", 404) }).config(server) as SignOnConfigResult.Unavailable
-        assertEquals("This server does not use KyIdentity sign-in", r.reason)
+        assertEquals("This server does not use Zentri.me Account sign-in", r.reason)
     }
 
     @Test
