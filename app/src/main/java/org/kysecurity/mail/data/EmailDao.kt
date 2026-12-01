@@ -52,6 +52,15 @@ interface EmailDao {
     @Query("UPDATE emails SET inWindow = 0 WHERE folder = :folder AND messageId IN (:ids)")
     fun markAgedOut(folder: String, ids: List<String>)
 
+    /** Rows below the window: no delta or snapshot speaks for these. */
+    @Query("SELECT messageId FROM emails WHERE folder = :folder AND inWindow = 0")
+    fun getOlderIds(folder: String): List<String>
+
+    /** Below-window rows only: a window row is the window's to reconcile, and a woken snooze can
+     *  return to it under the same id. */
+    @Query("DELETE FROM emails WHERE folder = :folder AND inWindow = 0 AND messageId IN (:ids)")
+    fun deleteOlder(folder: String, ids: List<String>)
+
     /** `atUtc` is RFC 3339 UTC from the relay, so text order is time order. */
     @Query("UPDATE emails SET inWindow = 0 WHERE folder = :folder AND atUtc < :oldest AND messageId NOT IN (:keepIds)")
     fun markAgedOutBefore(folder: String, oldest: String, keepIds: List<String>)

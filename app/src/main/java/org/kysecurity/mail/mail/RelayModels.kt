@@ -93,6 +93,10 @@ data class RelayInboxResponseDto(
     val nextBefore: String? = null,
 )
 
+/** `GET /api/inbox?present=`. Null when absent: an older server answered with its listing instead. */
+@Serializable
+data class RelayPresentResponseDto(val present: List<String>? = null)
+
 @Serializable
 data class RelaySearchResponseDto(val results: List<RelayEmailDto> = emptyList())
 

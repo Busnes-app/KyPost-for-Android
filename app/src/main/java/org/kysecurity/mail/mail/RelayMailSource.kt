@@ -152,6 +152,25 @@ class RelayMailSource(
         }
     }
 
+    override fun presentIn(mailbox: String, ids: List<String>): MailOutcome<Set<String>?> {
+        val pairing = pairingProvider() ?: return MailOutcome.Unauthorized("Device is not paired")
+        val base = baseUrl(pairing, "/api/inbox") ?: return MailOutcome.BadRequest("Server URL is not valid")
+        val url = base.newBuilder()
+            .addQueryParameter("mailbox", mailbox)
+            .addQueryParameter("present", ids.joinToString(","))
+            // A server without present= answers with its listing instead: keep that one bodiless row.
+            .addQueryParameter("limit", "1")
+            .addQueryParameter("bodies", "0")
+            .build()
+        val request = Request.Builder().url(url).get().authed(pairing).build()
+        return execute(request) { code, body ->
+            if (code != 200) return@execute mapErrorCode(code, body)
+            val parsed = runCatching { json.decodeFromString<RelayPresentResponseDto>(body) }.getOrNull()
+                ?: return@execute MailOutcome.UpstreamFailure("Malformed presence response")
+            MailOutcome.Success(parsed.present?.toSet())
+        }
+    }
+
     /** since=0 when forced (explicitly, or the daily self-heal cadence is due), or no cursor is
      *  persisted yet (fresh pairing) — otherwise the persisted cursor (docs/Mobile_Mail_Relay.md Part 5). */
     private fun sinceValue(subscriberId: String, folder: String, forceFullResync: Boolean): String {

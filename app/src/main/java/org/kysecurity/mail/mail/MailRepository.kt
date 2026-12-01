@@ -54,10 +54,13 @@ class MailRepository(
         return emails to unread
     }
 
-    /** [forceFullResync] asks for since=0; the daily self-heal runs regardless of this flag. */
+    /** [forceFullResync] asks for since=0; the daily self-heal runs regardless of this flag. Either
+     *  one also checks the mail held below the window, see [dropGoneOlderMail]. */
     fun refreshFolder(folder: String, forceFullResync: Boolean = false): MailOutcome<MailFetchResult> {
         val session = ProcessState.generation()
         val startedAt = pending.removalMark()
+        val heal = forceFullResync ||
+            relaySource.currentAccount()?.let { cursorProvider.shouldForceFullResync(it.subscriberId, folder) } == true
         val outcome = relaySource.fetchInbox(folder, WINDOW_LIMIT, forceFullResync)
         if (outcome !is MailOutcome.Success) return outcome
         val result = outcome.value
@@ -79,7 +82,23 @@ class MailRepository(
         // An ended session's checkpoint would skip, for the next account, mail it never stored.
         if (!written || !ProcessState.isCurrent(session)) return MailOutcome.Unauthorized(SESSION_ENDED)
         commitCheckpoint(folder, result.checkpoint)
+        if (heal) dropGoneOlderMail(folder, session)
         return outcome
+    }
+
+    /** Rows below the window (paged in, or aged out) are in no delta or snapshot, so mail deleted
+     *  or moved on another client stayed here for good. A heal asks the server which are still
+     *  there and drops the rest. Best effort: a failure, or a server that cannot tell, keeps them. */
+    private fun dropGoneOlderMail(folder: String, session: Long) {
+        try {
+            for (batch in emailDao.getOlderIds(folder).chunked(PRESENT_BATCH)) {
+                val present = (relaySource.presentIn(folder, batch) as? MailOutcome.Success)?.value ?: return
+                val gone = batch.filterNot { it in present }
+                if (gone.isNotEmpty() && !writeIfCurrent(session) { emailDao.deleteOlder(folder, gone) }) return
+            }
+        } catch (_: RuntimeException) {
+            // Room I/O; the refresh itself already landed, and the next heal retries.
+        }
     }
 
     /** Runs [write] in one Room transaction under the removal lock, only while [session] is current.
@@ -583,6 +602,9 @@ internal fun reconcileOlderMail(emailDao: EmailDao, folder: String, mode: String
 /** One window size for every request: the relay keeps a cursor per `limit`, and a cursor sent
  *  with another limit is one that window never issued. */
 internal const val WINDOW_LIMIT = 50
+
+/** Ids per `present=` request: well under the server's 500, and a short URL. */
+private const val PRESENT_BATCH = 100
 
 /** ponytail: overflow paging stops after this many pages and commits the cursor anyway, leaving
  *  anything older unlisted. Upgrade path: persist the paging frontier and resume from it. */

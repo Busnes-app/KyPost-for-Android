@@ -22,6 +22,9 @@ private class FakeEmailDao : EmailDao {
     /** Throws on the next write, to stand in for "Room failed / storage filled / process died". */
     var failNextWrite = false
 
+    /** Fails [deleteOlder] only, so the refresh's own write still lands. */
+    var failDeleteOlder = false
+
     /** Throws on the next folder read, once. */
     var failNextFolderRead = false
 
@@ -76,6 +79,13 @@ private class FakeEmailDao : EmailDao {
     override fun markAgedOutBefore(folder: String, oldest: String, keepIds: List<String>) {
         rows.values.filter { it.folder == folder && (it.atUtc ?: return@filter false) < oldest && it.messageId !in keepIds }
             .forEach { rows[key(it.messageId, it.folder)] = it.copy(inWindow = false) }
+    }
+    override fun getOlderIds(folder: String): List<String> =
+        rows.values.filter { it.folder == folder && !it.inWindow }.map { it.messageId }
+    override fun deleteOlder(folder: String, ids: List<String>) {
+        if (failNextWrite || failDeleteOlder) throw IllegalStateException("simulated Room failure")
+        rows.values.filter { it.folder == folder && !it.inWindow && it.messageId in ids }
+            .forEach { rows.remove(key(it.messageId, it.folder)) }
     }
     override fun markAgedOut(folder: String, ids: List<String>) {
         ids.forEach { id -> rows[key(id, folder)]?.let { rows[key(id, folder)] = it.copy(inWindow = false) } }
@@ -154,6 +164,16 @@ private class FakeMailSource(
         return fetchOutcome
     }
 
+    /** Ids still on the server; null answers "cannot tell" (an older server). */
+    var serverHolds: Set<String>? = null
+    var presentFailure: MailOutcome<Nothing>? = null
+    val presentAsks = mutableListOf<List<String>>()
+
+    override fun presentIn(mailbox: String, ids: List<String>): MailOutcome<Set<String>?> {
+        presentAsks += ids
+        return presentFailure ?: MailOutcome.Success(serverHolds?.let { held -> ids.filter { it in held }.toSet() })
+    }
+
     override fun fetchOlder(mailbox: String, limit: Int, before: String): MailOutcome<MailPage> {
         limits += limit
         befores += before
@@ -178,7 +198,8 @@ private class FakeMailSource(
         return actionOutcome
     }
 
-    override fun currentAccount(): MailAccount? = null
+    var account: MailAccount? = null
+    override fun currentAccount(): MailAccount? = account
     override fun listFolders(parent: String?) = unsupported()
     override fun listScheduled() = unsupported()
     override fun cancelScheduled(id: String) = unsupported()
@@ -221,7 +242,8 @@ private class FakeCursorProvider : MailCursorProvider {
         saved += Triple(subscriberId, folder, cursor)
     }
 
-    override fun shouldForceFullResync(subscriberId: String, folder: String) = false
+    var due = false
+    override fun shouldForceFullResync(subscriberId: String, folder: String) = due
 
     override fun recordFullResync(subscriberId: String, folder: String) {
         fullResyncs += subscriberId to folder
@@ -277,6 +299,100 @@ class MailRepositoryTest {
         assertEquals(setOf("INBOX" to "kept"), dao.rows.keys)
         assertTrue(cursors.saved.isEmpty())
         assertTrue(cursors.fullResyncs.isEmpty())
+    }
+
+    /** The owner's report (1 Dec): mail deleted or archived on the web stayed on the phone through
+     *  pull-to-refresh and the daily self-heal. It was mail below the 50-row window — paged in, or
+     *  pushed out by newer mail — which no delta or snapshot speaks for. */
+    private fun heldBelowTheWindow(): FakeEmailDao = FakeEmailDao().apply {
+        put(row("w1", "INBOX"))
+        put(row("o1", "INBOX").copy(inWindow = false))
+        put(row("o2", "INBOX").copy(inWindow = false))
+        put(row("o1", "Archive").copy(inWindow = false))
+    }
+
+    private val snapshotOfW1 = MailOutcome.Success(
+        MailFetchResult(tabs = emptyList(), messages = listOf(email("w1")), isDelta = false, isFullWindow = true),
+    )
+
+    @Test
+    fun snapshot_alone_keepsMailBelowTheWindow() {
+        val dao = heldBelowTheWindow()
+
+        reconcileFetchResult(dao, "INBOX", "relay", snapshotOfW1.value)
+
+        assertTrue("a snapshot cannot speak for o1", ("INBOX" to "o1") in dao.rows.keys)
+    }
+
+    @Test
+    fun pullToRefresh_dropsMailBelowTheWindowTheServerNoLongerHolds() {
+        val dao = heldBelowTheWindow()
+        val source = FakeMailSource(fetchOutcome = snapshotOfW1).apply { serverHolds = setOf("o2") }
+
+        repository(dao, source).refreshFolder("INBOX", forceFullResync = true)
+
+        assertEquals(listOf(listOf("o1", "o2")), source.presentAsks)
+        assertEquals(setOf("INBOX" to "w1", "INBOX" to "o2", "Archive" to "o1"), dao.rows.keys)
+        assertEquals(2, repository(dao, source).unreadCounts()["INBOX"])
+        assertEquals(listOf("w1", "o2"), repository(dao, source).cachedEmails("INBOX").map { it.id })
+    }
+
+    @Test
+    fun dailySelfHeal_checksMailBelowTheWindowToo() {
+        val dao = heldBelowTheWindow()
+        val source = FakeMailSource(fetchOutcome = snapshotOfW1).apply {
+            serverHolds = setOf("o2")
+            account = MailAccount("sub-1", "https://relay.example.com")
+        }
+        val cursors = FakeCursorProvider().apply { due = true }
+
+        repository(dao, source, cursors).refreshFolder("INBOX")
+
+        assertTrue(("INBOX" to "o1") !in dao.rows.keys)
+    }
+
+    @Test
+    fun ordinaryPoll_neverAsks() {
+        val dao = heldBelowTheWindow()
+        val source = FakeMailSource(fetchOutcome = snapshotOfW1).apply {
+            serverHolds = emptySet()
+            account = MailAccount("sub-1", "https://relay.example.com")
+        }
+
+        repository(dao, source).refreshFolder("INBOX")
+
+        assertTrue(source.presentAsks.isEmpty())
+        assertEquals(4, dao.rows.size)
+    }
+
+    /** An older server, a failed request or a failed write: the rows stay for the next heal. */
+    @Test
+    fun heal_keepsMailWhenTheServerCannotTell() {
+        for (setup in listOf<FakeMailSource.(FakeEmailDao) -> Unit>(
+            { serverHolds = null },
+            { presentFailure = MailOutcome.UpstreamFailure("offline") },
+            { dao -> serverHolds = emptySet(); dao.failDeleteOlder = true },
+        )) {
+            val dao = heldBelowTheWindow()
+            val source = FakeMailSource(fetchOutcome = snapshotOfW1).apply { setup(dao) }
+
+            val outcome = repository(dao, source).refreshFolder("INBOX", forceFullResync = true)
+
+            assertTrue(outcome is MailOutcome.Success)
+            assertEquals(setOf("INBOX" to "w1", "INBOX" to "o1", "INBOX" to "o2", "Archive" to "o1"), dao.rows.keys)
+        }
+    }
+
+    @Test
+    fun heal_asksInBatchesTheServerAccepts() {
+        val dao = FakeEmailDao()
+        repeat(250) { dao.put(row("o$it", "INBOX").copy(inWindow = false)) }
+        val source = FakeMailSource(fetchOutcome = snapshotOfW1).apply { serverHolds = emptySet() }
+
+        repository(dao, source).refreshFolder("INBOX", forceFullResync = true)
+
+        assertEquals(listOf(100, 100, 50), source.presentAsks.map { it.size })
+        assertEquals(setOf("INBOX" to "w1"), dao.rows.keys)
     }
 
     @Test

@@ -1568,6 +1568,32 @@ class RelayMailSourceTest {
     }
 
     @Test
+    fun presentIn_asksWhichIdsRemainAndReadsTheAnswer() {
+        val (source, calls) = sourceAnswering("""{"present": ["4", "n1:g:6"]}""", cursor = "c-9")
+
+        val present = (source.presentIn("Archive", listOf("4", "5", "n1:g:6")) as MailOutcome.Success).value
+
+        val url = calls.requests.single().url
+        assertEquals("/api/inbox", url.encodedPath)
+        assertEquals("4,5,n1:g:6", url.queryParameter("present"))
+        assertEquals("Archive", url.queryParameter("mailbox"))
+        assertEquals("1", url.queryParameter("limit"))
+        assertEquals("0", url.queryParameter("bodies"))
+        assertNull("a presence check never sends or moves the cursor", url.queryParameter("since"))
+        assertEquals(setOf("4", "n1:g:6"), present)
+    }
+
+    /** An older server ignores present= and lists its window: that is "cannot tell", not "none". */
+    @Test
+    fun presentIn_serverWithoutItCannotTell() {
+        val (source, _) = sourceAnswering(
+            """{"tabs": ["Uncategorized"], "byTab": {"Uncategorized": [{"messageId": "9", "subject": "S"}]}}""",
+        )
+
+        assertNull((source.presentIn("INBOX", listOf("4")) as MailOutcome.Success).value)
+    }
+
+    @Test
     fun deltaPoll_parsesAgedOutAndOverflow() {
         val (source, _) = sourceAnswering(
             """{"tabs": [], "byTab": {}, "cursor": "c2", "delta": true, "removed": ["r1"], "agedOut": ["a1"], "hasMore": true, "nextBefore": "77"}""",

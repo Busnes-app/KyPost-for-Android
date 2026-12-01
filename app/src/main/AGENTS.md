@@ -209,7 +209,10 @@ Owns production Android app code and resources.
   `agedOut` — and snapshots prune only `inWindow` rows, so the daily since=0 resync never drops
   paged-in mail. A snapshot first takes absent rows dated before its oldest row out of the window
   (they aged out unreported, e.g. under a forgotten cursor); it prunes only absent rows inside its
-  date range. `removed` still deletes any row. A page row is metadata only, so a held row keeps
+  date range. `removed` still deletes any row. Nothing else speaks for below-window rows, so
+  pull-to-refresh and the daily self-heal ask `present=` (batches of 100) which still exist and
+  drop the rest (`MailRepository.dropGoneOlderMail`); a server without it cannot tell, and the
+  rows stay. A page row is metadata only, so a held row keeps
   its body and PGP/attachment flags and takes only status and labels. A body opened on an
   out-of-window row is never cached: a paged row has no `pgpEncrypted`, which is what
   `clearServerDecryptedBodies` keys on at enrollment. A delta with `hasMore`
