@@ -286,6 +286,10 @@ interface MailSource {
     fun fetchInbox(mailbox: String, limit: Int, forceFullResync: Boolean = false): MailOutcome<MailFetchResult>
     /** Mail older than [before], a list-row id. Metadata only; never moves the cursor. */
     fun fetchOlder(mailbox: String, limit: Int, before: String): MailOutcome<MailPage>
+
+    /** Which of [ids] are still in [mailbox]; null when the server cannot tell (before
+     *  KyPost-Server's `present=`). */
+    fun presentIn(mailbox: String, ids: List<String>): MailOutcome<Set<String>?> = MailOutcome.Success(null)
     fun listFolders(parent: String?): MailOutcome<FolderListResult>
 
     /** Server-side search of one [mailbox]; rows carry no body, like the inbox. */

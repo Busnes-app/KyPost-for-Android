@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Drop mail deleted or moved on another client from the older mail this device holds. Mail below
+  the 50-message sync window (loaded by scrolling, or pushed out by newer mail) was never
+  rechecked, so it stayed through pull-to-refresh and the daily resync. Both now ask the server
+  which of those messages are still there (KyPost-Server `present=`); an older server is left as
+  it was. No migration.
+
 - Report this device's OpenPGP v6 support on every enrollment-state write. Earlier builds left
   each Android device marked v4-only, which kept its account from moving to v6. Devices enrolled
   by those builds restate it silently on their first sync after each app start, since an older

@@ -57,6 +57,29 @@ class EmailDaoFolderScopeTest {
         assertEquals(listOf("woken", "new", "old"), dao.getByFolder("INBOX").map { it.messageId })
     }
 
+    /** The presence check sees and drops only this folder's below-window rows; window rows are
+     *  the window's to reconcile. */
+    @Test
+    fun olderRowsAreFolderAndWindowScoped() {
+        dao.upsertAll(
+            listOf(
+                row("1", "INBOX", null).copy(inWindow = false),
+                row("2", "INBOX", null).copy(inWindow = false),
+                row("3", "INBOX", null),
+                row("1", "Archive", null).copy(inWindow = false),
+            ),
+        )
+
+        assertEquals(setOf("1", "2"), dao.getOlderIds("INBOX").toSet())
+
+        dao.deleteOlder("INBOX", listOf("1", "3"))
+
+        assertNull(dao.getById("1", "INBOX"))
+        assertNotNull(dao.getById("2", "INBOX"))
+        assertNotNull("a window row is never dropped here", dao.getById("3", "INBOX"))
+        assertNotNull(dao.getById("1", "Archive"))
+    }
+
     @Test
     fun theSameUidInTwoFoldersIsTwoRows() {
         dao.upsertAll(listOf(row("42", "INBOX", "the inbox one"), row("42", "Archive", "the archived one")))
