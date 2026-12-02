@@ -152,6 +152,56 @@ class PgpMimeWriterTest {
         assertEquals(body, parsed.html?.trim())
     }
 
+    /** New mail carries the brand config's subject; nothing writes the old one any more. */
+    @Test
+    fun newMailIsWrittenWithTheZentriSubject() {
+        val mime = wrapAsPgpMime(
+            envelope = OutgoingEnvelope("me@example.invalid", listOf("alice@example.invalid"), emptyList(), "Mon, 11 Aug 2026 10:00:00 +0000"),
+            armoredMessage = "-----BEGIN PGP MESSAGE-----\n\nZm9v\n-----END PGP MESSAGE-----",
+        )
+        val headers = mime.substring(0, mime.indexOf("\r\n\r\n")).lines()
+        assertEquals(listOf("Subject: [Encrypted] Email sent by Krotri Mail"), headers.filter { it.startsWith("Subject:") })
+        assertFalse(mime.contains(LEGACY_OUTER_PLACEHOLDER_SUBJECT))
+    }
+
+    /** Mail sent before the rename, or by an older client, still has the old placeholder. */
+    @Test
+    fun bothPlaceholdersAreRecognisedAndNothingElse() {
+        assertTrue(isOuterPlaceholderSubject("[Encrypted] Email Sent by KyPost"))
+        assertTrue(isOuterPlaceholderSubject("[Encrypted] Email sent by Krotri Mail"))
+        listOf("", "Lunch on Thursday", "[Encrypted] Email sent by KyPost", "Re: [Encrypted] Email Sent by KyPost")
+            .forEach { assertFalse(it, isOuterPlaceholderSubject(it)) }
+    }
+
+    /** A delivery under either outer subject parses, is recognised as a placeholder, and shows
+     *  the protected subject from inside the ciphertext, exactly as before the rename. */
+    @Test
+    fun aDeliveryUnderEitherSubjectShowsItsProtectedSubject() {
+        listOf(LEGACY_OUTER_PLACEHOLDER_SUBJECT, OUTER_PLACEHOLDER_SUBJECT).forEach { outer ->
+            val encrypted = PgpEncryptor.encrypt(
+                plaintext = buildProtectedContent("text/plain; charset=utf-8", "hi", "Lunch on Thursday").toByteArray(Charsets.UTF_8),
+                recipientPublicKeys = listOf(TestPgpPrivateKey.ARMORED_PUBLIC),
+                armoredSigningKey = TestPgpPrivateKey.ARMORED_PRIVATE.toCharArray(),
+            ) as EncryptResult.Ok
+            val delivery = wrapAsPgpMime(
+                OutgoingEnvelope("me@example.invalid", listOf("alice@example.invalid"), emptyList(), "Mon, 11 Aug 2026 10:00:00 +0000"),
+                encrypted.armored,
+            ).replace("Subject: $OUTER_PLACEHOLDER_SUBJECT\r\n", "Subject: $outer\r\n")
+
+            val message = MimeMessage(Session.getInstance(Properties()), ByteArrayInputStream(delivery.toByteArray(Charsets.UTF_8)))
+            assertEquals(outer, message.subject)
+            assertTrue(outer, isOuterPlaceholderSubject(message.subject))
+
+            val armor = ((message.content as MimeMultipart).getBodyPart(1).inputStream.readBytes()).toString(Charsets.UTF_8)
+            val decrypted = PgpDecryptor.decrypt(
+                armoredPrivateKey = TestPgpPrivateKey.ARMORED_PRIVATE.toCharArray(),
+                armoredMessage = armor,
+                signerPublicKeys = listOf(TestPgpPrivateKey.ARMORED_PUBLIC),
+            ) as DecryptResult.Ok
+            assertEquals(outer, "Lunch on Thursday", requireNotNull(PgpMimeReader.read(decrypted.plaintext)).protectedSubject)
+        }
+    }
+
     /** Guards the refactor to `ofPattern(...)`, which renders through the default locale. */
     @Test
     fun dateIsAsciiUnderANonEnglishDefaultLocale() {

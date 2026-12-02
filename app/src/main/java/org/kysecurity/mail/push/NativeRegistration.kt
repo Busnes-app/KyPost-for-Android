@@ -16,6 +16,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.kysecurity.mail.BuildConfig
 
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 
@@ -114,7 +115,7 @@ object NativeRegistrationRequestMapper {
             platform = "android",
             transport = transport,
             deviceName = Build.MODEL,
-            appVersion = "KyPost for Android v$APP_VERSION",
+            appVersion = "${BuildConfig.BRAND_NAME} for Android v$APP_VERSION",
             osVersion = Build.VERSION.RELEASE?.let { "Android $it" },
             p256dh = p256dh,
             auth = auth,

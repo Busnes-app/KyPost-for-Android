@@ -1,8 +1,8 @@
-KyPost is the Android client for KyPost, a self-hosted email server that sits between your existing IMAP and SMTP mailbox and your devices. KyPost needs a KyPost server to work.
+Krotri Mail is the Android email app for a Krotri account, or for a KyPost server you host yourself, which sits between your existing IMAP and SMTP mailbox and your devices. The app needs one of the two to work.
 
 • Read, search and send mail, with keyword-based inbox tabs sorted on your server.
-• Pair with a QR code or link from the KyPost web app. Each phone gets its own credential in the Android keystore and never sees your mailbox password; lose the phone, revoke it.
+• Pair with a QR code or link from Krotri Mail on the web. Each phone gets its own credential in the Android keystore and never sees your mailbox password; lose the phone, revoke it.
 • Exchange OpenPGP keys and read end-to-end encrypted mail.
-• Synchronize contacts in both directions, after you agree. Synced contacts go only to the KyPost server you pair with; the KyPost developer never collects, sees or stores them.
+• Synchronize contacts in both directions, after you agree. Synced contacts go only to the server you pair with; the Krotri Mail developer never collects, sees or stores them.
 
-The F-Droid build contains no Google code. It checks the server for new mail instead of receiving Firebase push notifications, and pairs by QR code or link only: sign-in through KyAuth is available in the Play build.
+The F-Droid build contains no Google code. It checks the server for new mail instead of receiving Firebase push notifications, and pairs by QR code or link only: sign-in through Krotri Auth is available in the Play build.

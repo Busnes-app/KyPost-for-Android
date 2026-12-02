@@ -1,12 +1,57 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.ResValue
 import java.util.Properties
+import org.gradle.api.provider.MapProperty
 
 plugins {
     alias(libs.plugins.android.application)
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.gms.google-services")
     alias(libs.plugins.ksp)
+}
+
+// Display names come from the vendored ky-ui brand config (brand/README.md); identifiers never do.
+val brand = groovy.json.JsonSlurper().parseText(
+    providers.fileContents(rootProject.layout.projectDirectory.file("brand/brand-build.json")).asText.get(),
+) as Map<*, *>
+val brandProducts = brand["products"] as Map<*, *>
+fun brandNative(product: Any?, key: String) = ((brandProducts[product] as Map<*, *>)["native"] as Map<*, *>)[key] as String
+
+// The tokens src/main/brand-strings.xml may use: {kypost}, {kypost.launcher}, {kyauth}, ... and
+// {channel}, which BrandStrings adds per variant.
+val brandTokens: Map<String, String> = brandProducts.keys.flatMap { id ->
+    listOf("$id" to brandNative(id, "name"), "$id.launcher" to brandNative(id, "launcherLabel"))
+}.toMap()
+
+fun javaString(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+// Each channel's suffix on the app and launcher labels. Distinct, so side-by-side installs (and
+// the kypost:// chooser, see PairingChooserIsLegibleTest) tell the channels apart.
+val channelLabelSuffix = mapOf("play" to "", "github" to " (GitHub)", "fdroid" to " (F-Droid)")
+
+/** Renders src/main/brand-strings.xml, replacing each `{token}` with its brand name. */
+abstract class BrandStrings : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val template: RegularFileProperty
+
+    @get:Input
+    abstract val tokens: MapProperty<String, String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun render() {
+        val tokens = tokens.get()
+        val text = Regex("""\{([\w.-]+)\}""").replace(template.get().asFile.readText()) { token ->
+            val value = tokens[token.groupValues[1]] ?: throw GradleException("brand-strings.xml: unknown token ${token.value}")
+            // XML escapes, then Android's own escapes for a string resource.
+            value.replace("&", "&amp;").replace("<", "&lt;")
+                .replace("\\", "\\\\").replace("'", "\\'").replace("\"", "\\\"")
+        }
+        outputDir.file("values/brand_strings.xml").get().asFile.apply { parentFile.mkdirs() }.writeText(text)
+    }
 }
 
 // Environment first, so keystore.properties can hold only a path and an alias.
@@ -95,6 +140,17 @@ android {
         // can override it. See security/SecureWindow.kt for why the escape hatch exists at all.
         buildConfigField("boolean", "ALLOW_SCREENSHOTS", "false")
         buildConfigField("String", "DEBUG_KYAUTH_CERT", "\"\"")
+
+        // For Kotlin text with no Context; resources use src/main/brand-strings.xml instead.
+        buildConfigField("String", "BRAND_NAME", javaString(brandNative("kypost", "name")))
+        buildConfigField("String", "BRAND_ACCOUNT_NAME", javaString(brandNative("kyidentity", "name")))
+        buildConfigField("String", "BRAND_CALENDAR_NAME", javaString(brandNative("kycalendar", "name")))
+        // The outer Subject of new client-encrypted mail; old mail keeps the legacy one (PgpMimeWriter).
+        buildConfigField(
+            "String",
+            "ENCRYPTED_MAIL_SUBJECT",
+            javaString((brand["strings"] as Map<*, *>)["encryptedMailSubject"] as String),
+        )
 
         // res/xml cannot read ${applicationId} the way the manifest can, so the account type is
         // injected as a string resource instead. It MUST track applicationId: AccountManager keys
@@ -436,6 +492,12 @@ androidComponents.onVariants { variant ->
         variant.applicationId.map { ResValue("$it.contacts") },
     )
 
+    val brandStrings = tasks.register<BrandStrings>("generate${variant.name.replaceFirstChar { it.uppercase() }}BrandStrings") {
+        template.set(layout.projectDirectory.file("src/main/brand-strings.xml"))
+        tokens.set(brandTokens + ("channel" to channelLabelSuffix.getValue(variant.flavorName.orEmpty())))
+    }
+    variant.sources.res?.addGeneratedSourceDirectory(brandStrings, BrandStrings::outputDir)
+
     val mergedManifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
     // Resolved here, at configuration time, into a plain Set the task action captures — the
     // action must not reference `variant` or it cannot be serialized to the configuration cache.
@@ -545,9 +607,13 @@ tasks.withType<Test>().configureEach {
     inputs.files(
         "src/main/AndroidManifest.xml",
         "src/main/res/values/strings.xml",
-        "src/github/res/values/strings.xml",
-        "src/fdroid/res/values/strings.xml",
+        "src/main/brand-strings.xml",
+        "build.gradle.kts",
     ).withPropertyName("pairingChooserLabelSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    // BrandTest reads the vendored brand config and the store listing.
+    inputs.files(rootProject.fileTree("brand"), rootProject.fileTree("fastlane/metadata"))
+        .withPropertyName("brandSources")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     // Same gap for KeyboardPrivacyTest and LayoutVariantIdsTest, which read every layout XML.
     inputs.files(fileTree("src/main/res") { include("layout*/*.xml") })

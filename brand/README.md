@@ -1,0 +1,1 @@
+Vendored byte-for-byte from ky-ui `src/brand.json` at 86e6249; `brand-build.json` is its generated form. Refresh: copy `brand.json` from ky-ui, then `node <ky-ui>/scripts/brand.mjs brand.json > brand-build.json`. `app/build.gradle.kts` reads `brand-build.json`; never edit either file here by hand.

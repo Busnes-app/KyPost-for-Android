@@ -17,6 +17,7 @@ import org.kysecurity.mail.push.PairingParseResult
 import org.kysecurity.mail.push.pairingEndpoint
 import org.kysecurity.mail.push.pairingUrlHost
 import java.security.KeyPair
+import org.kysecurity.mail.BuildConfig
 
 data class SignOnConfig(val issuerUrl: String, val clientId: String)
 
@@ -66,12 +67,12 @@ class KyIdentitySignOnClient(
         }
         val (code, raw) = result.getOrNull()
             ?: return SignOnConfigResult.Unavailable(result.exceptionOrNull()?.message ?: "Could not reach the server")
-        if (code == 404) return SignOnConfigResult.Unavailable("This server does not use KyIdentity sign-in")
+        if (code == 404) return SignOnConfigResult.Unavailable("This server does not use $ACCOUNT sign-in")
         if (code != 200) return SignOnConfigResult.Unavailable("Could not read the server's sign-in settings ($code)")
         val body = runCatching { json.decodeFromString<SsoConfigResponse>(raw) }.getOrNull()
             ?: return SignOnConfigResult.Unavailable("The server returned an unreadable sign-in configuration")
         if (!body.enabled || body.issuerUrl.isBlank() || body.clientId.isBlank()) {
-            return SignOnConfigResult.Unavailable("This server does not use KyIdentity sign-in")
+            return SignOnConfigResult.Unavailable("This server does not use $ACCOUNT sign-in")
         }
         return SignOnConfigResult.Ready(SignOnConfig(body.issuerUrl.trimEnd('/'), body.clientId))
     }
@@ -95,7 +96,7 @@ class KyIdentitySignOnClient(
             val message = when (code) {
                 403 -> refusalText(raw)
                 429 -> "Too many attempts. Try again later"
-                503 -> "$host is not set up for KyIdentity sign-in or pairing"
+                503 -> "$host is not set up for $ACCOUNT sign-in or pairing"
                 else -> "Could not sign in to $host ($code)"
             }
             return PairingParseResult.Error(message)
@@ -116,7 +117,8 @@ class KyIdentitySignOnClient(
 private const val MAX_ERROR_BYTES = 4L * 1024
 private const val MAX_OK_BYTES = 64L * 1024
 private const val MAX_REFUSAL_CHARS = 200
-private const val REFUSED = "KyIdentity sign-in was refused"
+private const val ACCOUNT = BuildConfig.BRAND_ACCOUNT_NAME
+private const val REFUSED = "$ACCOUNT sign-in was refused"
 
 /** Every body is read bounded; failure text reaches the screen. */
 private fun readBounded(response: Response): Pair<Int, String> {

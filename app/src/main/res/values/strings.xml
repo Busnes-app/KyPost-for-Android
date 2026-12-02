@@ -1,10 +1,7 @@
 <resources>
-    <string name="app_name">KyPost</string>
-    <string name="welcome_message">Welcome to KyPost - Your email client</string>
     <string name="compose_email">Compose Email</string>
     <string name="view_inbox">View Inbox</string>
     <string name="inbox_title">Inbox</string>
-    <string name="inbox_heading">KyPost - %1$s</string>
     <string name="inbox_message">Emails refresh every 90 seconds while this screen is open</string>
 
     <string name="connection_mode_relay">Relay (paired device)</string>
@@ -15,7 +12,6 @@
     <string name="menu_pairing">Pairing</string>
     <string name="menu_security">Security</string>
     <string name="menu_about">About</string>
-    <string name="about_title">KyPost</string>
     <string name="about_version_badge">v%1$s</string>
     <string name="about_body">Developed by Busnes.app\n©%1$s - Licensed Under the MIT License</string>
     <string name="about_license_label">MIT License</string>
@@ -36,7 +32,6 @@
     <string name="settings_title">Settings</string>
     <string name="settings_subtitle">Settings</string>
     <string name="settings_security_body">App lock, notifications, and encrypted mail</string>
-    <string name="settings_themes_body">Choose the active KyPost theme</string>
     <string name="settings_keywords_body">Choose which keyword tabs are visible</string>
     <string name="settings_pairing_body">Push pairing and notification transport</string>
     <string name="settings_pgp_body">Show or scan PGP key QR codes</string>
@@ -45,29 +40,21 @@
     <string name="settings_conversations">Conversations</string>
     <string name="settings_conversations_on_body">On. Messages are grouped into conversations. Tap to turn off</string>
     <string name="settings_conversations_off_body">Off. Tap to group messages into conversations</string>
-    <string name="settings_conversations_failed">Couldn\'t change this from the app. You can change it in KyPost on the web, under Settings, Mail.</string>
     <string name="signature_enabled">Add a signature</string>
     <string name="signature_on_reply">Add to replies</string>
     <string name="signature_on_forward">Add to forwards</string>
-    <string name="signature_device_only_note">Used only on this device. Your web signature is set in KyPost on the web.</string>
     <string name="signature_too_long">Signatures can be at most %1$,d characters. This one has %2$,d.</string>
     <string name="signature_control_character">Signatures can\'t contain control characters or text-direction characters. Remove them to save.</string>
     <string name="signature_hint">Your name, title, phone…</string>
     <string name="save">Save</string>
     <string name="settings_about_body">Version and license</string>
     <string name="settings_privacy">Privacy policy</string>
-    <string name="settings_privacy_body">Read how KyPost handles data</string>
     <string name="settings_privacy_url" translatable="false">https://busnes.app/privacy.html</string>
     <string name="settings_contact_sync">Contact sync</string>
     <string name="settings_contact_sync_on_body">On. Contacts are sent to %1$s. Tap to turn off</string>
-    <string name="settings_contact_sync_off_body">Off. Tap to send this phone\'s contacts to your KyPost server</string>
     <string name="settings_contact_sync_revoke_title">Stop sending contacts?</string>
-    <string name="settings_contact_sync_revoke_message">KyPost stops syncing this phone\'s contacts with %1$s and removes the KyPost contacts it added to this phone\'s address book. Contacts already on your server stay there until you delete them.</string>
     <string name="settings_contact_sync_revoke_positive">Turn off</string>
-    <string name="settings_support">Support KyPost</string>
     <string name="settings_support_body">Leave a tip or subscribe to support development</string>
-    <string name="tip_title">Support KyPost</string>
-    <string name="tip_intro">If KyPost helps you, you can leave a one-time tip or subscribe. Tipping is optional and does not unlock any features.</string>
     <string name="tip_loading">Loading tip options…</string>
     <string name="tip_button">Leave a tip %1$s</string>
     <string name="tip_button_monthly">%1$s monthly</string>
@@ -76,7 +63,6 @@
     <string name="tip_options_label">Choose a contribution</string>
     <string name="tip_unavailable">Tips are unavailable right now. Please try again later.</string>
     <string name="tip_pending">Your tip is pending.</string>
-    <string name="tip_thanks">Thank you for supporting KyPost!</string>
     <string name="tip_subscription_active">Monthly support is active. Thank you!</string>
     <string name="tip_subscription_manage">Manage or cancel subscription</string>
     <string name="lock_disabled_open_security">Turn on Require Unlock to Open in Security settings first.</string>
@@ -161,10 +147,8 @@
     <string name="email_attachments">Attachments</string>
     <string name="email_images_blocked_message">Images are blocked to protect your privacy.</string>
     <string name="email_show_images_button">Show images</string>
-    <string name="email_link_blocked_scheme">This link uses a scheme KyPost won\'t open from an email.</string>
     <!-- Shown when the server flagged a message with the $Phishing IMAP keyword. Wording
          matches the webmail and Linux clients. -->
-    <string name="email_phishing_warning">This message impersonates KyPost. Links to KyPost app addresses have been blocked. KyPost will never ask you to confirm a pairing request by email — never approve one you did not start yourself, on this device.</string>
     <string name="invite_label">Calendar invite</string>
     <string name="invite_label_method">Calendar invite · %1$s</string>
     <string name="invite_untitled">Untitled event</string>
@@ -193,15 +177,12 @@
     <string name="rsvp_tentative">Maybe</string>
     <string name="rsvp_decline">Decline</string>
     <string name="rsvp_confirm_title">Send RSVP unencrypted?</string>
-    <string name="rsvp_mail_reason_off">KyCalendar is not in use for this mailbox</string>
-    <string name="rsvp_mail_reason_no_event">KyCalendar has no event for this invitation</string>
     <string name="rsvp_confirm_message">%1$s, so your answer goes to %2$s as an unencrypted, unsigned email.\n\nReply \"%3$s\" as %4$s. The organizer\'s calendar can\'t read an encrypted reply. The reply carries your answer, your address and the event\'s ID.</string>
     <string name="rsvp_confirm_not_sender">The organizer is not the sender of this email, so this reply goes to an address the sender chose.</string>
     <string name="rsvp_sent_as_plain_mail">The organizer got your answer as ordinary mail; their calendar may not update.</string>
     <string name="rsvp_maybe_sent">RSVP may not have been sent: %1$s. Check your Sent folder before trying again.</string>
     <string name="rsvp_send">Send unencrypted</string>
     <string name="rsvp_sent">Your answer was sent to %1$s.</string>
-    <string name="rsvp_kycalendar_answered">Answered through KyCalendar.</string>
     <string name="rsvp_kycalendar_conflict">The event changed since this invitation. Open the message again and answer again.</string>
     <string name="rsvp_kycalendar_failed">Not answered: %1$s</string>
     <string name="rsvp_failed">RSVP not sent: %1$s</string>
@@ -209,7 +190,6 @@
     <string name="calendar_create_event">Create event from this email</string>
     <string name="calendar_no_app">No calendar app can add this event</string>
     <string name="calendar_handoff_confirm_title">Hand off to your calendar app?</string>
-    <string name="calendar_handoff_confirm_message">Hostile Location Protection is on. Your calendar app will store this event outside KyPost, where a wipe can\'t remove it.</string>
     <string name="calendar_handoff_confirm_positive">Open calendar</string>
     <string name="email_pgp_client_protected">This message is end-to-end encrypted. The server holds no key for it.</string>
     <string name="email_pgp_open_webmail_button">Open in webmail</string>
@@ -258,7 +238,6 @@
     <string name="email_attachments_label_tap_to_view">Attachments — tap to open</string>
     <string name="email_attachments_label_tap_to_view_hold_to_save">Attachments — tap to open, hold to save</string>
     <string name="attachment_save_confirm_title">Save to Downloads?</string>
-    <string name="attachment_save_confirm_message">“%1$s” will be written to your Downloads folder, outside KyPost. Other apps on this device can read it there, and a KyPost security wipe deletes it only on a best-effort basis.\n\nTapping the attachment opens it without saving anything.</string>
     <string name="attachment_save_confirm_positive">Save</string>
     <string name="attachment_opening">Opening %1$s…</string>
     <string name="attachment_saved">Saved %1$s to Downloads</string>
@@ -279,7 +258,6 @@
         <item quantity="other">%1$d attachments are too large to forward from this device — they won\'t be attached</item>
     </plurals>
     <string name="cancel">Cancel</string>
-    <string name="app_lock_offer_title">Lock KyPost?</string>
     <string name="app_lock_offer_message">Your mail now opens without a PIN. An app lock keeps it closed to anyone holding your unlocked phone. You can set it up later in Settings, Security.</string>
     <string name="app_lock_offer_accept">Set up app lock</string>
     <string name="app_lock_offer_decline">Not now</string>
@@ -308,7 +286,6 @@
     <!-- Spec § "Confirmation dialog copy": this wording carries the security property and is part
          of the contract. Do not soften it, and do not summarize the addresses. -->
     <string name="compose_pickup_dialog_title">Send an unencrypted link?</string>
-    <string name="compose_pickup_dialog_body">We don\'t have a PGP key for %1$s. They\'ll get an email with a one-time link instead.\n\nTo make that work, this message\'s contents are stored on your KyPost server — unencrypted — for up to 7 days or until the link is opened. Everyone else on this message still gets it encrypted.</string>
     <string name="compose_pickup_dialog_confirm">Send link anyway</string>
     <string name="compose_unthreaded_title">Send as a new conversation?</string>
     <string name="compose_unthreaded_body">The server could not link this reply to the message it answers, so nothing was sent.\n\n%1$s\n\nYou can send it anyway; it will start a new conversation for the recipients.</string>
@@ -340,7 +317,6 @@
     <string name="compose_pgp_no_account_address">Couldn\'t work out this account\'s own email address, so this message can\'t be signed as coming from you.</string>
     <string name="compose_pgp_resolve_failed">Couldn\'t look up recipients\' keys: %1$s</string>
     <string name="compose_pgp_encrypt_failed">Couldn\'t encrypt this message: %1$s</string>
-    <string name="compose_pgp_not_paired">This device isn\'t paired with a KyPost server.</string>
     <string name="compose_from">From</string>
     <string name="compose_from_choose">Choose an address</string>
     <string name="compose_from_title">Send from</string>
@@ -384,7 +360,6 @@
     <string name="compose_scheduled_for">Scheduled for %1$s. Cancel it from Scheduled in the folder list.</string>
     <string name="compose_draft_restored">Restored your unsent message</string>
     <string name="compose_discard_title">Discard this message?</string>
-    <string name="compose_discard_body">It has not been sent, and KyPost keeps no copy.</string>
     <string name="compose_discard_confirm">Discard</string>
     <string name="compose_discard_keep">Keep editing</string>
     <string name="address_book_search_hint">Search contacts</string>
@@ -431,7 +406,6 @@
     <string name="push_pairing_resync">Re-sync token</string>
     <string name="push_pairing_unpair">Unpair device</string>
     <string name="push_pairing_unpair_confirm_title">Unpair this device?</string>
-    <string name="push_pairing_unpair_confirm_message">This removes the device from your account\'s paired devices on the server, clears its local pairing and erases its mail. Contacts stay in KyPost on this phone unless you remove them; their copies in your phone\'s Contacts app are removed and phone contact sync is turned off. You\'ll need to scan a new QR code to pair again.</string>
     <string name="push_pairing_unpair_remove_contacts">Also remove this device\'s contacts</string>
     <plurals name="push_pairing_unpair_unsynced">
         <item quantity="one">%d contact change has not synced yet. Removing contacts loses it; sync now to keep it on your server.</item>
@@ -446,10 +420,8 @@
     <string name="push_pairing_result_missing_server">Pairing QR is missing a server URL.</string>
     <string name="push_pairing_result_paired">Device paired and token synced.</string>
     <string name="push_pairing_result_failed">Pairing failed: %1$s</string>
-    <string name="push_pairing_blocked_wipe">Restart KyPost to finish erasing this device before pairing again.</string>
     <string name="push_pairing_not_approved">Not approved: denied or timed out. Scan a new code.</string>
     <string name="push_pairing_approval_title">Waiting for approval</string>
-    <string name="push_pairing_approval_message">Approve this device on the KyPost web page that showed the code. Check the code matches.</string>
     <string name="push_pairing_approval_code_label">Approval code</string>
     <string name="push_pairing_approval_server">Server: %1$s</string>
     <string name="push_pairing_result_failed_rescan">Pairing failed: %1$s — rescan the pairing QR code.</string>
@@ -463,7 +435,6 @@
     <string name="pairing_other_server_needs_unpair">This device is paired with %1$s. To pair with %2$s instead, tap Unpair device on the Push notifications screen first, then open this link again.</string>
     <string name="pairing_confirm_message">This link wants to pair this device with:\n\n%1$s\n\nOnly continue if you trust the source of this link.</string>
     <string name="pairing_confirm_replace_message">This device still holds another account\'s mail and contacts. Continuing will erase its mail and pair with:\n\n%1$s\n\nYou will then be asked whether to bring its contacts. Only continue if you trust the source of this link and mean to switch accounts.</string>
-    <string name="pairing_confirm_repin_message">This server\'s certificate changed since you paired. Only continue if you just opened this link from your own KyPost web page.\n\n%1$s</string>
     <string name="pairing_confirm_positive">Pair</string>
     <string name="pairing_confirm_bad_url">That pairing code names a server address this app will not send credentials to.</string>
 
@@ -489,7 +460,6 @@
         <item quantity="one">Bring your %1$d contact into %2$s?</item>
         <item quantity="other">Bring your %1$d contacts into %2$s?</item>
     </plurals>
-    <string name="kept_contacts_message">These contacts are on this phone from another account, or were added while KyPost was not paired. Bring them, and KyPost uploads them to your KyPost server at %1$s as new contacts in this account.\n\nWhat is sent: their names, email addresses, phone numbers, keys and other details.\n\nWhere: only to that server. The KyPost developer never receives them. The server stores them unencrypted, so whoever runs it can read them.\n\nHow they are used: your server uses them to sync your address book to your other devices and contacts apps, suggest recipients as you type, check signatures on mail from your contacts, sort their mail into Primary, and find encryption keys. They are not shared otherwise, and not used for ads or anything else.\n\nHow long: they stay on your server until you delete them there.\n\nNothing is sent unless you tap Bring them. Remove them deletes them from this phone.</string>
     <string name="kept_contacts_bring">Bring them</string>
     <string name="kept_contacts_remove">Remove them</string>
     <string name="contacts_sync_unauthorized">Device pairing expired or invalid — re-pair this device in Settings</string>
@@ -640,8 +610,6 @@
     <string name="inbox_updated">Updated %1$s</string>
     <string name="inbox_not_updated">Not updated yet</string>
     <string name="encryption_setup_title">Finish encryption setup</string>
-    <string name="encryption_setup_body">Finish email encryption setup in KyPost on the web, then come back.</string>
-    <string name="encryption_setup_open_web">Open KyPost on the web</string>
     <string name="encryption_setup_check_again">Check again</string>
     <string name="inbox_refresh_failed">Couldn\'t refresh your mail. Pull down to try again.</string>
     <string name="inbox_empty">No messages in %1$s</string>
@@ -694,15 +662,9 @@
     <string name="contacts_device_sync_disable">Disable device contact sync</string>
     <string name="contacts_device_sync_permission_denied">Permission denied. Unable to sync with device contacts.</string>
     <string name="contacts_device_sync_enabled_toast">Device contact sync enabled</string>
-    <string name="contacts_device_sync_account_failed">Could not create the KyPost contacts account, so device contact sync was not enabled</string>
     <string name="contacts_device_sync_disabled_toast">Device contact sync disabled</string>
-    <string name="contacts_device_sync_not_paired">Pair KyPost with your server first. Contact sync sends your contacts to that server.</string>
-    <string name="contact_sync_intro_title">Send your contacts to your KyPost server?</string>
-    <string name="contacts_access_disclosure">KyPost will read this phone\'s contacts and upload them to your KyPost server at %1$s, so your address book stays the same on your other devices and in KyPost mail.\n\nWhat is sent: the names, email addresses, phone numbers and other details of contacts in the KyPost account on this phone. Contacts in other accounts, such as Google or the SIM, are sent only from accounts you pick under Import from other accounts. Your KyPost contacts are also copied into this phone\'s address book, where other apps with contacts access can read them.\n\nWhere: only to that server. The KyPost developer never receives them. The server stores them unencrypted, so whoever runs it can read them.\n\nHow they are used: your server uses them to sync your address book to your other devices and contacts apps, suggest recipients as you type, check signatures on mail from your contacts, sort their mail into Primary, and find encryption keys. When you send encrypted mail to someone with no key saved, the server asks their mail domain and keys.openpgp.org for one, sending that address. It also adds people whose keys it finds. Your contacts are not shared otherwise, and not used for ads or anything else.\n\nHow long: they stay on your server until you delete them there. Turning sync off does not delete them. A deleted contact\'s key fingerprint is kept for up to 30 days, and backups your server makes keep older copies.\n\nNothing is sent unless you tap Agree. You can turn this off anytime in Settings.</string>
-    <string name="contacts_account_setup_message">A request was made to add a KyPost contacts account to this phone.</string>
     <string name="contacts_import_menu">Import from other accounts…</string>
     <string name="contacts_import_title">Import from other accounts</string>
-    <string name="contacts_import_message">Contacts from the accounts you check are copied into KyPost and uploaded to your KyPost server, which syncs them to your other devices. Nothing is uploaded from an account you leave unchecked.\n\nUnchecking an account later stops new imports. Contacts already uploaded stay on your server until you delete them.</string>
     <string name="contacts_import_none">No other accounts on this phone hold contacts.</string>
     <string name="contacts_import_local_account">This phone (no account)</string>
     <string name="contacts_import_save">Save</string>
@@ -771,7 +733,6 @@
     <string name="security_lock_grace_button">Lock after: %1$s</string>
     <string name="security_lock_grace_dialog_title">Lock after</string>
     <string name="security_lock_grace_immediately">Immediately</string>
-    <string name="security_lock_grace_intro">How long KyPost may stay in the background before it locks again. Picking a short window means switching to another app — the file picker, your browser, the camera — locks KyPost before you get back.</string>
     <string name="security_set_pin_title">Set a PIN (8–12 digits)</string>
     <string name="security_set_pin_confirm">Confirm</string>
     <string name="security_confirm_disable_title">Enter your PIN to turn this off</string>
@@ -798,27 +759,17 @@
     <string name="security_wiped_notice">Too many wrong PIN attempts. Local data on this device has been erased.</string>
     <string name="security_wipe_incomplete_notice">Too many wrong PIN attempts. Erasing local data did not finish; it will be retried when the app next starts.</string>
     <string name="security_wipe_incomplete_final_notice">Erasing local data did not finish and will not be retried automatically. Some data may still be on this device — reinstall the app to remove it.</string>
-    <string name="security_disable_lock_unwrap_failed">KyPost could not unlock this device’s stored pairing credential, so the lock was left on. Nothing was deleted. Unpair and pair this device again, then try turning the lock off.</string>
     <string name="security_wipe_threshold_button">Erase after: %1$s</string>
     <string name="security_wipe_threshold_never">Never erase</string>
     <string name="security_wipe_threshold_dialog_title">Erase after wrong PINs</string>
-    <string name="security_wipe_threshold_dialog_message">After this many wrong PINs in a row, KyPost erases the mail and contacts cached on this device, removes the contacts it synced to your phone, and unpairs this device. None of it can be recovered — KyPost deliberately keeps no backup.\n\nEach wrong PIN after the second one also delays the next attempt, up to an hour, so reaching the limit takes most of a day.</string>
     <string name="security_wipe_threshold_intro">What happens after repeated wrong PINs. Erasing protects a lost or stolen phone; turning it off protects you from someone who just wants to cause damage.</string>
     <string name="security_credential_reset_title">Stored credentials were reset</string>
-    <string name="security_credential_reset_message_mail_lost">This device’s secure storage could no longer be read, so KyPost had to reset it. This usually happens after a change to the device’s screen lock or a system update.\n\nThe key to the local mail database was stored there, so the cached copy of your mail and contacts could no longer be opened and has been deleted. Nothing on the server was touched — sync again to restore it.\n\nYou may also need to pair this device again, set your KyPost PIN again, and re-enrol this device for encrypted mail.</string>
     <string name="security_stranded_downloads_title">Some saved files remain</string>
-    <plurals name="security_stranded_downloads_message">
-        <item quantity="one">KyPost erased its own data, but %1$d attachment you had saved to Downloads could not be removed. Files in Downloads are outside the app and only you can delete them.\n\nOpen your Files app and delete it from the Downloads folder.</item>
-        <item quantity="other">KyPost erased its own data, but %1$d attachments you had saved to Downloads could not be removed. Files in Downloads are outside the app and only you can delete them.\n\nOpen your Files app and delete them from the Downloads folder.</item>
-    </plurals>
     <string name="security_stranded_downloads_toast">Some attachments you saved to Downloads could not be removed. Delete them from the Downloads folder yourself.</string>
     <string name="security_tripwire_unreadable_title">Secure storage is unavailable</string>
-    <string name="security_tripwire_unreadable_message">KyPost cannot consult this device’s secure key store, so it cannot confirm whether its app lock is still intact. It will not open your mail until it can.\n\nThis is usually temporary. Restart the device and open KyPost again.</string>
-    <string name="security_credential_reset_message">This device’s secure storage could no longer be read, so KyPost had to reset it. This usually happens after a change to the device’s screen lock or a system update.\n\nAnything that was stored there is gone: you may need to pair this device again, set your KyPost PIN again, and re-enrol this device for encrypted mail. No mail or contacts were deleted.</string>
     <string name="security_wipe_blocked_title">Manual recovery required</string>
     <string name="security_wipe_blocked_close">Close</string>
     <string name="security_wipe_blocked_open_settings">App info</string>
-    <string name="security_wipe_blocked_recovery">To finish clearing this device, open App info and choose Storage, then Clear storage — or uninstall KyPost.</string>
     <string name="security_verifier_unavailable">This device\'s secure key store has changed, so your PIN can no longer be checked. This attempt was not counted. Reinstall the app to set it up again.</string>
     <string name="security_change_pin_secret_unreadable">Your PIN was not changed. The paired credential could not be read with your current PIN, and changing it would make this device unable to reach the server. Unpair and pair again to fix this.</string>
     <string name="security_hostile_location_confirm_enable_title">Turn on Hostile Location Protection?</string>
@@ -836,14 +787,12 @@
     <!-- MFA approval. The notification carries no detail and no inline actions: approving a
          sign-in requires opening the app and re-authenticating. -->
     <string name="mfa_notification_title">Approve sign-in</string>
-    <string name="mfa_notification_body">Open KyPost to approve or deny a sign-in to your account.</string>
     <string name="mfa_notification_burst_title">Many sign-in requests</string>
     <string name="mfa_notification_burst_body">Your account has many sign-in requests open at once. If this wasn\'t you, deny it and change your password.</string>
     <string name="mfa_match_unavailable">This sign-in request has no number to match, so it can only be denied. Start the sign-in again.</string>
     <string name="mfa_auth_title">Confirm it\'s you</string>
     <string name="mfa_auth_subtitle">Authenticate to approve or deny this sign-in</string>
     <string name="mfa_auth_required">Authentication is required to answer a sign-in request</string>
-    <string name="mfa_approve_needs_device_lock">This device has no screen lock or PIN, so a sign-in cannot be approved from it — anyone holding the phone could. You can still deny this request. Set a device screen lock, or a KyPost PIN under Security, to approve sign-ins here.</string>
     <string name="mfa_auth_subtitle_pin_required">Enter your app PIN. Secure messaging is on, so only your PIN can unlock the credential this device answers with.</string>
     <string name="mfa_challenge_unavailable">This sign-in request is no longer available. It expired, it was already answered, or newer requests replaced it. Start the sign-in again.</string>
     <string name="mfa_respond_not_paired">Not paired with a server</string>
@@ -876,7 +825,6 @@
     <string name="enrollment_title">Set up encrypted mail</string>
     <string name="enrollment_checking">Checking your account…</string>
     <string name="enrollment_publishing">Preparing this device…</string>
-    <string name="enrollment_code_intro">In your browser, open KyPost and go to Settings → Security → Devices, choose “Set up a device”, and type this code:</string>
     <plurals name="enrollment_code_expiry">
         <item quantity="one">This code changes in %1$d second. The new one works just as well.</item>
         <item quantity="other">This code changes in %1$d seconds. The new one works just as well.</item>
@@ -918,7 +866,6 @@
          an adversarial server cannot pick which of these the user reads. -->
     <string name="enrollment_failed_keyring_rejected">The keys sent to this device don\'t match what your account says it sent, or they can\'t replace the keys already on this device. Nothing was saved. Start again from your browser to try once more.</string>
     <string name="enrollment_failed_acknowledgement_refused">Your account\'s encryption keys changed while this device was being set up. The keys were saved on this device, but your account no longer accepts them, so this device can\'t send encrypted mail yet. Start again from your browser to enroll it with the current keys.</string>
-    <string name="enrollment_failed_retired_envelope">Your KyPost server sent this device\'s keys in an older format that this app no longer accepts. Nothing was saved. Update your KyPost server, then start again from your browser.</string>
     <string name="enrollment_failed_generic">Something went wrong setting up this device. Nothing was saved. You can try again.</string>
     <string name="enrollment_failed_unauthorized">Your server didn\'t accept this device. Re-pair it from the pairing screen, then try again.</string>
     <string name="enrollment_failed_rate_limited">Your server is asking this device to slow down. Try again in a few minutes.</string>
@@ -937,7 +884,6 @@
     <string name="security_section_notifications">Notifications</string>
     <string name="security_section_crypto">Encryption strength</string>
     <string name="security_refuse_legacy_title">Refuse legacy encryption</string>
-    <string name="security_refuse_legacy_intro">Off by default. New mail is always sent with strong encryption. When on, KyPost also refuses to open received mail that needs a key below RSA-2048 or 224-bit elliptic curve, or an old 64-bit cipher (3DES, CAST5, IDEA, Blowfish). Nothing is deleted; turn this off to read such mail again.</string>
     <string name="security_encryption_section">Encrypted mail</string>
     <string name="security_encryption_hostile_location">Not available while Hostile Location Protection is on.</string>
     <string name="security_encryption_no_lock_screen">Set a screen lock before this device can hold a key for your encrypted mail.</string>
@@ -964,17 +910,6 @@
         <item quantity="other">%1$d wrong PINs</item>
     </plurals>
     <!-- Shown only when the Keystore could not give this app a hardware-backed key. -->
-    <string name="security_pin_pepper_software_warning">This device\'s secure hardware is unavailable to KyPost, so your PIN is protected by software alone. Someone who takes the device and unlocks its storage could try PINs far faster than the delays above suggest. Use a longer PIN, and consider lowering the erase-after threshold.</string>
-    <string name="kyidentity_signon_open">Sign in with KyIdentity</string>
-    <string name="kyidentity_signon_title">Sign in with KyIdentity</string>
-    <string name="kyidentity_signon_intro">Enter your KyPost server address. KyAuth will ask you to approve the sign-in with your fingerprint or screen lock.</string>
-    <string name="kyidentity_signon_action">Continue with KyAuth</string>
-    <string name="kyidentity_signon_no_authenticator">KyAuth is not installed or is not the app providing KyIdentity accounts on this phone.</string>
-    <string name="kyidentity_signon_issuer_mismatch">This server signs in through %1$s, but your KyAuth account belongs to %2$s.</string>
-    <string name="kyidentity_signon_refused">KyAuth refused the sign-in.</string>
     <string name="kyidentity_signon_server_https">Server URL must use https</string>
-    <string name="kyidentity_signon_token_failed">Could not get a sign-in token from KyAuth.</string>
-    <string name="kyidentity_signon_no_token">KyAuth returned no token.</string>
-    <string name="kyidentity_signon_no_account">No KyIdentity sign-in account on this phone. Enable sign-in for this phone on the KyIdentity devices page, then pair KyAuth again.</string>
     <string name="kyidentity_signon_other_server">another server</string>
 </resources>

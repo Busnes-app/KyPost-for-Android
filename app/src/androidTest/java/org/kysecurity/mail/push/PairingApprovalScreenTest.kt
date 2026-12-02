@@ -77,7 +77,7 @@ class PairingApprovalScreenTest {
                     activity.findViewById<TextView>(R.id.pushPairingApprovalServer).text.toString(),
                 )
                 assertEquals(
-                    "Approve this device on the KyPost web page that showed the code. Check the code matches.",
+                    "Approve this device on the Krotri Mail web page that showed the code. Check the code matches.",
                     activity.findViewById<TextView>(R.id.pushPairingApprovalMessage).text.toString(),
                 )
                 assertEquals(View.GONE, activity.findViewById<View>(R.id.pushPairingMainPanel).visibility)

@@ -28,9 +28,9 @@ body:
     attributes:
       label: Which build did you install?
       description: >-
-        Android Settings -> Apps -> KyPost -> App info shows the package name,
+        Android Settings -> Apps -> Krotri Mail -> App info shows the package name,
         which is definitive. The app name also distinguishes the store builds:
-        "KyPost", "KyPost (GitHub)", "KyPost (F-Droid)". (About shows the
+        "Krotri Mail", "Krotri Mail (GitHub)", "Krotri Mail (F-Droid)". (About shows the
         version, not the channel.)
       options:
         - "Google Play  —  org.kysecurity.mail"

@@ -14,6 +14,7 @@ import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509ExtendedTrustManager
+import org.kysecurity.mail.BuildConfig
 
 /** The TLS floor for every connection this app opens: RSA >= 2048 or EC >= 256 bits on every
  *  certificate of the platform-validated chain, anchor included, and SHA-2 signatures below the
@@ -45,10 +46,10 @@ internal object StrongTls {
      *  the path relies on is strong. The anchor is trusted as stored, so its own signature is not. */
     fun requireStrongChain(trusted: List<X509Certificate>) {
         if (trusted.isEmpty() || trusted.any { !meetsFloor(it.publicKey) }) {
-            throw CertificateException("TLS certificate key is below KyPost's strength requirement")
+            throw CertificateException("TLS certificate key is below ${BuildConfig.BRAND_NAME}'s strength requirement")
         }
         if (trusted.dropLast(1).any { !signedStrongly(it.sigAlgOID) }) {
-            throw CertificateException("TLS certificate signature is below KyPost's strength requirement")
+            throw CertificateException("TLS certificate signature is below ${BuildConfig.BRAND_NAME}'s strength requirement")
         }
     }
 
