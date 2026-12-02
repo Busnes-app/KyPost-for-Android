@@ -1,5 +1,6 @@
 package org.kysecurity.mail.mail
 
+import org.kysecurity.mail.BuildConfig
 import org.kysecurity.mail.Email
 
 sealed class MailOutcome<out T> {
@@ -79,7 +80,7 @@ fun MailOutcome<*>.userFacingMessage(): String? = when (this) {
     is MailOutcome.RateLimited -> retryAfterSeconds
         ?.let { "Too many failed attempts — try again in ${formatRetryAfter(it)}" }
         ?: "Too many failed attempts — try again later"
-    is MailOutcome.EncryptionSetupRequired -> message ?: "Finish email encryption setup in KyPost on the web, then come back."
+    is MailOutcome.EncryptionSetupRequired -> message ?: "Finish email encryption setup in ${BuildConfig.BRAND_NAME} on the web, then come back."
 }
 
 internal fun formatRetryAfter(seconds: Long): String = when {

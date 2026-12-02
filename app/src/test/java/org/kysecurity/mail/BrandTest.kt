@@ -114,8 +114,6 @@ class BrandTest {
             "org/kysecurity/mail/pgp/PgpMimeWriter.kt" to "Email Sent by KyPost", // recognises old mail
             "org/kysecurity/mail/mail/RelayMailSource.kt" to "KyPost Server", // the server's own name
             "org/kysecurity/mail/mail/MailRepository.kt" to "KyPost Server", // the server's own name
-            // In-flight PR #337 owns this file; rename its text after that merges.
-            "org/kysecurity/mail/mail/MailSource.kt" to "KyPost on the web",
         )
     }
 }
