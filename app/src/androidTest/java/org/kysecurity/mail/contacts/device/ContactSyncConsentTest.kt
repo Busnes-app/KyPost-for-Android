@@ -104,7 +104,7 @@ class ContactSyncConsentTest {
             tapRow(scenario)
             val dialog = awaitDialog(scenario) as androidx.appcompat.app.AlertDialog
             val message = dialog.findViewById<TextView>(android.R.id.message)!!.text.toString()
-            assertTrue(message, "upload them to your Zentri.me Mail server at $TEST_SYNC_SERVER" in message)
+            assertTrue(message, "upload them to your Krotri Mail server at $TEST_SYNC_SERVER" in message)
             assertEquals("Agree", dialog.getButton(DialogInterface.BUTTON_POSITIVE).text.toString())
             assertNull("nothing is recorded before Agree", settings.consentedDestination())
 

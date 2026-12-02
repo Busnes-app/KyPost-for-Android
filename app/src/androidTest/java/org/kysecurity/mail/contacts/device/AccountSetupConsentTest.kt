@@ -168,7 +168,7 @@ class AccountSetupConsentTest {
                 val dialog = it.consentDialog
                 assertNotNull("the toggle must disclose before enabling", dialog)
                 val message = dialog!!.findViewById<android.widget.TextView>(android.R.id.message)!!.text.toString()
-                assertTrue(message, "upload them to your Zentri.me Mail server at $TEST_SYNC_SERVER" in message)
+                assertTrue(message, "upload them to your Krotri Mail server at $TEST_SYNC_SERVER" in message)
                 dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
             }
             instrumentation.waitForIdleSync()

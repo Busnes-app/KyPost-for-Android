@@ -7,7 +7,7 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The Zentri.me rename changes display names only. These identifiers keep users' data, keys,
+/** The Krotri rename changes display names only. These identifiers keep users' data, keys,
  *  pairings and installs working, so they stay Ky. */
 class StaysKyTest {
 

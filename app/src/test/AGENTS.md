@@ -80,7 +80,7 @@ Owns JVM unit tests for app logic that can run without device/emulator.
   attachments are wiped when cancellation discards dispatcher delivery.
 - `BrandTest` and `StaysKyTest` read `brand/`, `src/main/brand-strings.xml`, the store listing and
   pinned source lines; `PairingChooserIsLegibleTest` reads the channel suffixes from `build.gradle.kts`.
-  `PgpMimeWriterTest` proves new mail gets the Zentri.me outer subject and both subjects read back.
+  `PgpMimeWriterTest` proves new mail gets the Krotri outer subject and both subjects read back.
 - `LayoutVariantIdsTest` requires every `@+id` in a `layout/` file to exist in each `layout-*`
   variant of it; a missing one crashes `findViewById` only on that configuration.
 - A test that reads source files from disk must declare them as task inputs in

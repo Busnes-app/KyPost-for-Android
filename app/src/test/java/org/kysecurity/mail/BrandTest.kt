@@ -37,10 +37,10 @@ class BrandTest {
         assertEquals(native("kyidentity", "name"), BuildConfig.BRAND_ACCOUNT_NAME)
         assertEquals(native("kycalendar", "name"), BuildConfig.BRAND_CALENDAR_NAME)
         assertEquals(build.obj("strings").str("encryptedMailSubject"), BuildConfig.ENCRYPTED_MAIL_SUBJECT)
-        // The owner's wording (1 Dec 2026), pinned so a config refresh that changes it is seen.
-        assertEquals("Zentri.me Mail", BuildConfig.BRAND_NAME)
+        // The owner's Krotri wording (2 Dec 2026), pinned so a config refresh that changes it is seen.
+        assertEquals("Krotri Mail", BuildConfig.BRAND_NAME)
         assertEquals("Mail", native("kypost", "launcherLabel"))
-        assertEquals("[Encrypted] Email sent by Zentri.me Mail", BuildConfig.ENCRYPTED_MAIL_SUBJECT)
+        assertEquals("[Encrypted] Email sent by Krotri Mail", BuildConfig.ENCRYPTED_MAIL_SUBJECT)
     }
 
     /** brand-build.json is generated from brand.json; a hand edit to one of them shows here. */
@@ -58,11 +58,11 @@ class BrandTest {
     fun resourcesTypeNoProductName() {
         val strings = file("src/main/res/values/strings.xml").readText().withoutXmlComments()
         assertTrue(legacy.find(strings) == null, "old product name in strings.xml: ${legacy.find(strings)?.value}")
-        assertTrue("Zentri" !in strings, "a string naming a product belongs in src/main/brand-strings.xml, as a {token}")
+        assertTrue("Zentri" !in strings && "Krotri" !in strings, "a string naming a product belongs in src/main/brand-strings.xml, as a {token}")
 
         val template = file("src/main/brand-strings.xml").readText().withoutXmlComments()
         assertTrue(legacy.find(template) == null, "old product name in brand-strings.xml: ${legacy.find(template)?.value}")
-        assertTrue("Zentri" !in template, "brand-strings.xml names products by {token}, not by name")
+        assertTrue("Zentri" !in template && "Krotri" !in template, "brand-strings.xml names products by {token}, not by name")
         val known = build.obj("products").keys.flatMap { listOf(it, "$it.launcher") } + "channel"
         val tokens = Regex("""\{([\w.-]+)\}""").findAll(template).map { it.groupValues[1] }.toSet()
         assertEquals(emptySet(), tokens - known.toSet(), "unknown tokens")

@@ -1503,7 +1503,7 @@ class RelayMailSourceTest {
         val outcome = sourceRefusing("""{"error":"encryption_setup_required"}""").fetchInbox("INBOX", 50)
 
         assertEquals(MailOutcome.EncryptionSetupRequired(null), outcome)
-        assertEquals("Finish email encryption setup in Zentri.me Mail on the web, then come back.", outcome.userFacingMessage())
+        assertEquals("Finish email encryption setup in Krotri Mail on the web, then come back.", outcome.userFacingMessage())
     }
 
     /** Matched on the code only: other 403s, prose naming it, and the code on another status stay as they were. */

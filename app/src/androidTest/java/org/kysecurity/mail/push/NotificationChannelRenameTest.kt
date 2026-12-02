@@ -27,6 +27,6 @@ class NotificationChannelRenameTest {
 
         val channel = manager.getNotificationChannel("kypost_push")
         assertEquals(context.getString(R.string.brand_name), channel.name.toString())
-        assertEquals("Zentri.me Mail", channel.name.toString())
+        assertEquals("Krotri Mail", channel.name.toString())
     }
 }

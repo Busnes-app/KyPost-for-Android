@@ -19,9 +19,9 @@ class BrandLabelsTest {
     @Test
     fun applicationAndLauncherLabels() {
         val pm = context.packageManager
-        assertEquals("Zentri.me Mail$suffix", context.applicationInfo.loadLabel(pm).toString())
+        assertEquals("Krotri Mail$suffix", context.applicationInfo.loadLabel(pm).toString())
         val launcher = pm.getActivityInfo(ComponentName(context, MainActivity::class.java), 0)
         assertEquals("Mail$suffix", launcher.loadLabel(pm).toString())
-        assertEquals("Zentri.me Mail", context.getString(R.string.brand_name))
+        assertEquals("Krotri Mail", context.getString(R.string.brand_name))
     }
 }

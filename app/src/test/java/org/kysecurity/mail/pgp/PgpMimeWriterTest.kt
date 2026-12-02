@@ -160,7 +160,7 @@ class PgpMimeWriterTest {
             armoredMessage = "-----BEGIN PGP MESSAGE-----\n\nZm9v\n-----END PGP MESSAGE-----",
         )
         val headers = mime.substring(0, mime.indexOf("\r\n\r\n")).lines()
-        assertEquals(listOf("Subject: [Encrypted] Email sent by Zentri.me Mail"), headers.filter { it.startsWith("Subject:") })
+        assertEquals(listOf("Subject: [Encrypted] Email sent by Krotri Mail"), headers.filter { it.startsWith("Subject:") })
         assertFalse(mime.contains(LEGACY_OUTER_PLACEHOLDER_SUBJECT))
     }
 
@@ -168,7 +168,7 @@ class PgpMimeWriterTest {
     @Test
     fun bothPlaceholdersAreRecognisedAndNothingElse() {
         assertTrue(isOuterPlaceholderSubject("[Encrypted] Email Sent by KyPost"))
-        assertTrue(isOuterPlaceholderSubject("[Encrypted] Email sent by Zentri.me Mail"))
+        assertTrue(isOuterPlaceholderSubject("[Encrypted] Email sent by Krotri Mail"))
         listOf("", "Lunch on Thursday", "[Encrypted] Email sent by KyPost", "Re: [Encrypted] Email Sent by KyPost")
             .forEach { assertFalse(it, isOuterPlaceholderSubject(it)) }
     }
