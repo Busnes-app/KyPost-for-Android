@@ -28,6 +28,13 @@ Owns Android instrumentation tests executed on emulator/device.
 - `ActivityScenario.close()` waits 45s whenever androidx.test's EmptyActivity is already on top.
   A test that ends in `CREATED` moves back to `RESUMED` first; a for-result launch whose screen
   finished calls `awaitDestroyed()` (`ScenarioClose.kt`) after its last assertion.
+- `KeyguardGuard` (a JUnit `RunListener`, registered as the `listener` runner argument in
+  `app/build.gradle.kts`) runs before every test class. It wakes the device and, if the keyguard
+  is up, re-enters the PIN given as `ciDevicePin` (CI's disposable emulator only). It then throws
+  with the keyguard state, which JUnit reports as a test-mechanism failure. Without `ciDevicePin`
+  it changes no settings. Don't remove it or catch its failure: a keyguard that re-arms mid-run
+  otherwise shows up as dozens of lifecycle failures in the app (run 47117393060).
+  `scripts/ci-keyguard.sh` is the shell half: `unlock` before the suite, `watch` during it.
 - CI runs `ComposeDraftEditTest` alone before the suite and stops the leg if it fails; it holds
   the regression for the editor's late "empty" report (queue run 47108953212).
 - Independent composition launches clear the preceding scenario’s in-memory draft unless the test explicitly exercises restoration. MediaStore fixture cleanup is best effort on disposable emulators; a disappearing external volume must not mask the assertion result.
