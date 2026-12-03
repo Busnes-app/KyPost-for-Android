@@ -205,7 +205,6 @@ internal class EncryptedMessageReader(
         val protection = classifyMessageProtection(
             rootContentType = body.rootContentType,
             hasRootFromHeader = body.hasRootFromHeader,
-            senderAddress = payload.resolvedSender,
             verified = verified,
         )
         return ReadOutcome.Decrypted(

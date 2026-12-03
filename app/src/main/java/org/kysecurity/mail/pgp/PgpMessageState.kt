@@ -42,12 +42,16 @@ enum class MessageProtection {
     SENDER,
 }
 
-/** Classify only the root of a successfully opened ciphertext, never a nested part
- *  (mirrors KyPost-Server #821 `messageProtection` in `frontend/src/lib/mimeContent.ts`). */
+/** Classify only the root of a successfully opened ciphertext, never a nested part.
+ *
+ *  Arrival sealing is recognized from the hosted `x-kypost-seal="arrival-v1"` wrapper marker (a
+ *  downgrade that never grants trust). Sender-side encryption requires independently authenticated
+ *  evidence on this device (a verified inline OpenPGP signature against a locally pinned sender
+ *  key) over a non-wrapper entity without an intact RFC 5322 `From` header; unsigned or unverified
+ *  ciphertext stays `null` so the reader keeps the generic `"PGP: encrypted"` badge. */
 fun classifyMessageProtection(
     rootContentType: String?,
     hasRootFromHeader: Boolean,
-    senderAddress: String,
     verified: Boolean,
 ): MessageProtection? {
     val parsed = rootContentType?.takeIf { it.isNotBlank() }?.let {
@@ -57,12 +61,10 @@ fun classifyMessageProtection(
         parsed.baseType.equals("multipart/mixed", ignoreCase = true) &&
         parsed.getParameter("protected-headers")?.trim()?.equals("v1", ignoreCase = true) == true &&
         parsed.getParameter("boundary")?.trim()?.startsWith("pgpmail-") == true
-    if (storedWrapper && parsed!!.getParameter("x-kypost-seal")?.trim()?.equals("arrival-v1", ignoreCase = true) == true) {
+    if (storedWrapper && parsed.getParameter("x-kypost-seal")?.trim()?.equals("arrival-v1", ignoreCase = true) == true) {
         return MessageProtection.ARRIVAL
     }
-    // Legacy wrappers and intact RFC 5322 messages may have been sealed locally.
-    // Don't promise sender encryption without evidence that excludes those cases.
-    if (verified || (senderAddress.isNotBlank() && parsed != null && !storedWrapper && !hasRootFromHeader)) {
+    if (verified && parsed != null && !storedWrapper && !hasRootFromHeader) {
         return MessageProtection.SENDER
     }
     return null

@@ -115,8 +115,9 @@ adb install -r "$apk" >/dev/null
 # Light mode screenshots (Heather Light on Play, Busnes Light on F-Droid/GitHub)
 adb shell cmd uimode night no
 adb shell pm clear "$pkg" >/dev/null
+adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 adb shell am start -W -n "$pkg/org.kysecurity.mail.MainActivity" >/dev/null
-capture "01-launch-light" "Pair"
+capture "01-launch-light" "Scan QR"
 
 adb shell am start -W -n "$pkg/org.kysecurity.mail.ThemesActivity" >/dev/null
 if [ "$brand" = "krotri" ]; then

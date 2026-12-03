@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.kysecurity.mail.R
 
-/** Mirrors KyPost-Server #821 `messageProtection` vectors. */
+/** Protection classification on locally decrypted root MIME headers. */
 class MessageProtectionTest {
 
     @Test
@@ -23,17 +23,17 @@ class MessageProtectionTest {
         val parsed = requireNotNull(PgpMimeReader.read(raw))
         assertEquals(
             MessageProtection.ARRIVAL,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, "alice@example.test", verified = false),
+            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false),
         )
         // Arrival marker takes precedence even if verified were true.
         assertEquals(
             MessageProtection.ARRIVAL,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, "alice@example.test", verified = true),
+            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true),
         )
     }
 
     @Test
-    fun ordinarySenderEncryptedMimeClassifiesAsSender() {
+    fun unsignedOrdinaryMimeStaysUnknownAndVerifiedClassifiesAsSender() {
         val raw = (
             "Content-Type: text/plain; charset=utf-8\r\n" +
                 "Subject: Secret\r\n" +
@@ -41,14 +41,16 @@ class MessageProtectionTest {
                 "End-to-end body\r\n"
             ).toByteArray(Charsets.UTF_8)
         val parsed = requireNotNull(PgpMimeReader.read(raw))
+        // Unsigned ciphertext proves only encryption to this device, never sender-side origin.
+        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false))
         assertEquals(
             MessageProtection.SENDER,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, "alice@example.test", verified = false),
+            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true),
         )
     }
 
     @Test
-    fun legacyStoredWrapperWithoutMarkerIsAmbiguousUnlessVerified() {
+    fun legacyStoredWrapperWithoutMarkerStaysUnknown() {
         val raw = (
             "Content-Type: multipart/mixed; protected-headers=\"v1\"; boundary=\"pgpmail-legacy1\"\r\n" +
                 "Subject: Older seal\r\n" +
@@ -60,15 +62,12 @@ class MessageProtectionTest {
                 "--pgpmail-legacy1--\r\n"
             ).toByteArray(Charsets.UTF_8)
         val parsed = requireNotNull(PgpMimeReader.read(raw))
-        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, "alice@example.test", verified = false))
-        assertEquals(
-            MessageProtection.SENDER,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, "alice@example.test", verified = true),
-        )
+        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false))
+        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true))
     }
 
     @Test
-    fun intactRfc5322WithFromHeaderIsAmbiguousUnlessVerified() {
+    fun intactRfc5322WithFromHeaderStaysUnknown() {
         val raw = (
             "From: Alice <alice@example.test>\r\n" +
                 "Content-Type: text/plain; charset=utf-8\r\n" +
@@ -77,15 +76,12 @@ class MessageProtectionTest {
                 "Body\r\n"
             ).toByteArray(Charsets.UTF_8)
         val parsed = requireNotNull(PgpMimeReader.read(raw))
-        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, "alice@example.test", verified = false))
-        assertEquals(
-            MessageProtection.SENDER,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, "alice@example.test", verified = true),
-        )
+        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false))
+        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true))
     }
 
     @Test
-    fun nestedArrivalMarkerDoesNotOverrideSenderEncryptedRoot() {
+    fun nestedArrivalMarkerDoesNotOverrideVerifiedRoot() {
         val raw = (
             "Content-Type: multipart/mixed; boundary=\"outer-bound\"\r\n" +
                 "\r\n" +
@@ -100,9 +96,10 @@ class MessageProtectionTest {
                 "--outer-bound--\r\n"
             ).toByteArray(Charsets.UTF_8)
         val parsed = requireNotNull(PgpMimeReader.read(raw))
+        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false))
         assertEquals(
             MessageProtection.SENDER,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, "alice@example.test", verified = false),
+            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true),
         )
     }
 

@@ -79,6 +79,46 @@ class EncryptedMessageReaderTest {
         val outcome = read(r) as ReadOutcome.Decrypted
 
         assertEquals(PgpSignatureState.UNSIGNED, outcome.signature)
+        assertEquals(null, outcome.protection)
+        assertEquals(
+            org.kysecurity.mail.R.string.email_pgp_badge_encrypted,
+            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, outcome.protection),
+        )
+    }
+
+    @Test
+    fun locallyVerifiedSignedCiphertextClassifiesAsSenderAndArrivalMarkerAsArrival() {
+        val senderMime = "Content-Type: text/plain; charset=utf-8\r\n\r\nSigned and encrypted by sender.\r\n"
+        val signedEncrypted = PgpEncryptor.encrypt(
+            plaintext = senderMime.toByteArray(Charsets.UTF_8),
+            recipientPublicKeys = listOf(TestPgpPrivateKey.ARMORED_PUBLIC),
+            armoredSigningKey = TestPgpPrivateKey.ARMORED_PRIVATE.toCharArray(),
+        ) as EncryptResult.Ok
+        val (verifiedReader, _) = reader(
+            payloads = FakePayloadSource(successPayload(encrypted = signedEncrypted.armored)),
+            localKeys = bobHeldLocally,
+        )
+        val verifiedOutcome = read(verifiedReader) as ReadOutcome.Decrypted
+        assertEquals(MessageProtection.SENDER, verifiedOutcome.protection)
+        assertEquals(
+            org.kysecurity.mail.R.string.email_pgp_badge_encrypted_by_sender,
+            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, verifiedOutcome.protection),
+        )
+
+        val arrivalMime = "Content-Type: multipart/mixed; protected-headers=\"v1\"; x-kypost-seal=\"arrival-v1\"; boundary=\"pgpmail-seal1\"\r\n" +
+            "\r\n--pgpmail-seal1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSealed on arrival.\r\n--pgpmail-seal1--\r\n"
+        val arrivalEncrypted = PgpEncryptor.encrypt(
+            plaintext = arrivalMime.toByteArray(Charsets.UTF_8),
+            recipientPublicKeys = listOf(TestPgpPrivateKey.ARMORED_PUBLIC),
+            armoredSigningKey = null,
+        ) as EncryptResult.Ok
+        val (arrivalReader, _) = reader(payloads = FakePayloadSource(successPayload(encrypted = arrivalEncrypted.armored)))
+        val arrivalOutcome = read(arrivalReader) as ReadOutcome.Decrypted
+        assertEquals(MessageProtection.ARRIVAL, arrivalOutcome.protection)
+        assertEquals(
+            org.kysecurity.mail.R.string.email_pgp_badge_encrypted_on_arrival,
+            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, arrivalOutcome.protection),
+        )
     }
 
     @Test
