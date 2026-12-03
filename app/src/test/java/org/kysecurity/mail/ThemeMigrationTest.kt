@@ -6,45 +6,53 @@ import org.junit.Test
 /** Saved theme values from before the six pairs, and the new two-key form. */
 class ThemeMigrationTest {
 
+    private val isKrotri = BuildConfig.BRAND_PROFILE == "krotri"
     private fun pair(id: String) = THEME_PAIRS.single { it.id == id }
     private fun choice(id: String, mode: ThemeMode) = ThemeChoice(pair(id), mode)
 
     @Test
-    fun nothingSavedIsBusnesFollowingTheSystem() {
+    fun nothingSavedIsDefaultFollowingTheSystem() {
         assertEquals(DEFAULT_THEME_CHOICE, resolveThemeChoice(null, null))
     }
 
     @Test
-    fun theOldFollowSystemIsBusnesFollowingTheSystem() {
+    fun theOldFollowSystemIsDefaultFollowingTheSystem() {
         assertEquals(DEFAULT_THEME_CHOICE, resolveThemeChoice("Follow system", null))
     }
 
     @Test
-    fun anOldBusnesHalfKeepsItsHalfForced() {
-        assertEquals(choice("busnes-pair", ThemeMode.LIGHT), resolveThemeChoice("Busnes Light", null))
-        assertEquals(choice("busnes-pair", ThemeMode.DARK), resolveThemeChoice("Busnes Dark", null))
+    fun anOldBrandDefaultHalfKeepsItsHalfForced() {
+        if (isKrotri) {
+            assertEquals(choice("heather-pair", ThemeMode.LIGHT), resolveThemeChoice("Heather Light", null))
+            assertEquals(choice("heather-pair", ThemeMode.DARK), resolveThemeChoice("Heather Dark", null))
+            assertEquals(DEFAULT_THEME_CHOICE, resolveThemeChoice("Busnes Dark", null))
+        } else {
+            assertEquals(choice("busnes-pair", ThemeMode.LIGHT), resolveThemeChoice("Busnes Light", null))
+            assertEquals(choice("busnes-pair", ThemeMode.DARK), resolveThemeChoice("Busnes Dark", null))
+            assertEquals(DEFAULT_THEME_CHOICE, resolveThemeChoice("Heather Dark", null))
+        }
     }
 
     @Test
     fun anOldSurvivingHalfKeepsItsPairAndHalf() {
         assertEquals(choice("matter-pair", ThemeMode.LIGHT), resolveThemeChoice("Light Matter", null))
         assertEquals(choice("matter-pair", ThemeMode.DARK), resolveThemeChoice("Dark Matter", null))
-        assertEquals(choice("ocean-pair", ThemeMode.LIGHT), resolveThemeChoice("White Cliffs", null))
-        assertEquals(choice("ocean-pair", ThemeMode.DARK), resolveThemeChoice("Ocean", null))
         assertEquals(choice("forest-pair", ThemeMode.DARK), resolveThemeChoice("Forest", null))
-        assertEquals(choice("ky-pair", ThemeMode.LIGHT), resolveThemeChoice("Polished Ky", null))
-        assertEquals(choice("ky-pair", ThemeMode.DARK), resolveThemeChoice("Patina Ky", null))
+        assertEquals(choice("nord-pair", ThemeMode.LIGHT), resolveThemeChoice("Paper Clean", null))
+        assertEquals(choice("nord-pair", ThemeMode.DARK), resolveThemeChoice("Nord", null))
     }
 
     @Test
-    fun everyRemovedPaletteResetsToBusnesFollowingTheSystem() {
-        listOf("Tropics", "Tropic Night", "Coffee", "Cyber Punk", "Neon Purple", "Space", "Sky", "Sun", "Retired Theme", "")
-            .forEach { assertEquals(it, DEFAULT_THEME_CHOICE, resolveThemeChoice(it, null)) }
+    fun everyRemovedPaletteResetsToDefaultFollowingTheSystem() {
+        listOf(
+            "Tropics", "Tropic Night", "Coffee", "Cyber Punk", "Neon Purple", "Space", "Sky", "Sun",
+            "White Cliffs", "Ocean", "Polished Ky", "Patina Ky", "ocean-pair", "ky-pair", "Retired Theme", "",
+        ).forEach { assertEquals(it, DEFAULT_THEME_CHOICE, resolveThemeChoice(it, null)) }
     }
 
     @Test
     fun aLegacyNameIgnoresAStrayModeKey() {
-        assertEquals(choice("busnes-pair", ThemeMode.DARK), resolveThemeChoice("Busnes Dark", "light"))
+        assertEquals(choice("matter-pair", ThemeMode.DARK), resolveThemeChoice("Dark Matter", "light"))
         assertEquals(DEFAULT_THEME_CHOICE, resolveThemeChoice("Coffee", "dark"))
     }
 
@@ -57,8 +65,8 @@ class ThemeMigrationTest {
 
     @Test
     fun aSavedPairWithAMissingOrUnknownModeFollowsTheSystem() {
-        assertEquals(choice("ky-pair", ThemeMode.SYSTEM), resolveThemeChoice("ky-pair", null))
-        assertEquals(choice("ky-pair", ThemeMode.SYSTEM), resolveThemeChoice("ky-pair", "sepia"))
+        assertEquals(choice("damson-pair", ThemeMode.SYSTEM), resolveThemeChoice("damson-pair", null))
+        assertEquals(choice("damson-pair", ThemeMode.SYSTEM), resolveThemeChoice("damson-pair", "sepia"))
     }
 
     @Test

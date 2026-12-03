@@ -1,1 +1,1 @@
-Email client for Krotri Mail and self-hosted KyPost servers
+Email client for self-hosted KyPost servers

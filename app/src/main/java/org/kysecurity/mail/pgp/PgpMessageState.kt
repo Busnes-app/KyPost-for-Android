@@ -33,11 +33,48 @@ fun pgpMessageStateOf(
     else -> PgpMessageState.CLIENT_PROTECTED
 }
 
-/** The reader's encryption badge, the same two labels as iOS and the web reader. Null: not encrypted. */
+/** How an encrypted message's protection started, determined locally from the decrypted root MIME. */
+enum class MessageProtection {
+    /** Sealed by the hosted service on arrival (`x-kypost-seal="arrival-v1"`). */
+    ARRIVAL,
+
+    /** Encrypted before arrival by the sender. */
+    SENDER,
+}
+
+/** Classify only the root of a successfully opened ciphertext, never a nested part
+ *  (mirrors KyPost-Server #821 `messageProtection` in `frontend/src/lib/mimeContent.ts`). */
+fun classifyMessageProtection(
+    rootContentType: String?,
+    hasRootFromHeader: Boolean,
+    senderAddress: String,
+    verified: Boolean,
+): MessageProtection? {
+    val parsed = rootContentType?.takeIf { it.isNotBlank() }?.let {
+        runCatching { jakarta.mail.internet.ContentType(it) }.getOrNull()
+    }
+    val storedWrapper = parsed != null &&
+        parsed.baseType.equals("multipart/mixed", ignoreCase = true) &&
+        parsed.getParameter("protected-headers")?.trim()?.equals("v1", ignoreCase = true) == true &&
+        parsed.getParameter("boundary")?.trim()?.startsWith("pgpmail-") == true
+    if (storedWrapper && parsed!!.getParameter("x-kypost-seal")?.trim()?.equals("arrival-v1", ignoreCase = true) == true) {
+        return MessageProtection.ARRIVAL
+    }
+    // Legacy wrappers and intact RFC 5322 messages may have been sealed locally.
+    // Don't promise sender encryption without evidence that excludes those cases.
+    if (verified || (senderAddress.isNotBlank() && parsed != null && !storedWrapper && !hasRootFromHeader)) {
+        return MessageProtection.SENDER
+    }
+    return null
+}
+
+/** The reader's encryption badge, matching the web reader's two lock states when decrypted locally. Null: not encrypted. */
 @androidx.annotation.StringRes
-fun pgpEncryptionBadgeOf(state: PgpMessageState): Int? = when (state) {
-    PgpMessageState.NONE -> null
-    PgpMessageState.DECRYPT_FAILED -> org.kysecurity.mail.R.string.email_pgp_badge_decrypt_failed
+fun pgpEncryptionBadgeOf(state: PgpMessageState, protection: MessageProtection? = null): Int? = when {
+    state == PgpMessageState.NONE -> null
+    state == PgpMessageState.DECRYPT_FAILED -> org.kysecurity.mail.R.string.email_pgp_badge_decrypt_failed
+    protection == MessageProtection.ARRIVAL -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted_on_arrival
+    protection == MessageProtection.SENDER -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted_by_sender
     else -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted
 }
 

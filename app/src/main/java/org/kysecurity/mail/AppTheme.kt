@@ -55,7 +55,13 @@ data class ThemePalette(
 )
 
 /** A light half and a dark half under one name (ky-ui `THEME_PAIRS`). [id] is what is saved. */
-data class ThemePair(val id: String, val name: String, val light: ThemePalette, val dark: ThemePalette)
+data class ThemePair(
+    val id: String,
+    val name: String,
+    val light: ThemePalette,
+    val dark: ThemePalette,
+    val brand: String? = null,
+)
 
 data class ThemeChoice(val pair: ThemePair, val mode: ThemeMode)
 
@@ -88,16 +94,23 @@ private fun darkHalf(
     danger: String = DANGER_DARK, warning: String = WARNING_DARK, success: String = SUCCESS_DARK,
 ) = ThemePalette(bg, panel, ink, inkStrong, accent, accentSoft, line, avatarStart, avatarEnd, avatarBorder, danger, warning, success)
 
-// Values are ky-ui src/themes.js THEME_PALETTES and tokens.css (Busnes); keep them identical.
+// Values are ky-ui src/themes.js THEME_PALETTES and tokens.css (Busnes, Heather); keep them identical.
 // Busnes `line` is the handoff's control border composited onto `panel` — blend() drops alpha,
 // so a translucent line would paint applyEmptyStateBackground's dashed border near-black on cream.
 // accentSoft is ky-ui's; Nord Dark's rgba(136,192,208,0.2) is composited onto panel, like line.
 // Avatar stops are Android's own (STYLE_GUIDE.md §1); buttonText falls out of readableOn(accent).
-val THEME_PAIRS = listOf(
+val ALL_THEME_PAIRS = listOf(
     ThemePair(
         "busnes-pair", "Busnes",
         lightHalf("#f8f6f0", "#ffffff", "#566461", "#182326", "#bf3f18", "#fbf0ec", "#cccfcf", "#bf3f18", "#e65124", "#bf3f18"),
         darkHalf("#182326", "#1f2b2e", "#b3bcb8", "#f2efe8", "#f5865f", "#2b2622", "#525a5b", "#f5865f", "#f26a3d", "#f5865f"),
+        brand = "ky",
+    ),
+    ThemePair(
+        "heather-pair", "Heather",
+        lightHalf("#f3f4f7", "#ffffff", "#4c5061", "#1b1e2b", "#5b4482", "#ece8f5", "#c8cbd6", "#5b4482", "#7d62a8", "#5b4482"),
+        darkHalf("#1e212b", "#282c38", "#bcc1d4", "#eff1f7", "#baa6e3", "#35314a", "#43485c", "#baa6e3", "#8f78bf", "#baa6e3"),
+        brand = "krotri",
     ),
     ThemePair(
         "matter-pair", "Matter",
@@ -105,9 +118,9 @@ val THEME_PAIRS = listOf(
         darkHalf("#1d1b19", "#292725", "#cfc6bb", "#f0e9df", "#c29a72", "#49392c", "#45403a", "#c29a72", "#9a7450", "#8f6b4a"),
     ),
     ThemePair(
-        "ocean-pair", "Ocean",
-        lightHalf("#f7f9fb", "#ffffff", "#2e4c63", "#163246", "#1d5fa6", "#dde9f7", "#c7d6df", "#1d5fa6", "#2f7fb0", "#1d5fa6"),
-        darkHalf("#0f1b24", "#152a36", "#b8d8e8", "#e0f2fb", "#6aa8e8", "#1f3a55", "#2f5567", "#6aa8e8", "#4f91a6", "#4f91a6"),
+        "keystone-pair", "Keystone",
+        lightHalf("#f4f4f9", "#ffffff", "#4b4d63", "#181926", "#4c42b3", "#eae8fa", "#cacad9", "#4c42b3", "#6b61cf", "#4c42b3"),
+        darkHalf("#13141f", "#1c1e2e", "#b5b8cf", "#eff0fa", "#a59eff", "#28284a", "#383a54", "#a59eff", "#7c73d9", "#a59eff"),
     ),
     // Teal success: the shared green sits too close to Forest's green accent.
     ThemePair(
@@ -115,10 +128,11 @@ val THEME_PAIRS = listOf(
         lightHalf("#f3f6ef", "#fcfdf9", "#435342", "#203322", "#4b6b37", "#e2ebda", "#c5d0bc", "#4b6b37", "#6f8d5a", "#4b6b37", success = "#00737a"),
         darkHalf("#142018", "#1f2f24", "#c7dbc7", "#e3f0df", "#8faa74", "#3a5837", "#4f694f", "#8faa74", "#6f8d5a", "#6f8d5a", success = "#6ee0d0"),
     ),
+    // Vermilion danger: the shared crimson sits too close to Damson's berry accent.
     ThemePair(
-        "ky-pair", "Ky",
-        lightHalf("#eef2f6", "#ffffff", "#475569", "#0f172a", "#08758b", "#daf2f4", "#c2cdd8", "#08758b", "#10b981", "#059669"),
-        darkHalf("#10161e", "#1b2530", "#afbdca", "#e2e8f0", "#6fc9cc", "#203d41", "#34414d", "#6fc9cc", "#10b981", "#0e9668"),
+        "damson-pair", "Damson",
+        lightHalf("#f5f4f6", "#ffffff", "#504b57", "#1f1b24", "#882c5b", "#f6e5ee", "#cfc9d4", "#882c5b", "#a94778", "#882c5b", danger = "#bd2315"),
+        darkHalf("#1d1d26", "#272733", "#c2bfd0", "#f2f0f7", "#e391c2", "#412a3b", "#454457", "#e391c2", "#b86698", "#e391c2", danger = "#ff9173"),
     ),
     // Nord Dark keeps its own base danger and success.
     ThemePair(
@@ -128,25 +142,43 @@ val THEME_PAIRS = listOf(
     ),
 )
 
-/** Fallback when nothing is saved, and when a saved theme is no longer offered. */
-val DEFAULT_THEME_CHOICE = ThemeChoice(THEME_PAIRS.first(), ThemeMode.SYSTEM)
+internal fun themePairsForBrand(brand: String): List<ThemePair> =
+    ALL_THEME_PAIRS.filter { it.brand == null || it.brand == brand }
 
-private fun pair(id: String) = THEME_PAIRS.first { it.id == id }
+val THEME_PAIRS: List<ThemePair> = themePairsForBrand(BuildConfig.BRAND_PROFILE)
+
+/** Fallback when nothing is saved, and when a saved theme is no longer offered. */
+val DEFAULT_THEME_CHOICE = ThemeChoice(
+    THEME_PAIRS.firstOrNull { it.id == BuildConfig.DEFAULT_THEME_PAIR } ?: THEME_PAIRS.first(),
+    ThemeMode.SYSTEM,
+)
+
+private fun pairOrNull(id: String) = THEME_PAIRS.firstOrNull { it.id == id }
 
 /** Names saved before the pairs. A surviving half keeps the mode its choice fixed; every other
- *  retired palette (Tropics, Coffee, Sky, ...) is absent and resets to [DEFAULT_THEME_CHOICE]. */
-internal val LEGACY_THEME_NAMES: Map<String, ThemeChoice> = mapOf(
-    "Follow system" to DEFAULT_THEME_CHOICE,
-    "Busnes Light" to ThemeChoice(pair("busnes-pair"), ThemeMode.LIGHT),
-    "Busnes Dark" to ThemeChoice(pair("busnes-pair"), ThemeMode.DARK),
-    "Light Matter" to ThemeChoice(pair("matter-pair"), ThemeMode.LIGHT),
-    "Dark Matter" to ThemeChoice(pair("matter-pair"), ThemeMode.DARK),
-    "White Cliffs" to ThemeChoice(pair("ocean-pair"), ThemeMode.LIGHT),
-    "Ocean" to ThemeChoice(pair("ocean-pair"), ThemeMode.DARK),
-    "Forest" to ThemeChoice(pair("forest-pair"), ThemeMode.DARK),
-    "Polished Ky" to ThemeChoice(pair("ky-pair"), ThemeMode.LIGHT),
-    "Patina Ky" to ThemeChoice(pair("ky-pair"), ThemeMode.DARK),
-)
+ *  retired palette (Tropics, Coffee, Ocean, Ky, ...) is absent and resets to [DEFAULT_THEME_CHOICE]. */
+internal val LEGACY_THEME_NAMES: Map<String, ThemeChoice> = buildMap {
+    put("Follow system", DEFAULT_THEME_CHOICE)
+    pairOrNull("busnes-pair")?.let {
+        put("Busnes Light", ThemeChoice(it, ThemeMode.LIGHT))
+        put("Busnes Dark", ThemeChoice(it, ThemeMode.DARK))
+    }
+    pairOrNull("heather-pair")?.let {
+        put("Heather Light", ThemeChoice(it, ThemeMode.LIGHT))
+        put("Heather Dark", ThemeChoice(it, ThemeMode.DARK))
+    }
+    pairOrNull("matter-pair")?.let {
+        put("Light Matter", ThemeChoice(it, ThemeMode.LIGHT))
+        put("Dark Matter", ThemeChoice(it, ThemeMode.DARK))
+    }
+    pairOrNull("forest-pair")?.let {
+        put("Forest", ThemeChoice(it, ThemeMode.DARK))
+    }
+    pairOrNull("nord-pair")?.let {
+        put("Paper Clean", ThemeChoice(it, ThemeMode.LIGHT))
+        put("Nord", ThemeChoice(it, ThemeMode.DARK))
+    }
+}
 
 /** Reads both stored values. A legacy name never had a mode key, so its own mode wins. */
 internal fun resolveThemeChoice(savedTheme: String?, savedMode: String?): ThemeChoice {

@@ -6,6 +6,8 @@
      per-flavor label suffix. Other strings stay in res/values/strings.xml. -->
 <resources>
     <string name="brand_name" translatable="false">{kypost}</string>
+    <string name="brand_operator_line" translatable="false">{operatorLine}</string>
+    <string name="email_pgp_protection_arrival_details">{kypost} encrypted this copy when it arrived, before storing it. This protection starts at arrival, not at send time.</string>
     <!-- The application label: settings, the kypost:// chooser, the contacts account label. -->
     <string name="app_name" translatable="false">{kypost}{channel}</string>
     <!-- Under the launcher icon only (MainActivity's label). -->

@@ -75,7 +75,7 @@ fun showAboutDialog(activity: Activity) {
 
     val currentYear = Calendar.getInstance().get(Calendar.YEAR).toString()
     val about = TextView(activity).apply {
-        text = activity.getString(R.string.about_body, currentYear)
+        text = activity.getString(R.string.about_body, BuildConfig.OPERATOR_LINE, currentYear)
         setTextColor(ink)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setLineSpacing(dp(4).toFloat(), 1f)

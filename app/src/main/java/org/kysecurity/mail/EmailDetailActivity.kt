@@ -81,6 +81,7 @@ class EmailDetailActivity : LockedActivity() {
     private lateinit var pgpBar: View
     private lateinit var pgpText: TextView
     private lateinit var pgpEncryptedBadge: com.google.android.material.chip.Chip
+    private lateinit var pgpProtectionDetails: TextView
     private lateinit var subjectView: TextView
     private lateinit var fromView: TextView
     private lateinit var recipientsView: TextView
@@ -239,6 +240,7 @@ class EmailDetailActivity : LockedActivity() {
         pgpBar = findViewById(R.id.emailPgpBar)
         pgpText = findViewById(R.id.emailPgpText)
         pgpEncryptedBadge = findViewById(R.id.emailPgpEncryptedBadge)
+        pgpProtectionDetails = findViewById(R.id.emailPgpProtectionDetails)
         btnOpenInWebmail = findViewById(R.id.btnOpenInWebmail)
         btnDecryptHere = findViewById(R.id.btnDecryptHere)
         btnRetryPayload = findViewById(R.id.btnRetryPayload)
@@ -684,9 +686,16 @@ class EmailDetailActivity : LockedActivity() {
         }
     }
 
-    /** iOS and the web reader say "PGP: encrypted" above the signature state; so does this. */
-    private fun renderEncryptionBadge(state: PgpMessageState) {
-        val label = org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(state)
+    /** Matches webmail's protection states after local decryption ("Encrypted on arrival" /
+     *  "End-to-end encrypted by sender"), or "PGP: encrypted" / "PGP: could not decrypt" otherwise. */
+    private fun renderEncryptionBadge(
+        state: PgpMessageState,
+        protection: org.kysecurity.mail.pgp.MessageProtection? = null,
+    ) {
+        pgpProtectionDetails.visibility = View.GONE
+        pgpProtectionDetails.text = ""
+        pgpEncryptedBadge.setOnClickListener(null)
+        val label = org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(state, protection)
         pgpEncryptedBadge.visibility = if (label == null) View.GONE else View.VISIBLE
         if (label == null) return
         pgpEncryptedBadge.setText(label)
@@ -695,6 +704,19 @@ class EmailDetailActivity : LockedActivity() {
             pgpEncryptedBadge,
             if (state == PgpMessageState.DECRYPT_FAILED) StatusTone.DANGER else StatusTone.SUCCESS,
         )
+        if (protection != null && state != PgpMessageState.DECRYPT_FAILED) {
+            val detailRes = when (protection) {
+                org.kysecurity.mail.pgp.MessageProtection.ARRIVAL -> R.string.email_pgp_protection_arrival_details
+                org.kysecurity.mail.pgp.MessageProtection.SENDER -> R.string.email_pgp_protection_sender_details
+            }
+            pgpProtectionDetails.setText(detailRes)
+            pgpEncryptedBadge.isClickable = true
+            pgpEncryptedBadge.isFocusable = true
+            pgpEncryptedBadge.setOnClickListener {
+                pgpProtectionDetails.visibility =
+                    if (pgpProtectionDetails.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+        }
     }
 
     /** Shared by [renderPgpBar] and [renderReadOutcome] so the wording cannot drift. */
@@ -782,6 +804,9 @@ class EmailDetailActivity : LockedActivity() {
                 imagesBlockedBar.visibility = if (plainText == null && rendered.hasRemoteImages) View.VISIBLE else View.GONE
                 // The real subject from the encrypted part's protected headers; the envelope one is a placeholder.
                 outcome.body.protectedSubject?.let { subjectView.text = it }
+                if (outcome.protection != null) {
+                    renderEncryptionBadge(PgpMessageState.CLIENT_PROTECTED, outcome.protection)
+                }
                 // The verdict actually safe to display — see displaySignatureVerdict's KDoc for why
                 // this can differ from outcome.signature itself.
                 val verdict = displaySignatureVerdict(outcome)
@@ -856,6 +881,7 @@ class EmailDetailActivity : LockedActivity() {
 
     /** Padlock and webmail button appear together, except when [webmailUnavailable]. */
     private fun showLocked(notice: String) {
+        pgpProtectionDetails.visibility = View.GONE
         webView.visibility = View.GONE
         plainTextScroll.visibility = View.GONE
         // Otherwise the decrypted plaintext DOM from an earlier Decrypted render lives on behind

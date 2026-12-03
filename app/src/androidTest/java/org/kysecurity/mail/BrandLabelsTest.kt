@@ -19,9 +19,12 @@ class BrandLabelsTest {
     @Test
     fun applicationAndLauncherLabels() {
         val pm = context.packageManager
-        assertEquals("Krotri Mail$suffix", context.applicationInfo.loadLabel(pm).toString())
+        val isPlay = BuildConfig.FLAVOR == "play"
+        val expectedBrand = if (isPlay) "Krotri Mail" else "KyPost"
+        val expectedLauncher = if (isPlay) "Mail" else "KyPost"
+        assertEquals("$expectedBrand$suffix", context.applicationInfo.loadLabel(pm).toString())
         val launcher = pm.getActivityInfo(ComponentName(context, MainActivity::class.java), 0)
-        assertEquals("Mail$suffix", launcher.loadLabel(pm).toString())
-        assertEquals("Krotri Mail", context.getString(R.string.brand_name))
+        assertEquals("$expectedLauncher$suffix", launcher.loadLabel(pm).toString())
+        assertEquals(expectedBrand, context.getString(R.string.brand_name))
     }
 }
