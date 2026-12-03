@@ -25,6 +25,8 @@ enter_pin() {
 
 unlock() {
   adb push "$(dirname "$0")/keyguard-pin-device.sh" /data/local/tmp/keyguard-pin-device.sh > /dev/null || return 1
+  # Nothing else enters the PIN yet, so a lock left by an earlier run is safe to clear here.
+  adb shell rm -rf /data/local/tmp/keyguard-pin.lock
   # `stayon true` writes stay_on_while_plugged_in=15 (AC|USB|wireless|dock), a superset of 7. The
   # timeout is the half that does not depend on how the AVD reports its power source.
   adb shell svc power stayon true

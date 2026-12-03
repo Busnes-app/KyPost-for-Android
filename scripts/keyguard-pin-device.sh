@@ -4,12 +4,13 @@
 # ci-keyguard.sh watcher and the KeyguardGuard test listener. Two interleaved entries corrupt
 # each other's digits or type into the test Activity, so a lock directory lets one in at a time.
 L=/data/local/tmp/keyguard-pin.lock
-if ! mkdir "$L" 2> /dev/null; then
-  # Held. Older than 30 s means its holder died mid-entry (one entry takes ~4 s); take it over.
-  [ $(($(date +%s) - $(stat -c %Y "$L"))) -gt 30 ] || exit 0
-  touch "$L"
-fi
+# Only the caller whose mkdir succeeds goes on, and only it removes the lock. There is no stale-lock
+# takeover: two callers can both judge a lock stale. `ci-keyguard.sh unlock` clears a leftover lock
+# before the watcher or any test starts. A lock left mid-suite stops repairs, and KeyguardGuard then
+# fails the run loudly.
+mkdir "$L" 2> /dev/null || exit 0
 trap 'rmdir "$L"' EXIT
+trap 'exit 1' HUP INT TERM
 # Re-check under the lock: the other caller may have just unlocked it.
 dumpsys activity activities | grep -q "mKeyguardShowing=true" || exit 0
 input keyevent 224
