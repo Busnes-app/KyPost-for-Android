@@ -484,7 +484,7 @@ jobs:
             # keyguard is still up, so a re-arm can no longer pass for 48 app lifecycle failures
             # (run 47117393060). Output goes to a file, never the step's stdout, so nothing holds the
             # pipe open behind the runner; the poller retires on its own before the job timeout.
-            nohup sh scripts/ci-keyguard.sh watch > /tmp/keyguard-watch.txt 2>&1 &
+            echo 'MUTATION: watcher disabled'
 
             # The background assemble: wait, show it, and stop here if it failed.
             while [ ! -f /tmp/assemble.rc ]; do sleep 5; done
