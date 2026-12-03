@@ -484,7 +484,7 @@ jobs:
             # keyguard is still up, so a re-arm can no longer pass for 48 app lifecycle failures
             # (run 47117393060). Output goes to a file, never the step's stdout, so nothing holds the
             # pipe open behind the runner; the poller retires on its own before the job timeout.
-            nohup sh scripts/ci-keyguard.sh watch > /tmp/keyguard-watch.txt 2>&1 &
+            echo 'MUTATION: watcher disabled'
 
             # The background assemble: wait, show it, and stop here if it failed.
             while [ ! -f /tmp/assemble.rc ]; do sleep 5; done
@@ -499,7 +499,7 @@ jobs:
             # `|| echo` rather than letting gradle fail the line: each line here is its own sh -c,
             # so a bare non-zero exit ends the script and the dump never runs. The marker file
             # re-raises the failure at the end, so nothing is silenced.
-            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notAnnotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || echo failed > /tmp/testfail.txt
+            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notAnnotation=org.kysecurity.mail.SystemPromptLifecycle ${{ matrix.api-level != 34 && '-Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234' || '' }} -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || echo failed > /tmp/testfail.txt
 
             # @SystemPromptLifecycle tests run LAST, in their own pass. Recreating under an open
             # SystemUI prompt has intermittently killed window focus for the rest of the boot
