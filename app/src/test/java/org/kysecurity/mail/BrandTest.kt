@@ -8,10 +8,14 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** Display names come from the vendored ky-ui config (`brand/`), never from typed literals. */
+/** Per-channel branding comes from the vendored ky-ui configs (`brand/`): Play ships Krotri,
+ *  F-Droid and GitHub ship Ky. Never type display names as literals. */
 class BrandTest {
+
+    private val isPlay = BuildConfig.FLAVOR == "play"
 
     private fun file(path: String): File =
         listOf(File(path), File("app/$path"), File("../$path")).firstOrNull { it.exists() }
@@ -21,36 +25,88 @@ class BrandTest {
     private fun JsonObject.obj(vararg keys: String): JsonObject = keys.fold(this) { o, k -> o.getValue(k).jsonObject }
     private fun JsonObject.str(key: String): String = getValue(key).jsonPrimitive.content
 
-    private val build = json("brand/brand-build.json")
-    private val source = json("brand/brand.json")
-    private fun native(product: String, key: String) = build.obj("products", product, "native").str(key)
+    private val kySource = json("brand/brand.json")
+    private val kyBuild = json("brand/brand-build.json")
+    private val krotriSource = json("brand/brand-krotri.json")
+    private val krotriBuild = json("brand/brand-build-krotri.json")
+    private val activeBuild = if (isPlay) krotriBuild else kyBuild
 
-    /** Every old product name in brand.json, as a whole word. */
+    private fun native(build: JsonObject, product: String, key: String) =
+        build.obj("products", product, "native").str(key)
+
+    /** Every old/Ky product name from brand-krotri.json, as a whole word. */
     private val legacy = Regex(
-        source.obj("products").values.flatMap { p -> p.jsonObject.getValue("legacy").jsonArray.map { it.jsonPrimitive.content } }
+        krotriSource.obj("products").values.flatMap { p -> p.jsonObject.getValue("legacy").jsonArray.map { it.jsonPrimitive.content } }
             .distinct().joinToString("|", """\b(?:""", """)\b""") { Regex.escape(it) },
     )
 
     @Test
-    fun buildConfigCarriesTheVendoredNames() {
-        assertEquals(native("kypost", "name"), BuildConfig.BRAND_NAME)
-        assertEquals(native("kyidentity", "name"), BuildConfig.BRAND_ACCOUNT_NAME)
-        assertEquals(native("kycalendar", "name"), BuildConfig.BRAND_CALENDAR_NAME)
-        assertEquals(build.obj("strings").str("encryptedMailSubject"), BuildConfig.ENCRYPTED_MAIL_SUBJECT)
-        // The owner's Krotri wording (2 Dec 2026), pinned so a config refresh that changes it is seen.
-        assertEquals("Krotri Mail", BuildConfig.BRAND_NAME)
-        assertEquals("Mail", native("kypost", "launcherLabel"))
-        assertEquals("[Encrypted] Email sent by Krotri Mail", BuildConfig.ENCRYPTED_MAIL_SUBJECT)
+    fun buildConfigCarriesTheChannelBrandProfile() {
+        assertEquals(if (isPlay) "krotri" else "ky", BuildConfig.BRAND_PROFILE)
+        assertEquals(native(activeBuild, "kypost", "name"), BuildConfig.BRAND_NAME)
+        assertEquals(native(activeBuild, "kyidentity", "name"), BuildConfig.BRAND_ACCOUNT_NAME)
+        assertEquals(native(activeBuild, "kycalendar", "name"), BuildConfig.BRAND_CALENDAR_NAME)
+        assertEquals(activeBuild.obj("strings").str("operatorLine"), BuildConfig.OPERATOR_LINE)
+        assertEquals(activeBuild.obj("strings").str("encryptedMailSubject"), BuildConfig.ENCRYPTED_MAIL_SUBJECT)
+        assertEquals(if (isPlay) "heather-pair" else "busnes-pair", BuildConfig.DEFAULT_THEME_PAIR)
     }
 
-    /** brand-build.json is generated from brand.json; a hand edit to one of them shows here. */
     @Test
-    fun theGeneratedConfigMatchesItsSource() {
-        assertEquals(source.obj("strings"), build.obj("strings"))
-        source.obj("products").forEach { (id, product) ->
-            assertEquals(product.jsonObject.str("name"), native(id, "name"), id)
-            assertEquals(product.jsonObject.str("launcherLabel"), native(id, "launcherLabel"), id)
-            assertEquals(product.jsonObject.str("name"), build.obj("products", id, "store").str("title"), id)
+    fun nonPlayNeverShowsKrotriAndPlayNeverShowsKyProductNames() {
+        val kyProductNames = Regex("""\b(KyPost|KyDrive|KyCalendar|KyNotes|KyMessages|KyVault|KyIdentity|KySignOn|KyVerify|KyAuth)\b""")
+        val krotri = Regex("""\bKrotri\b""", RegexOption.IGNORE_CASE)
+        val zentri = Regex("""\bZentri\b|zentri\.me""", RegexOption.IGNORE_CASE)
+        val launcherLabel = native(activeBuild, "kypost", "launcherLabel")
+        val themeNames = THEME_PAIRS.map { it.name }
+        val displayValues = listOf(
+            BuildConfig.BRAND_NAME,
+            BuildConfig.BRAND_ACCOUNT_NAME,
+            BuildConfig.BRAND_CALENDAR_NAME,
+            BuildConfig.OPERATOR_LINE,
+            BuildConfig.ENCRYPTED_MAIL_SUBJECT,
+            launcherLabel,
+        ) + themeNames
+
+        displayValues.forEach { value ->
+            assertFalse(zentri.containsMatchIn(value), "leftover Zentri in '$value'")
+        }
+
+        if (isPlay) {
+            assertEquals("Krotri Mail", BuildConfig.BRAND_NAME)
+            assertEquals("Mail", launcherLabel)
+            assertEquals("Krotri Account", BuildConfig.BRAND_ACCOUNT_NAME)
+            assertEquals("Krotri is operated by busnes.app LLC. Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            assertFalse(BuildConfig.OPERATOR_LINE.contains("trade name", ignoreCase = true))
+            assertEquals("[Encrypted] Email sent by Krotri Mail", BuildConfig.ENCRYPTED_MAIL_SUBJECT)
+            displayValues.forEach { value ->
+                assertFalse(kyProductNames.containsMatchIn(value), "Play flavor must not show Ky product name in '$value'")
+            }
+            assertTrue("Heather" in themeNames, "Play offers Heather")
+            assertFalse("Busnes" in themeNames, "Play does not offer Busnes")
+        } else {
+            assertEquals("KyPost", BuildConfig.BRAND_NAME)
+            assertEquals("KyPost", launcherLabel)
+            assertEquals("KyIdentity", BuildConfig.BRAND_ACCOUNT_NAME)
+            assertEquals("Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            assertEquals("[Encrypted] Email Sent by KyPost", BuildConfig.ENCRYPTED_MAIL_SUBJECT)
+            displayValues.forEach { value ->
+                assertFalse(krotri.containsMatchIn(value), "non-Play flavor (${BuildConfig.FLAVOR}) must not show Krotri in '$value'")
+            }
+            assertTrue("Busnes" in themeNames, "non-Play offers Busnes")
+            assertFalse("Heather" in themeNames, "non-Play does not offer Heather")
+        }
+    }
+
+    /** Both brand-build files are generated from their brand source files; a hand edit shows here. */
+    @Test
+    fun theGeneratedConfigsMatchTheirSources() {
+        listOf(kySource to kyBuild, krotriSource to krotriBuild).forEach { (source, build) ->
+            assertEquals(source.obj("strings"), build.obj("strings"))
+            source.obj("products").forEach { (id, product) ->
+                assertEquals(product.jsonObject.str("name"), native(build, id, "name"), id)
+                assertEquals(product.jsonObject.str("launcherLabel"), native(build, id, "launcherLabel"), id)
+                assertEquals(product.jsonObject.str("name"), build.obj("products", id, "store").str("title"), id)
+            }
         }
     }
 
@@ -63,38 +119,38 @@ class BrandTest {
         val template = file("src/main/brand-strings.xml").readText().withoutXmlComments()
         assertTrue(legacy.find(template) == null, "old product name in brand-strings.xml: ${legacy.find(template)?.value}")
         assertTrue("Zentri" !in template && "Krotri" !in template, "brand-strings.xml names products by {token}, not by name")
-        val known = build.obj("products").keys.flatMap { listOf(it, "$it.launcher") } + "channel"
+        val known = activeBuild.obj("products").keys.flatMap { listOf(it, "$it.launcher") } + listOf("channel", "operatorLine")
         val tokens = Regex("""\{([\w.-]+)\}""").findAll(template).map { it.groupValues[1] }.toSet()
         assertEquals(emptySet(), tokens - known.toSet(), "unknown tokens")
     }
 
+    /** fastlane/metadata/android/en-US is consumed by F-Droid, so it ships the Ky brand. */
     @Test
-    fun storeListingUsesTheBrand() {
+    fun fdroidStoreListingUsesKyBrand() {
         val dir = "fastlane/metadata/android/en-US"
         val title = file("$dir/title.txt").readText().trim()
         val short = file("$dir/short_description.txt").readText().trim()
         val full = file("$dir/full_description.txt").readText().trim()
-        assertEquals(build.obj("products", "kypost", "store").str("title"), title)
-        // Google Play's limits.
-        assertTrue(title.length <= 30 && short.length <= 80 && full.length <= 4000, "listing over Play's limits")
+        assertEquals(kyBuild.obj("products", "kypost", "store").str("title"), title)
+        assertTrue(title.length <= 30 && short.length <= 80 && full.length <= 4000, "listing over store limits")
+        val forbidden = Regex("""\b(Krotri|Zentri)\b|zentri\.me""", RegexOption.IGNORE_CASE)
         listOf(title, short, full).forEach { text ->
-            // The self-hosted server keeps its Ky name.
-            val old = legacy.find(text.replace(SELF_HOSTED_SERVER, ""))
-            assertTrue(old == null, "old product name in the store listing: ${old?.value}")
+            assertFalse(forbidden.containsMatchIn(text), "F-Droid metadata must not mention Krotri or Zentri")
         }
     }
 
-    /** check-brand's rule for source files: old names in string literals, comments skipped. */
+    /** check-brand's rule for source files: old/brand product names in string literals, comments skipped. */
     @Test
     fun kotlinStringLiteralsNameNoOldProduct() {
         val roots = listOf("main", "play", "gms", "fdroid", "github").map { file("src").resolve("$it/java") }.filter { it.isDirectory }
+        val forbidden = Regex("""\b(KyPost|KyDrive|KyCalendar|KyNotes|KyMessages|KyVault|KyIdentity|KySignOn|KyVerify|KyAuth|Krotri|Zentri)\b|zentri\.me""")
         val found = roots.flatMap { root ->
             root.walkTopDown().filter { it.extension == "kt" }.flatMap { kt ->
                 val path = kt.relativeTo(root).invariantSeparatorsPath
                 kt.readLines().withIndex()
                     .filterNot { (_, line) -> line.trimStart().let { it.startsWith("//") || it.startsWith("*") || it.startsWith("/*") } }
                     .flatMap { (i, line) -> LITERAL.findAll(line).map { "$path:${i + 1}: ${it.value}" } }
-                    .filter { hit -> legacy.containsMatchIn(hit.substringAfter(": ")) }
+                    .filter { hit -> forbidden.containsMatchIn(hit.substringAfter(": ")) }
                     .filterNot { hit -> ALLOWED.any { (p, text) -> hit.startsWith("$p:") && text in hit } }
             }.toList()
         }
@@ -104,7 +160,6 @@ class BrandTest {
     private fun String.withoutXmlComments() = replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
 
     private companion object {
-        val SELF_HOSTED_SERVER = Regex("""\bKyPost servers?\b""")
         val LITERAL = Regex(""""(?:[^"\\]|\\.)*"""")
 
         /** path to text in the literal: each one stays Ky on purpose. */

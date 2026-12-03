@@ -29,15 +29,20 @@ internal data class OutgoingEnvelope(
 )
 
 /** Matches `pgpmail.OuterPlaceholderSubject` so both send paths look identical on the wire. From
- *  the brand config's `encryptedMailSubject`; only new mail carries it. */
+ *  the active brand profile's `encryptedMailSubject`; only new mail carries it. */
 internal const val OUTER_PLACEHOLDER_SUBJECT = BuildConfig.ENCRYPTED_MAIL_SUBJECT
+
+/** The other brand profile's placeholder subject, recognized on read in every flavor. */
+internal const val ALT_OUTER_PLACEHOLDER_SUBJECT = BuildConfig.ALT_ENCRYPTED_MAIL_SUBJECT
 
 /** What mail sent before the rename, and by older clients, still carries. Never written. */
 internal const val LEGACY_OUTER_PLACEHOLDER_SUBJECT = "[Encrypted] Email Sent by KyPost"
 
-/** True for either placeholder: a subject that hides the real one inside the ciphertext. */
+/** True for any recognized placeholder: a subject that hides the real one inside the ciphertext. */
 internal fun isOuterPlaceholderSubject(subject: String): Boolean =
-    subject == OUTER_PLACEHOLDER_SUBJECT || subject == LEGACY_OUTER_PLACEHOLDER_SUBJECT
+    subject == OUTER_PLACEHOLDER_SUBJECT ||
+        subject == ALT_OUTER_PLACEHOLDER_SUBJECT ||
+        subject == LEGACY_OUTER_PLACEHOLDER_SUBJECT
 
 /** `/api/mail/send-pgp` relays these bytes verbatim, so the header set is fixed and closed. */
 internal fun wrapAsPgpMime(

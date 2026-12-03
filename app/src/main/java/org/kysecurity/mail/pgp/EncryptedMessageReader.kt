@@ -14,6 +14,9 @@ internal sealed class ReadOutcome {
          *  Rendered in place of the raw sender wherever a verdict is shown — the two are separable
          *  by an attacker. Empty when the server could not resolve one. */
         val resolvedSender: String,
+        /** Local classification of arrival-sealed vs sender-encrypted ciphertext; null when ambiguous
+         *  or for signed-only messages. Never taken from server metadata. */
+        val protection: MessageProtection? = null,
     ) : ReadOutcome() {
         /** Redacted: the body is a decrypted message. Enforced by `SourceRulesTest`. */
         override fun toString(): String = "Decrypted(redacted)"
@@ -192,14 +195,19 @@ internal class EncryptedMessageReader(
         } ?: return ReadOutcome.DecryptFailed("this message could not be read once decrypted")
 
         val verdict = signatureStateFor(decrypted.signature, payload.signerKeys, localKeys)
+        val displayVerdict = if (decrypted.signature is RawSignature.Absent) {
+            if (body.hasDetachedSignature) PgpSignatureState.UNCHECKED else PgpSignatureState.UNSIGNED
+        } else {
+            verdict
+        }
+        val protection = classifyMessageProtection(rootContentType = body.rootContentType)
         return ReadOutcome.Decrypted(
             body,
             // ponytail: nested MIME signatures are detected, not verified. Verify their exact
             // signed-part bytes before assigning any signer verdict to those wrappers.
-            if (decrypted.signature is RawSignature.Absent) {
-                if (body.hasDetachedSignature) PgpSignatureState.UNCHECKED else PgpSignatureState.UNSIGNED
-            } else verdict,
+            displayVerdict,
             payload.resolvedSender,
+            protection,
         )
     }
 }

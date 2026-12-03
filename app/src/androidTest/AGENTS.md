@@ -28,6 +28,8 @@ Owns Android instrumentation tests executed on emulator/device.
 - `ActivityScenario.close()` waits 45s whenever androidx.test's EmptyActivity is already on top.
   A test that ends in `CREATED` moves back to `RESUMED` first; a for-result launch whose screen
   finished calls `awaitDestroyed()` (`ScenarioClose.kt`) after its last assertion.
+- CI runs `ComposeDraftEditTest` alone before the suite and stops the leg if it fails; it holds
+  the regression for the editor's late "empty" report (queue run 47108953212).
 - Independent composition launches clear the preceding scenario’s in-memory draft unless the test explicitly exercises restoration. MediaStore fixture cleanup is best effort on disposable emulators; a disappearing external volume must not mask the assertion result.
 - Inbox tests that seed rows with `setEmailsForTest` use a folder no launch refresh targets, as
   `InboxNewMailTest` and `InboxUndoTest` do; the launch refresh repaints INBOX whenever it lands.
@@ -98,3 +100,6 @@ Owns Android instrumentation tests executed on emulator/device.
 
 - `PqcInteropDeviceTest` runs the pinned RFC 9980 decrypt/verify and Go X-Wing/SAS vector on
   Android itself. Its public fixture copies are compared to JVM provenance by `FixtureProvenanceTest`.
+- `StoreScreenshotTest` is opt-in (`-PallowScreenshots=true` and `-e captureStoreScreenshots true`),
+  driven by `scripts/ci-screenshots.sh` so unexported internal activities stay non-exported during
+  CI screenshot capture. Ordinary connected test runs skip it.

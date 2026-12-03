@@ -10,20 +10,62 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Display names come from the vendored ky-ui brand config (brand/README.md); identifiers never do.
-val brand = groovy.json.JsonSlurper().parseText(
-    providers.fileContents(rootProject.layout.projectDirectory.file("brand/brand-build.json")).asText.get(),
-) as Map<*, *>
-val brandProducts = brand["products"] as Map<*, *>
-fun brandNative(product: Any?, key: String) = ((brandProducts[product] as Map<*, *>)["native"] as Map<*, *>)[key] as String
+// Display names and defaults come from the vendored ky-ui brand configs (brand/README.md):
+// play ships Krotri; github and fdroid ship Ky (owner decision, 2026-12-03). Identifiers never change.
+@Suppress("UNCHECKED_CAST")
+fun loadBrand(fileName: String): Map<String, Any> = groovy.json.JsonSlurper().parseText(
+    providers.fileContents(rootProject.layout.projectDirectory.file("brand/$fileName")).asText.get(),
+) as Map<String, Any>
 
-// The tokens src/main/brand-strings.xml may use: {kypost}, {kypost.launcher}, {kyauth}, ... and
-// {channel}, which BrandStrings adds per variant.
-val brandTokens: Map<String, String> = brandProducts.keys.flatMap { id ->
-    listOf("$id" to brandNative(id, "name"), "$id.launcher" to brandNative(id, "launcherLabel"))
-}.toMap()
+@Suppress("UNCHECKED_CAST")
+fun brandNative(brand: Map<String, Any>, product: String, key: String): String =
+    ((brand["products"] as Map<String, Map<String, Map<String, String>>>)
+        .getValue(product).getValue("native").getValue(key))
+
+@Suppress("UNCHECKED_CAST")
+fun brandString(brand: Map<String, Any>, key: String): String =
+    (brand["strings"] as Map<String, String>).getValue(key)
+
+fun brandDefaultThemePair(brand: Map<String, Any>, profile: String): String {
+    val raw = brand["defaultTheme"] as? String ?: "system"
+    return if (raw == "system") {
+        if (profile == "krotri") "heather-pair" else "busnes-pair"
+    } else {
+        raw
+    }
+}
+
+@Suppress("UNCHECKED_CAST")
+fun brandTokensFor(brand: Map<String, Any>): Map<String, String> {
+    val products = brand["products"] as Map<String, Map<String, Map<String, String>>>
+    return products.keys.flatMap { id ->
+        listOf(id to brandNative(brand, id, "name"), "$id.launcher" to brandNative(brand, id, "launcherLabel"))
+    }.toMap() + ("operatorLine" to brandString(brand, "operatorLine"))
+}
+
+val kyBrand = loadBrand("brand-build.json")
+val krotriBrand = loadBrand("brand-build-krotri.json")
+val kyBrandTokens = brandTokensFor(kyBrand)
+val krotriBrandTokens = brandTokensFor(krotriBrand)
 
 fun javaString(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(
+    profile: String,
+    brand: Map<String, Any>,
+    altBrand: Map<String, Any>,
+) {
+    // For Kotlin text with no Context; resources use src/main/brand-strings.xml instead.
+    buildConfigField("String", "BRAND_PROFILE", javaString(profile))
+    buildConfigField("String", "BRAND_NAME", javaString(brandNative(brand, "kypost", "name")))
+    buildConfigField("String", "BRAND_ACCOUNT_NAME", javaString(brandNative(brand, "kyidentity", "name")))
+    buildConfigField("String", "BRAND_CALENDAR_NAME", javaString(brandNative(brand, "kycalendar", "name")))
+    buildConfigField("String", "OPERATOR_LINE", javaString(brandString(brand, "operatorLine")))
+    buildConfigField("String", "DEFAULT_THEME_PAIR", javaString(brandDefaultThemePair(brand, profile)))
+    // The outer Subject of new client-encrypted mail; both profile subjects are recognized on read.
+    buildConfigField("String", "ENCRYPTED_MAIL_SUBJECT", javaString(brandString(brand, "encryptedMailSubject")))
+    buildConfigField("String", "ALT_ENCRYPTED_MAIL_SUBJECT", javaString(brandString(altBrand, "encryptedMailSubject")))
+}
 
 // Each channel's suffix on the app and launcher labels. Distinct, so side-by-side installs (and
 // the kypost:// chooser, see PairingChooserIsLegibleTest) tell the channels apart.
@@ -141,17 +183,6 @@ android {
         buildConfigField("boolean", "ALLOW_SCREENSHOTS", "false")
         buildConfigField("String", "DEBUG_KYAUTH_CERT", "\"\"")
 
-        // For Kotlin text with no Context; resources use src/main/brand-strings.xml instead.
-        buildConfigField("String", "BRAND_NAME", javaString(brandNative("kypost", "name")))
-        buildConfigField("String", "BRAND_ACCOUNT_NAME", javaString(brandNative("kyidentity", "name")))
-        buildConfigField("String", "BRAND_CALENDAR_NAME", javaString(brandNative("kycalendar", "name")))
-        // The outer Subject of new client-encrypted mail; old mail keeps the legacy one (PgpMimeWriter).
-        buildConfigField(
-            "String",
-            "ENCRYPTED_MAIL_SUBJECT",
-            javaString((brand["strings"] as Map<*, *>)["encryptedMailSubject"] as String),
-        )
-
         // res/xml cannot read ${applicationId} the way the manifest can, so the account type is
         // injected as a string resource instead. It MUST track applicationId: AccountManager keys
         // account types globally across the device and binds each to a signing key, so two flavors
@@ -186,14 +217,17 @@ android {
             dimension = "channel"
             isDefault = true
             // No suffix. This id is in the closed test; changing it breaks every tester's update.
+            applyBrand("krotri", krotriBrand, kyBrand)
         }
         create("github") {
             dimension = "channel"
             applicationIdSuffix = ".github"
+            applyBrand("ky", kyBrand, krotriBrand)
         }
         create("fdroid") {
             dimension = "channel"
             applicationIdSuffix = ".fdroid"
+            applyBrand("ky", kyBrand, krotriBrand)
         }
     }
 
@@ -492,9 +526,10 @@ androidComponents.onVariants { variant ->
         variant.applicationId.map { ResValue("$it.contacts") },
     )
 
+    val variantBrandTokens = if (variant.flavorName == "play") krotriBrandTokens else kyBrandTokens
     val brandStrings = tasks.register<BrandStrings>("generate${variant.name.replaceFirstChar { it.uppercase() }}BrandStrings") {
         template.set(layout.projectDirectory.file("src/main/brand-strings.xml"))
-        tokens.set(brandTokens + ("channel" to channelLabelSuffix.getValue(variant.flavorName.orEmpty())))
+        tokens.set(variantBrandTokens + ("channel" to channelLabelSuffix.getValue(variant.flavorName.orEmpty())))
     }
     variant.sources.res?.addGeneratedSourceDirectory(brandStrings, BrandStrings::outputDir)
 

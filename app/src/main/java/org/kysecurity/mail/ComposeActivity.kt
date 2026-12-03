@@ -62,6 +62,7 @@ import org.kysecurity.mail.push.pinnedPairingCallFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -89,6 +90,12 @@ class ComposeActivity : LockedActivity() {
     private lateinit var subjectField: EditText
     private lateinit var bodyEditor: RichHtmlEditorWebView
     private lateinit var bodyPlaceholder: android.view.View
+    /** Whether the editor's DOM is empty, read from its own export; null until the first read.
+     *  Not the editor's isEmptyFlow: it posts each page report as its own coroutine on
+     *  Dispatchers.Default, so the "empty" sent as the page loads can land after the "not empty"
+     *  of the prefill, and the flag then stays wrong (queue run 47108953212). Its reports only
+     *  trigger a read here. */
+    private val bodyEmpty = MutableStateFlow<Boolean?>(null)
     private lateinit var attachButton: Chip
     private lateinit var attachmentChips: ChipGroup
     private lateinit var boldChip: Chip
@@ -200,7 +207,17 @@ class ComposeActivity : LockedActivity() {
     internal fun applyPgpComposeStateForTest(state: PgpComposeState) = applyPgpComposeState(state)
 
     @androidx.annotation.VisibleForTesting
-    internal fun bodyReadyForTest(): Boolean = bodyEditor.isEmptyFlow.value == false
+    internal fun bodyReadyForTest(): Boolean = bodyEmpty.value == false
+
+    /** The editor's own flag after a late "empty" report, as the race leaves it. */
+    @androidx.annotation.VisibleForTesting
+    internal fun reportStaleEmptyBodyForTest() = bodyEditor.evaluateJavascript("window.editor.onEmptyBodyChanges(true)", null)
+
+    @androidx.annotation.VisibleForTesting
+    internal fun editorFlagSaysEmptyForTest(): Boolean = bodyEditor.isEmptyFlow.value == true
+
+    @androidx.annotation.VisibleForTesting
+    internal fun bodyPlaceholderShownForTest(): Boolean = bodyPlaceholder.isVisible
 
     @androidx.annotation.VisibleForTesting
     internal fun sendForTest() = sendEmail()
@@ -233,7 +250,7 @@ class ComposeActivity : LockedActivity() {
 
     private val bodyMirror = object : Runnable {
         override fun run() {
-            bodyEditor.exportHtml { mirroredBodyHtml = it }
+            bodyEditor.exportHtml { mirroredBodyHtml = it; bodyEmpty.value = it.isEmpty() }
             mainHandler.postDelayed(this, BODY_MIRROR_INTERVAL_MS)
         }
     }
@@ -529,6 +546,9 @@ class ComposeActivity : LockedActivity() {
             }
         }
         bodyEditor.isEmptyFlow
+            .onEach { if (it != null) bodyEditor.exportHtml { html -> bodyEmpty.value = html.isEmpty() } }
+            .launchIn(lifecycleScope)
+        bodyEmpty
             .onEach { isEmpty -> bodyPlaceholder.visibility = if (isEmpty != false) android.view.View.VISIBLE else android.view.View.GONE }
             .launchIn(lifecycleScope)
 
@@ -1090,7 +1110,7 @@ class ComposeActivity : LockedActivity() {
         val cc = ccInput.commaJoinedRecipients()
         val bcc = bccInput.commaJoinedRecipients()
         val subject = subjectField.text.toString().trim()
-        val isBodyEmpty = bodyEmptyForTest ?: (bodyEditor.isEmptyFlow.value != false)
+        val isBodyEmpty = bodyEmptyForTest ?: (bodyEmpty.value != false)
 
         when (sendReadiness(to, subject, isBodyEmpty, allowEmptySubject)) {
             SendReadiness.READY -> Unit

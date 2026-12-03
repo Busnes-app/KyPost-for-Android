@@ -152,16 +152,15 @@ class PgpMimeWriterTest {
         assertEquals(body, parsed.html?.trim())
     }
 
-    /** New mail carries the brand config's subject; nothing writes the old one any more. */
+    /** New mail carries the active brand profile's subject. */
     @Test
-    fun newMailIsWrittenWithTheZentriSubject() {
+    fun newMailIsWrittenWithTheBrandSubject() {
         val mime = wrapAsPgpMime(
             envelope = OutgoingEnvelope("me@example.invalid", listOf("alice@example.invalid"), emptyList(), "Mon, 11 Aug 2026 10:00:00 +0000"),
             armoredMessage = "-----BEGIN PGP MESSAGE-----\n\nZm9v\n-----END PGP MESSAGE-----",
         )
         val headers = mime.substring(0, mime.indexOf("\r\n\r\n")).lines()
-        assertEquals(listOf("Subject: [Encrypted] Email sent by Krotri Mail"), headers.filter { it.startsWith("Subject:") })
-        assertFalse(mime.contains(LEGACY_OUTER_PLACEHOLDER_SUBJECT))
+        assertEquals(listOf("Subject: ${org.kysecurity.mail.BuildConfig.ENCRYPTED_MAIL_SUBJECT}"), headers.filter { it.startsWith("Subject:") })
     }
 
     /** Mail sent before the rename, or by an older client, still has the old placeholder. */

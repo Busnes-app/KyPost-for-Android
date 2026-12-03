@@ -78,9 +78,12 @@ Owns JVM unit tests for app logic that can run without device/emulator.
   source cleanup isolation, and wiping without an emulator or timing-dependent threads.
   `ReadOutcomeDeliveryTest` queues the worker and consumer independently to prove completed
   attachments are wiped when cancellation discards dispatcher delivery.
-- `BrandTest` and `StaysKyTest` read `brand/`, `src/main/brand-strings.xml`, the store listing and
-  pinned source lines; `PairingChooserIsLegibleTest` reads the channel suffixes from `build.gradle.kts`.
-  `PgpMimeWriterTest` proves new mail gets the Krotri outer subject and both subjects read back.
+- `BrandTest` and `StaysKyTest` read `brand/` (Ky default + Krotri for `play`), `src/main/brand-strings.xml`,
+  the F-Droid store listing and pinned source lines; `PairingChooserIsLegibleTest` reads the channel
+  suffixes from `build.gradle.kts`. `PgpMimeWriterTest` proves new mail gets the flavor's outer subject
+  and both profile subjects read back. `MessageProtectionTest` covers `classifyMessageProtection`
+  (arrival-sealed downgrade vs generic encrypted, never claiming sender-side encryption provenance
+  from MIME structure or signature verification).
 - `LayoutVariantIdsTest` requires every `@+id` in a `layout/` file to exist in each `layout-*`
   variant of it; a missing one crashes `findViewById` only on that configuration.
 - A test that reads source files from disk must declare them as task inputs in

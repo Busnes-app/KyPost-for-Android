@@ -79,6 +79,102 @@ class EncryptedMessageReaderTest {
         val outcome = read(r) as ReadOutcome.Decrypted
 
         assertEquals(PgpSignatureState.UNSIGNED, outcome.signature)
+        assertEquals(null, outcome.protection)
+        assertEquals(
+            org.kysecurity.mail.R.string.email_pgp_badge_encrypted,
+            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, outcome.protection),
+        )
+    }
+
+    @Test
+    fun signedOnlyMimeEncryptedAfterwardByIntermediaryStaysGenericAndArrivalMarkerClassifiesAsArrival() {
+        // Step 1: Sender produces a signed-only OpenPGP packet over MIME without a root From header.
+        val mime = "Content-Type: text/plain; charset=utf-8\r\n\r\nSigned in plaintext, then encrypted by an intermediary.\r\n"
+            .toByteArray(Charsets.UTF_8)
+        val signedOnlyPacket = signOnlyOpenPgpPacket(mime, TestPgpPrivateKey.ARMORED_PRIVATE)
+        // Step 2: An intermediary encrypts that signed-only OpenPGP packet to the recipient key.
+        val intermediaryEncrypted = encryptRawOpenPgpPacket(signedOnlyPacket, TestPgpPrivateKey.ARMORED_PUBLIC)
+
+        val (verifiedReader, _) = reader(
+            payloads = FakePayloadSource(successPayload(encrypted = intermediaryEncrypted)),
+            localKeys = bobHeldLocally,
+        )
+        val verifiedOutcome = read(verifiedReader) as ReadOutcome.Decrypted
+        // The signature still verifies against the locally held key, but encryption provenance is
+        // unproven so protection stays null and the generic badge is retained.
+        assertEquals(PgpSignatureState.VERIFIED_SEEN_BEFORE, verifiedOutcome.signature)
+        assertEquals(null, verifiedOutcome.protection)
+        assertEquals(
+            org.kysecurity.mail.R.string.email_pgp_badge_encrypted,
+            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, verifiedOutcome.protection),
+        )
+
+        val arrivalMime = "Content-Type: multipart/mixed; protected-headers=\"v1\"; x-kypost-seal=\"arrival-v1\"; boundary=\"pgpmail-seal1\"\r\n" +
+            "\r\n--pgpmail-seal1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSealed on arrival.\r\n--pgpmail-seal1--\r\n"
+        val arrivalEncrypted = PgpEncryptor.encrypt(
+            plaintext = arrivalMime.toByteArray(Charsets.UTF_8),
+            recipientPublicKeys = listOf(TestPgpPrivateKey.ARMORED_PUBLIC),
+            armoredSigningKey = null,
+        ) as EncryptResult.Ok
+        val (arrivalReader, _) = reader(payloads = FakePayloadSource(successPayload(encrypted = arrivalEncrypted.armored)))
+        val arrivalOutcome = read(arrivalReader) as ReadOutcome.Decrypted
+        assertEquals(MessageProtection.ARRIVAL, arrivalOutcome.protection)
+        assertEquals(
+            org.kysecurity.mail.R.string.email_pgp_badge_encrypted_on_arrival,
+            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, arrivalOutcome.protection),
+        )
+    }
+
+    private fun signOnlyOpenPgpPacket(plaintext: ByteArray, armoredSecretKey: String): ByteArray {
+        val ring = org.bouncycastle.openpgp.PGPSecretKeyRingCollection(
+            org.bouncycastle.openpgp.PGPUtil.getDecoderStream(armoredSecretKey.byteInputStream(Charsets.UTF_8)),
+            org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator(),
+        ).keyRings.next()
+        val signingSecretKey = ring.secretKeys.asSequence().first { it.isSigningKey }
+        val privateKey = signingSecretKey.extractPrivateKey(
+            org.bouncycastle.openpgp.operator.bc.BcPBESecretKeyDecryptorBuilder(
+                org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider(),
+            ).build(CharArray(0)),
+        )
+        val signer = org.bouncycastle.openpgp.PGPSignatureGenerator(
+            org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder(
+                signingSecretKey.publicKey.algorithm,
+                org.bouncycastle.bcpg.HashAlgorithmTags.SHA256,
+            ),
+            signingSecretKey.publicKey,
+        ).apply {
+            init(org.bouncycastle.openpgp.PGPSignature.BINARY_DOCUMENT, privateKey)
+        }
+        val out = java.io.ByteArrayOutputStream()
+        signer.generateOnePassVersion(false).encode(out)
+        val literal = org.bouncycastle.openpgp.PGPLiteralDataGenerator()
+        literal.open(out, org.bouncycastle.openpgp.PGPLiteralData.BINARY, "", plaintext.size.toLong(), java.util.Date())
+            .use { it.write(plaintext) }
+        signer.update(plaintext)
+        literal.close()
+        signer.generate().encode(out)
+        return out.toByteArray()
+    }
+
+    private fun encryptRawOpenPgpPacket(innerPackets: ByteArray, armoredRecipientKey: String): String {
+        val ring = org.bouncycastle.openpgp.PGPPublicKeyRingCollection(
+            org.bouncycastle.openpgp.PGPUtil.getDecoderStream(armoredRecipientKey.byteInputStream(Charsets.UTF_8)),
+            org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator(),
+        ).keyRings.next()
+        val encKey = ring.publicKeys.asSequence().first { it.isEncryptionKey }
+        val generator = org.bouncycastle.openpgp.PGPEncryptedDataGenerator(
+            org.bouncycastle.openpgp.operator.bc.BcPGPDataEncryptorBuilder(
+                org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags.AES_256,
+            ).setWithIntegrityPacket(true).setSecureRandom(java.security.SecureRandom()),
+        )
+        generator.addMethod(org.bouncycastle.openpgp.operator.bc.BcPublicKeyKeyEncryptionMethodGenerator(encKey))
+        val out = java.io.ByteArrayOutputStream()
+        org.bouncycastle.bcpg.ArmoredOutputStream(out).use { armored ->
+            generator.open(armored, ByteArray(4096)).use { encOut ->
+                encOut.write(innerPackets)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     @Test

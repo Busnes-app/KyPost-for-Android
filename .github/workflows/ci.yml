@@ -552,6 +552,11 @@ jobs:
             cat /tmp/assemble.log
             if [ "$(cat /tmp/assemble.rc)" != 0 ]; then echo "assembling the test APKs failed" >&2; exit 1; fi
 
+            # FAIL FAST on the composer's body-ready race (queue run 47108953212): this class alone,
+            # first, and the leg stops here on a failure instead of after the suite. The suite runs
+            # it again; nothing is retried.
+            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { adb logcat -d > /tmp/logcat.txt 2>/dev/null; echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
+
             # `|| echo` rather than letting gradle fail the line: each line here is its own sh -c,
             # so a bare non-zero exit ends the script and the dump never runs. The marker file
             # re-raises the failure at the end, so nothing is silenced.
@@ -580,6 +585,7 @@ jobs:
             # `am start -W` measures the real launcher path, including lock/pairing routing; the
             # script discards one warm-up and gates the median of three cold starts.
             if [ "${{ matrix.api-level }}-${{ matrix.flavor }}" = "34-Play" ]; then sh scripts/check-startup-time.sh || echo failed > /tmp/testfail.txt; fi
+            if [ "${{ matrix.api-level }}" = "34" ]; then bash scripts/ci-screenshots.sh ${{ matrix.flavor }} || echo failed > /tmp/testfail.txt; fi
 
             # READ THE KEYGUARD AGAIN. Everything above proves it was down when the suite STARTED
             # and never looks again, so a re-arm partway through arrives as a pile of app-looking
@@ -634,6 +640,14 @@ jobs:
             /tmp/keyguard-watch.txt
           if-no-files-found: ignore
           retention-days: 7
+      - name: upload per-brand store screenshots
+        if: always() && matrix.api-level == 34
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-screenshots-${{ matrix.flavor }}
+          path: build/screenshots/*/*.png
+          if-no-files-found: error
+          retention-days: 14
 
   # Installs release-build's minified APKs on an emulator; see release-smoke.yml. The job names
   # keep the checks reporting as "ci-play-release / smoke" and "ci-fdroid-release / smoke".
