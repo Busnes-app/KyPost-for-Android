@@ -552,6 +552,11 @@ jobs:
             cat /tmp/assemble.log
             if [ "$(cat /tmp/assemble.rc)" != 0 ]; then echo "assembling the test APKs failed" >&2; exit 1; fi
 
+            # FAIL FAST on the composer's body-ready race (queue run 47108953212): this class alone,
+            # first, and the leg stops here on a failure instead of after the suite. The suite runs
+            # it again; nothing is retried.
+            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { adb logcat -d > /tmp/logcat.txt 2>/dev/null; echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
+
             # `|| echo` rather than letting gradle fail the line: each line here is its own sh -c,
             # so a bare non-zero exit ends the script and the dump never runs. The marker file
             # re-raises the failure at the end, so nothing is silenced.
