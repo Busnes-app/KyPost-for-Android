@@ -43,6 +43,8 @@ and keep existing release-channel data. The Play-specific checks below need Fire
 
 Instrumented tests need a connected device or emulator, **with a secure lock screen set**. The Keystore-backed enrollment vault refuses to create a key without one by design, so on a bare emulator the vault suites fail as though the code were broken. CI sets a PIN first; see the `instrumented` job in `.github/workflows/ci.yml`.
 
+The screen must also stay on and unlocked for the whole run: an Activity cannot reach RESUMED behind the keyguard. Every connected run registers the `KeyguardGuard` listener, which checks the keyguard before each test class and fails the run with its state if the keyguard is up. On a disposable emulator with CI's PIN 1234, `scripts/dev-keyguard-down.sh` unlocks it the way CI does. After that script has run (it installs the PIN helper the listener calls), pass `-Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234` to make the listener re-enter that PIN, keep the screen on and set a 30-minute screen timeout. Never pass it for your own phone.
+
 ```sh
 ./gradlew connectedPlayDebugAndroidTest
 ```

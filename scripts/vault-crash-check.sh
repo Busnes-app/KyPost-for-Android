@@ -35,19 +35,7 @@ wait_for_boot() {
 # Same dismissal as .github/workflows/ci.yml: credential-encrypted storage stays locked until the
 # PIN is entered, so the app cannot even open its files directory before this.
 unlock() {
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    adb shell dumpsys activity activities > "$WORK/keyguard.txt" 2>/dev/null || true
-    if grep -q "mKeyguardShowing=false" "$WORK/keyguard.txt" && grep -qE "ResumedActivity: ActivityRecord" "$WORK/keyguard.txt"; then
-      return 0
-    fi
-    adb shell input keyevent 224
-    adb shell input swipe 540 1600 540 400
-    adb shell input text 1234
-    adb shell input keyevent 66
-    sleep 3
-  done
-  echo "the keyguard is still up" >&2
-  return 1
+  sh scripts/ci-keyguard.sh unlock
 }
 
 boot_id() { adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r'; }

@@ -450,59 +450,21 @@ jobs:
             adb shell locksettings verify --old 1234 | tee /tmp/lockcheck.txt
             if ! grep -qi "verified successfully" /tmp/lockcheck.txt; then echo "The emulator has no secure lock screen; the vault suites cannot pass." >&2; exit 1; fi
 
-            # Dismiss the keyguard the PIN just armed, so the test run is not typing into it.
-            #
-            # The step above proves the PIN took, with a comment about how a silent failure there
-            # reads downstream as a Keystore bug. This step was three blind `input` events asserted
-            # by nothing -- and on API 36 they do not land, so the keyguard stays up. An Activity
-            # cannot reach RESUMED behind a keyguard, which is the whole of the "every recreate test
-            # fails on 36" mystery: FoldLockBehaviourTest fails at a plain launch, before it
-            # recreates anything.
-            #
-            # WAKEUP first (the -no-window AVD can have the screen off, and keyevent 82 on a dark
-            # screen only wakes it), then ask the window manager to dismiss rather than relying on
-            # MENU to raise the bouncer.
-            # Keep the screen on for the whole run: a -no-window AVD lets it fall asleep, and a
-            # sleeping screen re-arms the keyguard behind every dismissal below.
-            #
-            # BOTH, because `stayon true` alone did not hold. The poller below dated the re-arm on
-            # leg 36 to ten seconds after the dismissal loop exited and two and a half minutes
-            # BEFORE the suite started -- a window in which nothing touches the device, which is
-            # what a display sleep looks like. `stayon` only keeps the screen on WHILE CHARGING, so
-            # it is a promise about the power source, not about the screen; the timeout is the part
-            # that does not depend on how the AVD reports its battery. 30 minutes against a ~10
-            # minute suite and a 45 minute job timeout.
-            adb shell settings put system screen_off_timeout 1800000
-            adb shell svc power stayon true
+            # Dismiss the keyguard the PIN just armed, keep the screen on, and require the keyguard to
+            # STAY down: scripts/ci-keyguard.sh. A modern lock screen needs a swipe to raise the PIN
+            # bouncer (on API 36, MENU alone left mKeyguardShowing=true with DismissalRequested=false),
+            # and the swipe must be sized to the 320x640 AVD. The script locks the device first,
+            # because set-pin arms the keyguard asynchronously and a "down" reading before it arrives
+            # is not a dismissal: on API 34 it appeared 10-15 s after the old loop exited, before any
+            # test ran (runs 47117393060, 47126949021, main queue 47111326609). It waits for a resumed
+            # activity too, not only mKeyguardShowing=false; the run that first went green did so only
+            # because an unrelated `adb logcat -c` added a delay. At most 10 PIN attempts.
+            sh scripts/ci-keyguard.sh unlock
 
-            # Proved, not assumed -- the same standard the PIN and the dismissal are already held
-            # to, and the absence of it here is why this cost three runs. Diagnostic only: a
-            # reading that cannot be taken must not fail a leg over a field name.
+            # Proved, not assumed. Diagnostic only: a reading that cannot be taken must not fail a leg
+            # over a field name.
             adb shell dumpsys power > /tmp/pwr.txt 2>/dev/null || true
             grep -oE "mWakefulness=[a-zA-Z]+|mStayOnWhilePluggedInSetting=[0-9]+|mScreenOffTimeoutSetting=[0-9]+" /tmp/pwr.txt | head -5 || true
-            adb shell input keyevent 224
-            adb shell wm dismiss-keyguard
-
-            # Setting a PIN raises the API 36 keyguard asynchronously. Without this settle, the
-            # loop can observe a transient mKeyguardShowing=false, exit, and then fail the very
-            # next check when the keyguard finishes appearing (PR #107 run 33496503291).
-            sleep 1
-
-            # THE SWIPE IS THE PART THAT WAS MISSING. On API 36 the five commands that preceded this
-            # left `mKeyguardShowing=true` and `DismissalRequested=false` -- so MENU never raised
-            # the bouncer and the PIN was typed into the lock screen wallpaper. A modern lock
-            # screen needs a swipe up to reveal the PIN entry; keyevent 82 did that job on 31/34
-            # and does not on 36. Retried, because the first swipe can land before the window is
-            # ready, and each attempt is harmless once the keyguard is already gone.
-            #
-            # The loop waits for TWO things, and the second one matters as much as the first.
-            # A dismissed keyguard is not the same as a system that will resume activities: the run
-            # that first went green did so because an unrelated `adb logcat -c` happened to add a
-            # few hundred milliseconds after the dismissal, and the run before it -- same
-            # dismissal, no delay -- failed with the keyguard already down. Waiting for a resumed
-            # activity to exist makes that settling explicit instead of incidental, because a fix
-            # that works by accident is one refactor away from silently reverting.
-            for i in 1 2 3 4 5 6 7 8 9 10; do adb shell dumpsys activity activities > /tmp/kg.txt 2>/dev/null; grep -q "mKeyguardShowing=false" /tmp/kg.txt && grep -qE "ResumedActivity: ActivityRecord" /tmp/kg.txt && break; adb shell input keyevent 224; adb shell input swipe 540 1600 540 400; adb shell input text 1234; adb shell input keyevent 66; sleep 3; done
 
             # Prove it took, exactly like the PIN check above -- this is the step whose silent
             # failure cost the "every recreate test fails on API 36" investigation. Fails only on a
@@ -516,36 +478,13 @@ jobs:
             # Clear the buffer so the dump below is this run's work, not the emulator's boot.
             adb logcat -c || true
 
-            # WATCH THE KEYGUARD, AND PUT IT BACK DOWN. Everything above happens once, before the
-            # suite; the poller dated the re-arm on leg 36 to ten seconds after the dismissal loop
-            # exited and two and a half minutes BEFORE the first test ran, and it stayed up for the
-            # remaining eight minutes. Eight UI tests died behind it while ~120 store and crypto
-            # tests passed, because those never need a resumed Activity -- which is why this read as
-            # "degraded partway through the run" and is not that at all.
-            #
-            # The repair is deliberately mechanism-independent. Whether the display slept, whether
-            # `stayon` failed to hold because the AVD does not report itself charging, or whether
-            # something re-showed the keyguard on its own, the answer is the same: dismiss it again.
-            # A cause is still worth having, which is what the trace is for -- but the run should
-            # not have to wait for one.
-            #
-            # Input is injected ONLY when mKeyguardShowing=true. In that state every UI test is
-            # already doomed, so a swipe and a PIN cannot cost a test that was going to pass; on the
-            # ordinary run where the keyguard stays down, nothing is typed at all.
-            #
-            # The same poll stops another app's "Application Not Responding" dialog. The emulator's
-            # launcher or GMS can hang during boot, and its dialog then holds window focus, so every
-            # later Espresso test fails with RootViewWithoutFocusException (PR #290 runs 41304879516
-            # and 41310491826: mCurrentFocus was the nexuslauncher ANR window). Force-stopping the hung
-            # app closes its dialog. This app is never stopped, so a real ANR here still fails the run.
-            #
-            # Bounded rather than killed. 220 polls at 10s is ~37 minutes against a 45-minute job
-            # timeout, so it retires on its own and there is no pkill racing the next step for a
-            # process name. Output goes to a file, never the step's stdout, so nothing holds the
-            # pipe open behind the runner.
-            printf '%s\n' '#!/bin/sh' 'for i in $(seq 1 220); do' '  k=$(adb shell dumpsys activity activities 2>/dev/null | grep -o "mKeyguardShowing=[a-zA-Z]*" | head -1)' '  w=$(adb shell dumpsys power 2>/dev/null | grep -o "mWakefulness=[a-zA-Z][a-zA-Z]*" | head -1)' '  printf "%s %s %s\n" "$(date -u +%H:%M:%S)" "$k" "$w"' '  case "$k" in *=true) printf "%s REPAIRING: keyguard is up, dismissing again\n" "$(date -u +%H:%M:%S)"; adb shell input keyevent 224 >/dev/null 2>&1; adb shell wm dismiss-keyguard >/dev/null 2>&1; adb shell input swipe 540 1600 540 400 >/dev/null 2>&1; adb shell input text 1234 >/dev/null 2>&1; adb shell input keyevent 66 >/dev/null 2>&1 ;; esac' '  f=$(adb shell dumpsys window displays 2>/dev/null | grep -o "mCurrentFocus=Window{[^}]*Not Responding: [A-Za-z0-9._]*" | head -1)' '  case "$f" in *"Not Responding: "*) p=${f##*Not Responding: }; case "$p" in org.kysecurity.*) ;; *) printf "%s REPAIRING: %s is not responding and holds focus, stopping it\n" "$(date -u +%H:%M:%S)" "$p"; adb shell am force-stop "$p" >/dev/null 2>&1 ;; esac ;; esac' '  sleep 10' 'done' > /tmp/kgwatch.sh
-            chmod +x /tmp/kgwatch.sh
-            nohup /tmp/kgwatch.sh > /tmp/keyguard-watch.txt 2>&1 &
+            # WATCH THE KEYGUARD, AND PUT IT BACK DOWN, every 10 s for the whole job, and stop another
+            # app's ANR dialog from holding focus: `ci-keyguard.sh watch`. Between test classes the
+            # instrumentation listener KeyguardGuard re-asserts the same state and fails loudly if the
+            # keyguard is still up, so a re-arm can no longer pass for 48 app lifecycle failures
+            # (run 47117393060). Output goes to a file, never the step's stdout, so nothing holds the
+            # pipe open behind the runner; the poller retires on its own before the job timeout.
+            nohup sh scripts/ci-keyguard.sh watch > /tmp/keyguard-watch.txt 2>&1 &
 
             # The background assemble: wait, show it, and stop here if it failed.
             while [ ! -f /tmp/assemble.rc ]; do sleep 5; done
@@ -555,12 +494,12 @@ jobs:
             # FAIL FAST on the composer's body-ready race (queue run 47108953212): this class alone,
             # first, and the leg stops here on a failure instead of after the suite. The suite runs
             # it again; nothing is retried.
-            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { adb logcat -d > /tmp/logcat.txt 2>/dev/null; echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
+            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { adb logcat -d > /tmp/logcat.txt 2>/dev/null; echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
 
             # `|| echo` rather than letting gradle fail the line: each line here is its own sh -c,
             # so a bare non-zero exit ends the script and the dump never runs. The marker file
             # re-raises the failure at the end, so nothing is silenced.
-            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notAnnotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || echo failed > /tmp/testfail.txt
+            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notAnnotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || echo failed > /tmp/testfail.txt
 
             # @SystemPromptLifecycle tests run LAST, in their own pass. Recreating under an open
             # SystemUI prompt has intermittently killed window focus for the rest of the boot
@@ -572,7 +511,7 @@ jobs:
             # crashes API 31 SystemUI (NPE in SystemUIToast for the missing package); its restart
             # re-arms the keyguard, and the next prompt test fails behind it (PR #288 run 41253786863).
             mv app/build/outputs/androidTest-results/connected app/build/outputs/androidTest-results/suite || true
-            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.annotation=org.kysecurity.mail.SystemPromptLifecycle || echo failed > /tmp/testfail.txt
+            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.annotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 || echo failed > /tmp/testfail.txt
 
             # NAME THE WINDOW HOLDING FOCUS. When focus dies, every UI test reports has-window-focus=false
             # and nothing says who has it. Diagnostic only.
@@ -609,7 +548,7 @@ jobs:
             echo "===== crashes and ANRs ====="
             grep -nE "FATAL EXCEPTION|AndroidRuntime|ANR in|Process .* has died" /tmp/logcat.txt | head -40 || true
             echo "===== this app's own logging ====="
-            grep -nE "LockedActivity|SecurityWipe|AppLockManager|AppLockStore|EnrollmentVault|DatabaseKey|EphemeralAttachment|DeviceContact" /tmp/logcat.txt | head -80 || true
+            grep -nE "KeyguardGuard|LockedActivity|SecurityWipe|AppLockManager|AppLockStore|EnrollmentVault|DatabaseKey|EphemeralAttachment|DeviceContact" /tmp/logcat.txt | head -80 || true
             echo "===== activity lifecycle ====="
             grep -nE "ActivityTaskManager|Displayed org.kysecurity|Killing|Scheduling restart|relaunch" /tmp/logcat.txt | head -60 || true
 
