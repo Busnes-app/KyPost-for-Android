@@ -548,7 +548,7 @@ class ComposeActivity : LockedActivity() {
         bodyEditor.isEmptyFlow
             .onEach { if (it != null) bodyEditor.exportHtml { html -> bodyEmpty.value = html.isEmpty() } }
             .launchIn(lifecycleScope)
-        bodyEmpty
+        bodyEditor.isEmptyFlow
             .onEach { isEmpty -> bodyPlaceholder.visibility = if (isEmpty != false) android.view.View.VISIBLE else android.view.View.GONE }
             .launchIn(lifecycleScope)
 
@@ -1110,7 +1110,7 @@ class ComposeActivity : LockedActivity() {
         val cc = ccInput.commaJoinedRecipients()
         val bcc = bccInput.commaJoinedRecipients()
         val subject = subjectField.text.toString().trim()
-        val isBodyEmpty = bodyEmptyForTest ?: (bodyEmpty.value != false)
+        val isBodyEmpty = bodyEmptyForTest ?: (bodyEditor.isEmptyFlow.value != false)
 
         when (sendReadiness(to, subject, isBodyEmpty, allowEmptySubject)) {
             SendReadiness.READY -> Unit
