@@ -36,6 +36,9 @@ Owns Android instrumentation tests executed on emulator/device.
   it changes no settings. Don't remove it or catch its failure: a keyguard that re-arms mid-run
   otherwise shows up as dozens of lifecycle failures in the app (run 47117393060).
   `scripts/ci-keyguard.sh` is the shell half: `unlock` before the suite, `watch` during it.
+  Both halves type the PIN only through `scripts/keyguard-pin-device.sh`, which `unlock` pushes
+  to `/data/local/tmp`. Its lock directory lets one caller in at a time; two interleaved PIN
+  entries corrupt each other. Don't add a second PIN-typing path.
 - CI runs `ComposeDraftEditTest` alone before the suite and stops the leg if it fails; it holds
   the regression for the editor's late "empty" report (queue run 47108953212).
 - Independent composition launches clear the preceding scenario’s in-memory draft unless the test explicitly exercises restoration. MediaStore fixture cleanup is best effort on disposable emulators; a disappearing external volume must not mask the assertion result.

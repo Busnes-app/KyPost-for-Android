@@ -1,7 +1,6 @@
 package org.kysecurity.mail
 
 import android.app.KeyguardManager
-import android.content.res.Resources
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
@@ -17,7 +16,8 @@ import org.junit.runner.notification.RunListener
  * RESUMED behind a keyguard, so a re-armed one used to surface as dozens of app-looking lifecycle
  * failures (run 47117393060: 48).
  *
- * With `ciDevicePin` (the disposable CI emulator's PIN, passed by ci.yml) it re-enters the PIN.
+ * With `ciDevicePin` (the disposable CI emulator's PIN, passed by ci.yml) it re-enters the PIN
+ * through scripts/keyguard-pin-device.sh, which `ci-keyguard.sh unlock` installs.
  * If the keyguard is still up after that, it throws an Error naming the keyguard state, which
  * ends the instrumentation run there. It must be an Error: JUnit's RunNotifier catches a listener's
  * Exception, drops the listener and lets the suite run on behind the keyguard until the job timeout
@@ -57,19 +57,12 @@ class KeyguardGuard : RunListener() {
         )
     }
 
-    // Same steps as scripts/ci-keyguard.sh: raise the bouncer with a swipe sized to the display,
-    // clear stray digits, then type the PIN.
+    // The device-side script that ci-keyguard.sh installs. Its watcher calls the same script, which
+    // holds a lock so the two never type at once. If it is missing, nothing is typed and the
+    // keyguard check above fails loudly.
     private fun enterPin(pin: String) {
-        val metrics = Resources.getSystem().displayMetrics
-        val x = metrics.widthPixels / 2
-        shell("input keyevent KEYCODE_WAKEUP")
-        shell("wm dismiss-keyguard")
-        shell("input swipe $x ${metrics.heightPixels * 4 / 5} $x ${metrics.heightPixels / 5} 300")
+        shell("sh $PIN_SCRIPT $pin")
         SystemClock.sleep(SETTLE_MS)
-        shell("input keyevent 67 67 67 67 67 67 67 67")
-        shell("input text $pin")
-        shell("input keyevent 66")
-        SystemClock.sleep(SETTLE_MS * 2)
     }
 
     private fun shell(command: String) {
@@ -82,7 +75,8 @@ class KeyguardGuard : RunListener() {
         const val TAG = "KeyguardGuard"
         const val PIN_ARGUMENT = "ciDevicePin"
         const val PIN_ATTEMPTS = 3
-        const val SETTLE_MS = 1_000L
+        const val SETTLE_MS = 2_000L
+        const val PIN_SCRIPT = "/data/local/tmp/keyguard-pin-device.sh"
         const val SCREEN_OFF_TIMEOUT_MS = 1_800_000
         val DIGITS = Regex("[0-9]{4,16}")
     }

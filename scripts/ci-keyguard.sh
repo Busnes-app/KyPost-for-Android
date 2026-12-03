@@ -1,6 +1,7 @@
 #!/bin/sh
 # Keeps the CI emulator's PIN keyguard down. Used by ci.yml's instrumented job, by
 # vault-crash-check.sh and by dev-keyguard-down.sh. POSIX sh: ci.yml runs it under dash.
+# `unlock` must run first: it installs keyguard-pin-device.sh, which `watch` and KeyguardGuard use.
 #   unlock  lock the screen on purpose, enter the PIN, and require the keyguard to stay down
 #   watch   background poller for the suite: re-enter the PIN whenever the keyguard is back
 # 1234 is the disposable emulator's PIN, set by ci.yml's `locksettings set-pin`; it guards nothing.
@@ -16,26 +17,14 @@ down() {
   printf '%s\n' "$acts" | grep -q "mKeyguardShowing=false" && printf '%s\n' "$acts" | grep -qE "ResumedActivity: ActivityRecord"
 }
 
+# The PIN entry itself runs on the device, so the test listener KeyguardGuard can call the same
+# code and both callers share one lock: scripts/keyguard-pin-device.sh.
 enter_pin() {
-  adb shell input keyevent 224
-  adb shell wm dismiss-keyguard
-  # Swipe up the middle of the REAL display to raise the PIN bouncer. The CI AVD is 320x640, so
-  # the fixed `input swipe 540 1600 540 400` this replaces landed off screen: run 47117393060's
-  # watcher made 219 repairs in 37 minutes and none took.
-  size=$(adb shell wm size 2>/dev/null | tail -n 1 | sed 's/.*: //' | tr -d '\r')
-  case "$size" in
-    [0-9]*x[0-9]*) w=${size%x*}; h=${size#*x}; adb shell input swipe $((w / 2)) $((h * 4 / 5)) $((w / 2)) $((h / 5)) 300 ;;
-    *) echo "wm size unreadable: '$size'" >&2 ;;
-  esac
-  sleep 1
-  # Clear digits an earlier attempt left in the field, so they never make a wrong attempt.
-  adb shell input keyevent 67 67 67 67 67 67 67 67
-  adb shell input text "$PIN"
-  adb shell input keyevent 66
-  sleep 2
+  adb shell sh /data/local/tmp/keyguard-pin-device.sh "$PIN"
 }
 
 unlock() {
+  adb push "$(dirname "$0")/keyguard-pin-device.sh" /data/local/tmp/keyguard-pin-device.sh > /dev/null || return 1
   # `stayon true` writes stay_on_while_plugged_in=15 (AC|USB|wireless|dock), a superset of 7. The
   # timeout is the half that does not depend on how the AVD reports its power source.
   adb shell svc power stayon true
