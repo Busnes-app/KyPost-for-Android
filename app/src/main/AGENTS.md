@@ -1351,7 +1351,7 @@ launcher-only: the two adaptive-icon XMLs are its only referents, and the in-app
 `minSdk 31` those XMLs in `mipmap-anydpi` resolve ahead of the per-density
 `ic_launcher*.webp`, which still carry the older cream-ringed composite.
 
-The `play` flavour overrides the launcher icons in `app/src/play/res/` with the Krotri Mail Heather adaptive/monochrome/mipmap set from the Krotri brand kit (`#5b4482` background), and stores the Play 512 px icon and 1024×500 feature graphic under `store/play/en-US/images/`.
+The `play` flavour overrides the launcher icons in `app/src/play/res/` with the Krotri Mail Heather adaptive/monochrome/mipmap set from the Krotri brand kit (`#5b4482` background), and stores the Play 512 px icon and 1024×500 feature graphic under `store/play/en-US/images/`. That set includes `ic_launcher_foreground.png` at every density (`mipmap-mdpi` to `mipmap-xxxhdpi`), the only densities `app/src/main/res/` defines it at, so in Play builds the adaptive icons' `@mipmap/ic_launcher_foreground` resolves to the Krotri foreground and the Ky charcoal badge described above never appears. The in-app artwork that draws `ic_launcher_foreground` directly (`applyKyPostTopBar`, `activity_tip.xml`) shows the Krotri foreground in Play builds too. Keep the Play set complete: a density missing from `app/src/play/res/` falls back to the Ky badge on that density.
 
 ## Spec A reader qualification
 
