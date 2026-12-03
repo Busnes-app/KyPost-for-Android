@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix Compose occasionally treating a prefilled body (an edited draft, a reply or a forward) as
+  empty: the placeholder covered the text and Send was refused with "fill all fields". The
+  editor's empty flag could settle on a late "empty" report; the composer now reads the body
+  itself.
 - Drop mail deleted or moved on another client from the older mail this device holds. Mail below
   the 50-message sync window (loaded by scrolling, or pushed out by newer mail) was never
   rechecked, so it stayed through pull-to-refresh and the daily resync. Both now ask the server

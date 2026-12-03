@@ -110,6 +110,9 @@ Owns production Android app code and resources.
   discovery are not inputs to self-encryption. Consent names the exposed From/To/date metadata.
   Initial restored/prefilled HTML seeds the synchronous body mirror before the editor export, so
   an immediate recreation cannot replace it with an empty body.
+  Whether the body is empty (Send's check, the placeholder) comes from the editor's own HTML
+  export, refreshed by the mirror and on each editor report. Never read `isEmptyFlow` directly:
+  the library posts each report as its own coroutine, so a late "empty" can outlive the prefill.
   The encrypted transport requires JSON `ok:true`, but this is not a receipt proving ciphertext
   was stored by an older relay. The composer therefore stays available even after save and browser
   launch succeed; only the user's normal discard/send action removes it. A modal

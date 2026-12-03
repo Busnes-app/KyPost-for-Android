@@ -77,6 +77,29 @@ class ComposeDraftEditTest {
         }
     }
 
+    /** The editor's own "empty" can land after its "not empty" (queue run 47108953212): the
+     *  composer reads the page instead, so the edit still shows and sends. */
+    @Test
+    fun aLateEmptyReportFromTheEditorStillSendsTheEdit() {
+        source.sendOutcomes.add(MailOutcome.Success(MailSendOutcome(sentSaved = true, warning = "")))
+        ActivityScenario.launch<ComposeActivity>(draftEdit()).use { scenario ->
+            waitFor("the editor to hold the body") {
+                var ready = false
+                scenario.onActivity { ready = it.bodyReadyForTest() }
+                ready
+            }
+            scenario.onActivity { it.reportStaleEmptyBodyForTest() }
+            waitFor("the editor's late empty report") {
+                var stale = false
+                scenario.onActivity { stale = it.editorFlagSaysEmptyForTest() }
+                stale
+            }
+            scenario.onActivity { assertFalse("the placeholder covers the edit", it.bodyPlaceholderShownForTest()) }
+            scenario.send()
+            assertTrue("the old draft was not deleted", source.awaitCompleted(MailAction.DELETE))
+        }
+    }
+
     @Test
     fun aFailedSendKeepsTheOldDraft() {
         source.sendOutcomes.add(MailOutcome.UpstreamFailure("smtp down"))
