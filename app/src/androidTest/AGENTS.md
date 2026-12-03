@@ -30,8 +30,9 @@ Owns Android instrumentation tests executed on emulator/device.
   finished calls `awaitDestroyed()` (`ScenarioClose.kt`) after its last assertion.
 - `KeyguardGuard` (a JUnit `RunListener`, registered as the `listener` runner argument in
   `app/build.gradle.kts`) runs before every test class. It wakes the device and, if the keyguard
-  is up, re-enters the PIN given as `ciDevicePin` (CI's disposable emulator only). It then throws
-  with the keyguard state, which JUnit reports as a test-mechanism failure. Without `ciDevicePin`
+  is up, re-enters the PIN given as `ciDevicePin` (CI's disposable emulator only). If the keyguard
+  is still up, it throws an `AssertionError` with the keyguard state, which ends the run. Keep it
+  an `Error`: JUnit swallows a listener's `Exception` and the suite would hang on until the timeout. Without `ciDevicePin`
   it changes no settings. Don't remove it or catch its failure: a keyguard that re-arms mid-run
   otherwise shows up as dozens of lifecycle failures in the app (run 47117393060).
   `scripts/ci-keyguard.sh` is the shell half: `unlock` before the suite, `watch` during it.

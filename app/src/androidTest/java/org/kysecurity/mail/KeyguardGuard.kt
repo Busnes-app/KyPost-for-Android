@@ -18,8 +18,10 @@ import org.junit.runner.notification.RunListener
  * failures (run 47117393060: 48).
  *
  * With `ciDevicePin` (the disposable CI emulator's PIN, passed by ci.yml) it re-enters the PIN.
- * If the keyguard is still up after that, it throws. JUnit reports a listener's exception as a
- * test-mechanism failure carrying this message, so the run fails with the keyguard state named.
+ * If the keyguard is still up after that, it throws an Error naming the keyguard state, which
+ * ends the instrumentation run there. It must be an Error: JUnit's RunNotifier catches a listener's
+ * Exception, drops the listener and lets the suite run on behind the keyguard until the job timeout
+ * (mutation run 47165519013, API 34 Fdroid).
  */
 class KeyguardGuard : RunListener() {
     override fun testSuiteStarted(description: Description) {
@@ -49,7 +51,7 @@ class KeyguardGuard : RunListener() {
             "isDeviceSecure=${keyguard.isDeviceSecure} isInteractive=${power.isInteractive} " +
             "pinGiven=${pin != null}"
         Log.e(TAG, "keyguard up before ${description.displayName}: $state")
-        throw IllegalStateException(
+        throw AssertionError(
             "THE KEYGUARD IS UP before ${description.displayName} ($state). No Activity can reach " +
                 "RESUMED behind it, so UI failures from here on are the device, not the app.",
         )
