@@ -200,13 +200,7 @@ internal class EncryptedMessageReader(
         } else {
             verdict
         }
-        val verified = displayVerdict == PgpSignatureState.VERIFIED_CONFIRMED ||
-            displayVerdict == PgpSignatureState.VERIFIED_SEEN_BEFORE
-        val protection = classifyMessageProtection(
-            rootContentType = body.rootContentType,
-            hasRootFromHeader = body.hasRootFromHeader,
-            verified = verified,
-        )
+        val protection = classifyMessageProtection(rootContentType = body.rootContentType)
         return ReadOutcome.Decrypted(
             body,
             // ponytail: nested MIME signatures are detected, not verified. Verify their exact

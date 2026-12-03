@@ -225,8 +225,6 @@
     <string name="pgp_qr_bind_confirm_button">Bind key</string>
     <string name="email_pgp_badge_encrypted">PGP: encrypted</string>
     <string name="email_pgp_badge_encrypted_on_arrival">Encrypted on arrival</string>
-    <string name="email_pgp_badge_encrypted_by_sender">End-to-end encrypted by sender</string>
-    <string name="email_pgp_protection_sender_details">This message was already encrypted when it arrived. Your device opened it with your mail key. Encryption does not verify who sent it.</string>
     <string name="email_pgp_badge_decrypt_failed">PGP: could not decrypt</string>
     <string name="email_pgp_signature_invalid">Signing Key Mismatch</string>
     <string name="email_pgp_signature_confirmed">Key verified by QR Code</string>

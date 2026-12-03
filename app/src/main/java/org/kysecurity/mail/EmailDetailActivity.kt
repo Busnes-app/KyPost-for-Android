@@ -686,8 +686,8 @@ class EmailDetailActivity : LockedActivity() {
         }
     }
 
-    /** Matches webmail's protection states after local decryption ("Encrypted on arrival" /
-     *  "End-to-end encrypted by sender"), or "PGP: encrypted" / "PGP: could not decrypt" otherwise. */
+    /** Shows "Encrypted on arrival" when the decrypted root carries the arrival-seal downgrade
+     *  marker, or "PGP: encrypted" / "PGP: could not decrypt" otherwise. */
     private fun renderEncryptionBadge(
         state: PgpMessageState,
         protection: org.kysecurity.mail.pgp.MessageProtection? = null,
@@ -707,7 +707,6 @@ class EmailDetailActivity : LockedActivity() {
         if (protection != null && state != PgpMessageState.DECRYPT_FAILED) {
             val detailRes = when (protection) {
                 org.kysecurity.mail.pgp.MessageProtection.ARRIVAL -> R.string.email_pgp_protection_arrival_details
-                org.kysecurity.mail.pgp.MessageProtection.SENDER -> R.string.email_pgp_protection_sender_details
             }
             pgpProtectionDetails.setText(detailRes)
             pgpEncryptedBadge.isClickable = true

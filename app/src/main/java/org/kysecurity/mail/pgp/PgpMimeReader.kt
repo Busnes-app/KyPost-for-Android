@@ -42,10 +42,8 @@ internal data class DecryptedBody(
     val attachmentsOmitted: Boolean = false,
     /** Declared PGP/MIME signature wrapper; presence does not establish validity or a signer. */
     val hasDetachedSignature: Boolean = false,
-    /** Root Content-Type header of the decrypted entity; used to classify arrival vs sender protection. */
+    /** Root Content-Type header of the decrypted entity; used to recognize arrival-sealed wrappers. */
     val rootContentType: String? = null,
-    /** Whether the decrypted root entity carried a From header (ambiguous intact RFC 5322). */
-    val hasRootFromHeader: Boolean = false,
 ) {
     /** Redacted: every field is a decrypted message. Enforced by `SourceRulesTest`. */
     override fun toString(): String = "DecryptedBody(redacted)"
@@ -133,7 +131,6 @@ internal object PgpMimeReader {
         noteSignature(message)
         val rootContentType = message.getHeader("Content-Type", null)
         val hadContentTypeHeader = rootContentType != null
-        val hasRootFromHeader = message.getHeader("From", null) != null
         val content = message.content
         when {
             message.isMimeType("text/html") -> html = (content as? String)
@@ -161,7 +158,6 @@ internal object PgpMimeReader {
             attachmentsOmitted = omitted,
             hasDetachedSignature = hasDetachedSignature,
             rootContentType = rootContentType,
-            hasRootFromHeader = hasRootFromHeader,
         )
     }.getOrNull()
 

@@ -98,3 +98,6 @@ Owns Android instrumentation tests executed on emulator/device.
 
 - `PqcInteropDeviceTest` runs the pinned RFC 9980 decrypt/verify and Go X-Wing/SAS vector on
   Android itself. Its public fixture copies are compared to JVM provenance by `FixtureProvenanceTest`.
+- `StoreScreenshotTest` is opt-in (`-PallowScreenshots=true` and `-e captureStoreScreenshots true`),
+  driven by `scripts/ci-screenshots.sh` so unexported internal activities stay non-exported during
+  CI screenshot capture. Ordinary connected test runs skip it.

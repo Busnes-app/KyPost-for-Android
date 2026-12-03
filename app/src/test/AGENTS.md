@@ -82,7 +82,8 @@ Owns JVM unit tests for app logic that can run without device/emulator.
   the F-Droid store listing and pinned source lines; `PairingChooserIsLegibleTest` reads the channel
   suffixes from `build.gradle.kts`. `PgpMimeWriterTest` proves new mail gets the flavor's outer subject
   and both profile subjects read back. `MessageProtectionTest` covers `classifyMessageProtection`
-  (arrival-sealed vs sender-encrypted vs ambiguous, matching KyPost-Server #821).
+  (arrival-sealed downgrade vs generic encrypted, never claiming sender-side encryption provenance
+  from MIME structure or signature verification).
 - `LayoutVariantIdsTest` requires every `@+id` in a `layout/` file to exist in each `layout-*`
   variant of it; a missing one crashes `findViewById` only on that configuration.
 - A test that reads source files from disk must declare them as task inputs in

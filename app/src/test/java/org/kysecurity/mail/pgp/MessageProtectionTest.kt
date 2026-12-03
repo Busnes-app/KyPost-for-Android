@@ -21,32 +21,19 @@ class MessageProtectionTest {
                 "--pgpmail-abc123--\r\n"
             ).toByteArray(Charsets.UTF_8)
         val parsed = requireNotNull(PgpMimeReader.read(raw))
-        assertEquals(
-            MessageProtection.ARRIVAL,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false),
-        )
-        // Arrival marker takes precedence even if verified were true.
-        assertEquals(
-            MessageProtection.ARRIVAL,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true),
-        )
+        assertEquals(MessageProtection.ARRIVAL, classifyMessageProtection(parsed.rootContentType))
     }
 
     @Test
-    fun unsignedOrdinaryMimeStaysUnknownAndVerifiedClassifiesAsSender() {
+    fun ordinaryMimeStaysUnknownRatherThanClaimingSenderOrigin() {
         val raw = (
             "Content-Type: text/plain; charset=utf-8\r\n" +
                 "Subject: Secret\r\n" +
                 "\r\n" +
-                "End-to-end body\r\n"
+                "Body\r\n"
             ).toByteArray(Charsets.UTF_8)
         val parsed = requireNotNull(PgpMimeReader.read(raw))
-        // Unsigned ciphertext proves only encryption to this device, never sender-side origin.
-        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false))
-        assertEquals(
-            MessageProtection.SENDER,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true),
-        )
+        assertNull(classifyMessageProtection(parsed.rootContentType))
     }
 
     @Test
@@ -62,8 +49,7 @@ class MessageProtectionTest {
                 "--pgpmail-legacy1--\r\n"
             ).toByteArray(Charsets.UTF_8)
         val parsed = requireNotNull(PgpMimeReader.read(raw))
-        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false))
-        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true))
+        assertNull(classifyMessageProtection(parsed.rootContentType))
     }
 
     @Test
@@ -76,12 +62,11 @@ class MessageProtectionTest {
                 "Body\r\n"
             ).toByteArray(Charsets.UTF_8)
         val parsed = requireNotNull(PgpMimeReader.read(raw))
-        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false))
-        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true))
+        assertNull(classifyMessageProtection(parsed.rootContentType))
     }
 
     @Test
-    fun nestedArrivalMarkerDoesNotOverrideVerifiedRoot() {
+    fun nestedArrivalMarkerDoesNotClassifyRootAsArrival() {
         val raw = (
             "Content-Type: multipart/mixed; boundary=\"outer-bound\"\r\n" +
                 "\r\n" +
@@ -96,11 +81,7 @@ class MessageProtectionTest {
                 "--outer-bound--\r\n"
             ).toByteArray(Charsets.UTF_8)
         val parsed = requireNotNull(PgpMimeReader.read(raw))
-        assertNull(classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = false))
-        assertEquals(
-            MessageProtection.SENDER,
-            classifyMessageProtection(parsed.rootContentType, parsed.hasRootFromHeader, verified = true),
-        )
+        assertNull(classifyMessageProtection(parsed.rootContentType))
     }
 
     @Test
@@ -110,17 +91,13 @@ class MessageProtectionTest {
             pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, MessageProtection.ARRIVAL),
         )
         assertEquals(
-            R.string.email_pgp_badge_encrypted_by_sender,
-            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, MessageProtection.SENDER),
-        )
-        assertEquals(
             R.string.email_pgp_badge_encrypted,
             pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, null),
         )
         assertEquals(
             R.string.email_pgp_badge_decrypt_failed,
-            pgpEncryptionBadgeOf(PgpMessageState.DECRYPT_FAILED, MessageProtection.SENDER),
+            pgpEncryptionBadgeOf(PgpMessageState.DECRYPT_FAILED, MessageProtection.ARRIVAL),
         )
-        assertNull(pgpEncryptionBadgeOf(PgpMessageState.NONE, MessageProtection.SENDER))
+        assertNull(pgpEncryptionBadgeOf(PgpMessageState.NONE, MessageProtection.ARRIVAL))
     }
 }

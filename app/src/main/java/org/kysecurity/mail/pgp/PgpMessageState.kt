@@ -33,27 +33,20 @@ fun pgpMessageStateOf(
     else -> PgpMessageState.CLIENT_PROTECTED
 }
 
-/** How an encrypted message's protection started, determined locally from the decrypted root MIME. */
+/** Known encryption-origin downgrade determined locally from the decrypted root MIME. */
 enum class MessageProtection {
     /** Sealed by the hosted service on arrival (`x-kypost-seal="arrival-v1"`). */
     ARRIVAL,
-
-    /** Encrypted before arrival by the sender. */
-    SENDER,
 }
 
 /** Classify only the root of a successfully opened ciphertext, never a nested part.
  *
- *  Arrival sealing is recognized from the hosted `x-kypost-seal="arrival-v1"` wrapper marker (a
- *  downgrade that never grants trust). Sender-side encryption requires independently authenticated
- *  evidence on this device (a verified inline OpenPGP signature against a locally pinned sender
- *  key) over a non-wrapper entity without an intact RFC 5322 `From` header; unsigned or unverified
- *  ciphertext stays `null` so the reader keeps the generic `"PGP: encrypted"` badge. */
-fun classifyMessageProtection(
-    rootContentType: String?,
-    hasRootFromHeader: Boolean,
-    verified: Boolean,
-): MessageProtection? {
+ *  Recognizes only the hosted `x-kypost-seal="arrival-v1"` wrapper marker, which is a downgrade
+ *  that never grants trust. Everything else returns `null` so the reader keeps the generic
+ *  `"PGP: encrypted"` badge: local decryption proves encryption to this device and signature
+ *  verification authenticates plaintext, neither of which proves whether the sender or an
+ *  intermediary performed the encryption. */
+fun classifyMessageProtection(rootContentType: String?): MessageProtection? {
     val parsed = rootContentType?.takeIf { it.isNotBlank() }?.let {
         runCatching { jakarta.mail.internet.ContentType(it) }.getOrNull()
     }
@@ -64,19 +57,15 @@ fun classifyMessageProtection(
     if (storedWrapper && parsed.getParameter("x-kypost-seal")?.trim()?.equals("arrival-v1", ignoreCase = true) == true) {
         return MessageProtection.ARRIVAL
     }
-    if (verified && parsed != null && !storedWrapper && !hasRootFromHeader) {
-        return MessageProtection.SENDER
-    }
     return null
 }
 
-/** The reader's encryption badge, matching the web reader's two lock states when decrypted locally. Null: not encrypted. */
+/** The reader's encryption badge: arrival-sealed downgrade when marked, generic encrypted otherwise. Null: not encrypted. */
 @androidx.annotation.StringRes
 fun pgpEncryptionBadgeOf(state: PgpMessageState, protection: MessageProtection? = null): Int? = when {
     state == PgpMessageState.NONE -> null
     state == PgpMessageState.DECRYPT_FAILED -> org.kysecurity.mail.R.string.email_pgp_badge_decrypt_failed
     protection == MessageProtection.ARRIVAL -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted_on_arrival
-    protection == MessageProtection.SENDER -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted_by_sender
     else -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted
 }
 
