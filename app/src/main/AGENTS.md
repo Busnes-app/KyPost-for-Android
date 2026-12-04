@@ -1342,7 +1342,7 @@ Notification small icons use `drawable/ic_notification`, a white envelope with a
 flap cutout and background. Android renders the alpha mask; an opaque launcher background
 loses its artwork when tinted. Use this drawable for mail, redacted mail, and MFA notifications.
 
-App/launcher assets use the Busnes.app-site Systems stamp family. Regenerate platform sizes from the matching master in `../Busnes.app-site`; preserve resource names and adaptive foreground safe margins. The adaptive background (`ic_launcher_background.xml`) is `#182326`, matching the badge
+App/launcher assets in `app/src/main/res/` use the Busnes.app-site Systems stamp family for the Ky flavours (`github` and `fdroid`), and F-Droid's store metadata in `fastlane/metadata/android/en-US/` stays Ky. Regenerate platform sizes from the matching master in `../Busnes.app-site`; preserve resource names and adaptive foreground safe margins. The adaptive background (`ic_launcher_background.xml`) is `#182326`, matching the badge
 baked into `ic_launcher_foreground` so the badge edge disappears and the launcher shows one
 charcoal field behind the envelope — a cream background left a ring inside the launcher's
 mask, since the foreground is a 64dp badge on a transparent 108dp canvas. Changing it is
@@ -1350,6 +1350,8 @@ launcher-only: the two adaptive-icon XMLs are its only referents, and the in-app
 (`applyKyPostTopBar`, `activity_tip.xml`) draws `ic_launcher_foreground` directly. At
 `minSdk 31` those XMLs in `mipmap-anydpi` resolve ahead of the per-density
 `ic_launcher*.webp`, which still carry the older cream-ringed composite.
+
+The `play` flavour overrides the launcher icons in `app/src/play/res/` with the Krotri Mail Heather adaptive/monochrome/mipmap set from the Krotri brand kit (`#5b4482` background), and stores the Play 512 px icon and 1024×500 feature graphic under `store/play/en-US/images/`. That set includes `ic_launcher_foreground.png` at every density (`mipmap-mdpi` to `mipmap-xxxhdpi`), the only densities `app/src/main/res/` defines it at, so in Play builds the adaptive icons' `@mipmap/ic_launcher_foreground` resolves to the Krotri foreground and the Ky charcoal badge described above never appears. The in-app artwork that draws `ic_launcher_foreground` directly (`applyKyPostTopBar`, `activity_tip.xml`) shows the Krotri foreground in Play builds too. Keep the Play set complete: a density missing from `app/src/play/res/` falls back to the Ky badge on that density.
 
 ## Spec A reader qualification
 
