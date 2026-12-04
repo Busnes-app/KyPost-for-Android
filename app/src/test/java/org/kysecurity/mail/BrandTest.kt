@@ -52,6 +52,16 @@ class BrandTest {
     }
 
     @Test
+    fun onlyKrotriBuildsHaveTheServerAndLegalLinksBuiltIn() {
+        val built = listOf(BuildConfig.HOSTED_SERVER, BuildConfig.EULA_URL, BuildConfig.PRIVACY_URL)
+        if (isPlay) {
+            assertEquals(listOf("https://mail.krotri.app", "https://krotri.com/eula.html", "https://krotri.com/privacy.html"), built)
+        } else {
+            assertEquals(listOf("", "", ""), built)
+        }
+    }
+
+    @Test
     fun nonPlayNeverShowsKrotriAndPlayNeverShowsKyProductNames() {
         val kyProductNames = Regex("""\b(KyPost|KyDrive|KyCalendar|KyNotes|KyMessages|KyVault|KyIdentity|KySignOn|KyVerify|KyAuth)\b""")
         val krotri = Regex("""\bKrotri\b""", RegexOption.IGNORE_CASE)
@@ -75,7 +85,7 @@ class BrandTest {
             assertEquals("Krotri Mail", BuildConfig.BRAND_NAME)
             assertEquals("Mail", launcherLabel)
             assertEquals("Krotri Account", BuildConfig.BRAND_ACCOUNT_NAME)
-            assertEquals("Krotri is operated by busnes.app LLC. Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            assertEquals("Krotri is operated by busnes.app\u00a0LLC. Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             assertFalse(BuildConfig.OPERATOR_LINE.contains("trade name", ignoreCase = true))
             assertEquals("[Encrypted] Email sent by Krotri Mail", BuildConfig.ENCRYPTED_MAIL_SUBJECT)
             displayValues.forEach { value ->
@@ -87,7 +97,7 @@ class BrandTest {
             assertEquals("KyPost", BuildConfig.BRAND_NAME)
             assertEquals("KyPost", launcherLabel)
             assertEquals("KyIdentity", BuildConfig.BRAND_ACCOUNT_NAME)
-            assertEquals("Built on Ky Technologies.", BuildConfig.OPERATOR_LINE)
+            assertEquals("Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             assertEquals("[Encrypted] Email Sent by KyPost", BuildConfig.ENCRYPTED_MAIL_SUBJECT)
             displayValues.forEach { value ->
                 assertFalse(krotri.containsMatchIn(value), "non-Play flavor (${BuildConfig.FLAVOR}) must not show Krotri in '$value'")

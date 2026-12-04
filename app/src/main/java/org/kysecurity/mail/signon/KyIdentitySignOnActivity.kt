@@ -8,6 +8,7 @@ import android.accounts.OperationCanceledException
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -16,12 +17,15 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.kysecurity.mail.BuildConfig
 import org.kysecurity.mail.KyPostApp
 import org.kysecurity.mail.PinPosture
 import org.kysecurity.mail.R
 import org.kysecurity.mail.applyPrimaryButtonTheme
 import org.kysecurity.mail.applyThemeToActivity
 import org.kysecurity.mail.applyTopInsetWithHeader
+import org.kysecurity.mail.bindLegalFooter
+import org.kysecurity.mail.paintLegalFooter
 import org.kysecurity.mail.pairingHttpClient
 import org.kysecurity.mail.push.PairingParseResult
 import org.kysecurity.mail.push.PushPairingActivity
@@ -59,6 +63,8 @@ class KyIdentitySignOnActivity : LockedActivity() {
         button = findViewById(R.id.btnKyIdentitySignOn)
         status = findViewById(R.id.kyIdentitySignOnStatus)
         serverField = findViewById(R.id.kyIdentitySignOnServer)
+        if (BuildConfig.HOSTED_SERVER.isNotEmpty()) serverField.visibility = View.GONE
+        bindLegalFooter(findViewById(R.id.legal_footer))
         button.setOnClickListener { start() }
         applyThemeToActivity(this)
     }
@@ -78,6 +84,7 @@ class KyIdentitySignOnActivity : LockedActivity() {
         if (redirectedToUnlock) return
         applyThemeToActivity(this)
         applyPrimaryButtonTheme(this, button)
+        paintLegalFooter(findViewById(R.id.legal_footer))
     }
 
     private fun accountFrom(extras: Bundle?): Account? {
@@ -91,7 +98,7 @@ class KyIdentitySignOnActivity : LockedActivity() {
             status.setText(R.string.kyidentity_signon_no_authenticator)
             return
         }
-        val server = serverField.text.toString().trim()
+        val server = BuildConfig.HOSTED_SERVER.ifEmpty { serverField.text.toString().trim() }
         setWorking(true)
         status.text = ""
         lifecycleScope.launch {
