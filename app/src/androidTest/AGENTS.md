@@ -48,6 +48,8 @@ Owns Android instrumentation tests executed on emulator/device.
 - `SignInFooterTest` checks the drawn first-run pairing screen (unpaired installs only) and the
   Krotri Account sign-on screen: the operator line on one uncut line at the bottom, EULA and
   Privacy Policy above it and no server address on Krotri builds, a server address on Ky builds.
+  Each screen also runs narrow at the largest font (`LargeFontNarrowScreen`: 360dp, font scale
+  2.0, restored after), where the line wraps once at 8sp, whole, above the navigation bar.
 
 - `StrongTlsDeviceTest` serves `resources/tls/` fixtures (public, throwaway, from
   `scripts/tls-fixtures.sh`) on a loopback `SSLServerSocket` and calls through the production

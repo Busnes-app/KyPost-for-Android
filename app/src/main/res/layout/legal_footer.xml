@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The sign-in footer every Ky app shares: legal links (Krotri builds), then the operator line
-     on one line, scaled down rather than wrapped. LegalFooter.kt binds and paints it. -->
+     (OperatorLineView sizes it). LegalFooter.kt binds and paints it. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/legal_footer"
     android:layout_width="match_parent"
@@ -27,15 +27,10 @@
             android:text="@string/legal_privacy" />
     </LinearLayout>
 
-    <TextView
+    <org.kysecurity.mail.OperatorLineView
         android:id="@+id/legal_operator_line"
         android:layout_width="match_parent"
-        android:layout_height="20dp"
-        android:autoSizeMaxTextSize="12sp"
-        android:autoSizeMinTextSize="8sp"
-        android:autoSizeStepGranularity="0.5sp"
-        android:autoSizeTextType="uniform"
+        android:layout_height="wrap_content"
         android:gravity="center"
-        android:maxLines="1"
         android:text="@string/brand_operator_line" />
 </LinearLayout>

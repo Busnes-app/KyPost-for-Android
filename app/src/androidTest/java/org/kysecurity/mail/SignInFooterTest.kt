@@ -2,6 +2,7 @@ package org.kysecurity.mail
 
 import android.Manifest
 import android.app.Activity
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -22,8 +23,8 @@ import org.junit.Assume.assumeTrue
 
 /**
  * The first-run pairing screen and the Krotri Account sign-on screen as drawn: the operator line
- * on one uncut line at the bottom, EULA and Privacy Policy above it on Krotri builds only, and a
- * server address only on Ky builds.
+ * whole at the bottom (one line, or two at 8sp on a narrow screen at the largest font), EULA and
+ * Privacy Policy above it on Krotri builds only, and a server address only on Ky builds.
  */
 @RunWith(AndroidJUnit4::class)
 class SignInFooterTest {
@@ -39,40 +40,59 @@ class SignInFooterTest {
     }
 
     @Test
-    fun firstRunPairingScreen() {
+    fun firstRunPairingScreen() = pairingScreen(largeFont = false)
+
+    @Test
+    fun firstRunPairingScreenNarrowAtTheLargestFont() = LargeFontNarrowScreen().use { pairingScreen(largeFont = true) }
+
+    @Test
+    fun signOnScreen() = signOnScreen(largeFont = false)
+
+    @Test
+    fun signOnScreenNarrowAtTheLargestFont() = LargeFontNarrowScreen().use { signOnScreen(largeFont = true) }
+
+    private fun pairingScreen(largeFont: Boolean) {
         val paired = runBlocking { PushRuntime.graph(instrumentation.targetContext).repository.state.first().pairing != null }
         assumeTrue("needs an unpaired install", !paired)
         ActivityScenario.launch(PushPairingActivity::class.java).afterSplash().use { scenario ->
             instrumentation.waitForIdleSync()
             scenario.onActivity { a ->
-                assertFooter(a)
+                assertFooter(a, largeFont)
                 val server = a.findViewById<View>(R.id.pushPairingServerUrl)
                 assertEquals("server row", if (krotri) View.GONE else View.VISIBLE, server.visibility)
             }
         }
     }
 
-    @Test
-    fun signOnScreen() {
+    private fun signOnScreen(largeFont: Boolean) {
         ActivityScenario.launch(KyIdentitySignOnActivity::class.java).afterSplash().use { scenario ->
             instrumentation.waitForIdleSync()
             scenario.onActivity { a ->
-                assertFooter(a)
+                assertFooter(a, largeFont)
                 val address = a.findViewById<View>(R.id.kyIdentitySignOnServer)
                 assertEquals("server address field", if (krotri) View.GONE else View.VISIBLE, address.visibility)
             }
         }
     }
 
-    private fun assertFooter(a: Activity) {
+    /** At the default font the line fits on one row; on a narrow screen at the largest font it wraps once, at 8sp. */
+    private fun assertFooter(a: Activity, largeFont: Boolean) {
         val footer = a.findViewById<View>(R.id.legal_footer)
         val screen = footer.parent as ViewGroup
         val line = a.findViewById<TextView>(R.id.legal_operator_line)
         val links = a.findViewById<View>(R.id.legal_links)
         assertEquals(View.VISIBLE, footer.visibility)
         assertEquals(BuildConfig.OPERATOR_LINE, line.text.toString())
-        assertEquals(1, line.lineCount)
-        assertTrue("operator line is cut off", line.paint.measureText(BuildConfig.OPERATOR_LINE) <= line.width - line.totalPaddingLeft - line.totalPaddingRight)
+        if (largeFont) {
+            // Krotri's line overflows 360dp even at 8sp, so it wraps once, at 8sp; Ky's shorter line still fits.
+            assertEquals("operator line rows", if (krotri) 2 else 1, line.lineCount)
+            if (krotri) assertEquals(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8f, a.resources.displayMetrics), line.textSize, 0.5f)
+        } else {
+            assertEquals(1, line.lineCount)
+            assertTrue("operator line is cut off", line.paint.measureText(BuildConfig.OPERATOR_LINE) <= line.width - line.totalPaddingLeft - line.totalPaddingRight)
+        }
+        assertWholeOperatorLine(line)
+        assertAboveNavigationBar(line)
         assertEquals("footer is not at the bottom", screen.height - screen.paddingBottom, footer.bottom)
         assertEquals(if (krotri) View.VISIBLE else View.GONE, links.visibility)
         if (krotri) assertTrue("links sit above the operator line", links.bottom <= line.top)

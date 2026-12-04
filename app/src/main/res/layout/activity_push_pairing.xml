@@ -6,6 +6,14 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
+    <!-- The screen above the footer. Weighted, so the footer is measured first and stays on screen
+         however tall the cards grow (small screens, large fonts). -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
     <!-- Shown instead of everything below while a registration waits for approval on the web
          (#516). The code is the point of the card: the user compares it with the web page's. -->
     <ScrollView
@@ -340,6 +348,8 @@
             android:visibility="gone" />
 
     </FrameLayout>
+
+    </LinearLayout>
 
     <!-- First run only: PushPairingActivity hides it once the phone is paired. -->
     <include layout="@layout/legal_footer" />
