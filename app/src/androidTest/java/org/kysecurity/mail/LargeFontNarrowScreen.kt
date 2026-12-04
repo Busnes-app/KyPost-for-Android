@@ -55,6 +55,14 @@ fun assertWholeOperatorLine(line: TextView) {
     assertTrue("operator line is clipped: ${layout.height}px of text in ${room}px, $lines rows at ${line.textSize}px", layout.height <= room)
 }
 
+/** [phrase] (held together by a no-break space) sits on one row of the operator line. */
+fun assertOnOneRow(line: TextView, phrase: String) {
+    val start = line.text.indexOf(phrase)
+    assertTrue("\"$phrase\" is not in the operator line", start >= 0)
+    val layout = checkNotNull(line.layout)
+    assertEquals("\"$phrase\" splits across rows", layout.getLineForOffset(start), layout.getLineForOffset(start + phrase.length - 1))
+}
+
 /** [view] sits wholly above the system navigation bar. */
 fun assertAboveNavigationBar(view: View) {
     val nav = checkNotNull(ViewCompat.getRootWindowInsets(view)).getInsets(WindowInsetsCompat.Type.navigationBars()).bottom

@@ -92,6 +92,11 @@ class SignInFooterTest {
             assertTrue("operator line is cut off", line.paint.measureText(BuildConfig.OPERATOR_LINE) <= line.width - line.totalPaddingLeft - line.totalPaddingRight)
         }
         assertWholeOperatorLine(line)
+        if (largeFont) {
+            // Owner, 4 Dec: "busnes.app" and "LLC" never on two lines; nor "Ky" and "Technologies".
+            if (krotri) assertOnOneRow(line, "busnes.app\u00a0LLC")
+            assertOnOneRow(line, "Ky\u00a0Technologies")
+        }
         assertAboveNavigationBar(line)
         assertEquals("footer is not at the bottom", screen.height - screen.paddingBottom, footer.bottom)
         assertEquals(if (krotri) View.VISIBLE else View.GONE, links.visibility)
