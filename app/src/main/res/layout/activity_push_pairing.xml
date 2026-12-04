@@ -341,4 +341,7 @@
 
     </FrameLayout>
 
+    <!-- First run only: PushPairingActivity hides it once the phone is paired. -->
+    <include layout="@layout/legal_footer" />
+
 </LinearLayout>

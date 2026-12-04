@@ -45,6 +45,10 @@ Owns Android instrumentation tests executed on emulator/device.
 - Inbox tests that seed rows with `setEmailsForTest` use a folder no launch refresh targets, as
   `InboxNewMailTest` and `InboxUndoTest` do; the launch refresh repaints INBOX whenever it lands.
 
+- `SignInFooterTest` checks the drawn first-run pairing screen (unpaired installs only) and the
+  Krotri Account sign-on screen: the operator line on one uncut line at the bottom, EULA and
+  Privacy Policy above it and no server address on Krotri builds, a server address on Ky builds.
+
 - `StrongTlsDeviceTest` serves `resources/tls/` fixtures (public, throwaway, from
   `scripts/tls-fixtures.sh`) on a loopback `SSLServerSocket` and calls through the production
   `pairingHttpClient` with trust scoped to the fixture anchor. Every weak key case must first pass

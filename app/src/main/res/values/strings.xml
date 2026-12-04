@@ -913,4 +913,6 @@
     <!-- Shown only when the Keystore could not give this app a hardware-backed key. -->
     <string name="kyidentity_signon_server_https">Server URL must use https</string>
     <string name="kyidentity_signon_other_server">another server</string>
+    <string name="legal_eula">EULA</string>
+    <string name="legal_privacy">Privacy Policy</string>
 </resources>

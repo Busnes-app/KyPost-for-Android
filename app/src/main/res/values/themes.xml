@@ -110,4 +110,16 @@
         <item name="android:layout_height">1dp</item>
         <item name="android:layout_marginStart">60dp</item>
     </style>
+
+    <!-- EULA and Privacy Policy on the sign-in footer: a 48dp touch target, same in every Ky app.
+         LegalFooter.kt paints them in the theme's accent. -->
+    <style name="LegalLink">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingHorizontal">12dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+    </style>
 </resources>

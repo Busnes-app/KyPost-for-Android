@@ -65,6 +65,11 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(
     // The outer Subject of new client-encrypted mail; both profile subjects are recognized on read.
     buildConfigField("String", "ENCRYPTED_MAIL_SUBJECT", javaString(brandString(brand, "encryptedMailSubject")))
     buildConfigField("String", "ALT_ENCRYPTED_MAIL_SUBJECT", javaString(brandString(altBrand, "encryptedMailSubject")))
+    // Krotri builds have the hosted server built in and link its legal pages; Ky builds ask for a server.
+    val krotri = profile == "krotri"
+    buildConfigField("String", "HOSTED_SERVER", javaString(if (krotri) "https://mail.krotri.app" else ""))
+    buildConfigField("String", "EULA_URL", javaString(if (krotri) "https://krotri.com/eula.html" else ""))
+    buildConfigField("String", "PRIVACY_URL", javaString(if (krotri) "https://krotri.com/privacy.html" else ""))
 }
 
 // Each channel's suffix on the app and launcher labels. Distinct, so side-by-side installs (and

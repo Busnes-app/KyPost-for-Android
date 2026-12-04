@@ -3,46 +3,47 @@
     android:id="@+id/kyIdentitySignOnRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="24dp">
+    android:orientation="vertical">
 
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="24dp"
-        android:text="@string/kyidentity_signon_intro"
-        android:textSize="16sp" />
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:padding="24dp">
 
-    <EditText
-        android:id="@+id/kyIdentitySignOnServer"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:autofillHints="url"
-        android:hint="@string/password_pairing_server"
-        android:imeOptions="actionDone|flagNoPersonalizedLearning"
-        android:inputType="textUri"
-        android:singleLine="true" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="24dp"
+            android:text="@string/kyidentity_signon_intro"
+            android:textSize="16sp" />
 
-    <TextView
-        android:id="@+id/kyIdentitySignOnStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:textSize="14sp" />
+        <!-- Ky builds only: Krotri builds have the server built in (BuildConfig.HOSTED_SERVER). -->
+        <EditText
+            android:id="@+id/kyIdentitySignOnServer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:autofillHints="url"
+            android:hint="@string/password_pairing_server"
+            android:imeOptions="actionDone|flagNoPersonalizedLearning"
+            android:inputType="textUri"
+            android:singleLine="true" />
 
-    <Button
-        android:id="@+id/btnKyIdentitySignOn"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:text="@string/kyidentity_signon_action" />
+        <TextView
+            android:id="@+id/kyIdentitySignOnStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textSize="14sp" />
 
-    <TextView
-        android:id="@+id/kyIdentitySignOnOperator"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
-        android:gravity="center_horizontal"
-        android:text="@string/brand_operator_line"
-        android:textSize="12sp" />
+        <Button
+            android:id="@+id/btnKyIdentitySignOn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/kyidentity_signon_action" />
+    </LinearLayout>
+
+    <include layout="@layout/legal_footer" />
 </LinearLayout>

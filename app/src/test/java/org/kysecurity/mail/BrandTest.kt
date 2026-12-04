@@ -52,6 +52,16 @@ class BrandTest {
     }
 
     @Test
+    fun onlyKrotriBuildsHaveTheServerAndLegalLinksBuiltIn() {
+        val built = listOf(BuildConfig.HOSTED_SERVER, BuildConfig.EULA_URL, BuildConfig.PRIVACY_URL)
+        if (isPlay) {
+            assertEquals(listOf("https://mail.krotri.app", "https://krotri.com/eula.html", "https://krotri.com/privacy.html"), built)
+        } else {
+            assertEquals(listOf("", "", ""), built)
+        }
+    }
+
+    @Test
     fun nonPlayNeverShowsKrotriAndPlayNeverShowsKyProductNames() {
         val kyProductNames = Regex("""\b(KyPost|KyDrive|KyCalendar|KyNotes|KyMessages|KyVault|KyIdentity|KySignOn|KyVerify|KyAuth)\b""")
         val krotri = Regex("""\bKrotri\b""", RegexOption.IGNORE_CASE)

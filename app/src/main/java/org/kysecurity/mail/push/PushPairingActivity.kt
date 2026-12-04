@@ -35,6 +35,8 @@ import org.kysecurity.mail.StatusTone
 import org.kysecurity.mail.applyStatusText
 import org.kysecurity.mail.applyThemeToActivity
 import org.kysecurity.mail.applyTopInsetWithHeader
+import org.kysecurity.mail.bindLegalFooter
+import org.kysecurity.mail.paintLegalFooter
 import org.kysecurity.mail.getStoredThemePalette
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -76,6 +78,7 @@ class PushPairingActivity : LockedActivity() {
     private lateinit var approvalProgress: LinearProgressIndicator
     private lateinit var btnCancelApproval: Button
     private lateinit var pairingPanels: List<View>
+    private lateinit var legalFooter: View
 
     private val reviewLoginTaps = ReviewLoginTaps()
     private var reviewLoginArmed = false
@@ -107,6 +110,8 @@ class PushPairingActivity : LockedActivity() {
 
         initViews()
         applyTopInsetWithHeader(this, findViewById(R.id.pushPairingRoot), withActionBar = false)
+        legalFooter = findViewById(R.id.legal_footer)
+        bindLegalFooter(legalFooter)
         historyAdapter = PushHistoryAdapter(this)
         historyList.emptyView = historyEmptyText
         historyList.adapter = historyAdapter
@@ -171,6 +176,7 @@ class PushPairingActivity : LockedActivity() {
         applyPanelBackground(this, historyEmptyText)
         applySectionEyebrowLabel(this, findViewById(R.id.pushPairingLatestTitle))
         applySectionEyebrowLabel(this, findViewById(R.id.pushPairingHistoryTitle))
+        paintLegalFooter(legalFooter)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -249,6 +255,9 @@ class PushPairingActivity : LockedActivity() {
         }
         applyStatusText(this, statusText, if (state.pairing == null) StatusTone.NEUTRAL else StatusTone.SUCCESS)
         serverUrlText.text = getString(R.string.push_pairing_server, state.pairing?.serverUrl ?: none)
+        // Krotri builds never show a server address before pairing; the footer is first-run only.
+        serverUrlText.visibility = if (state.pairing == null && BuildConfig.HOSTED_SERVER.isNotEmpty()) View.GONE else View.VISIBLE
+        legalFooter.visibility = if (state.pairing == null) View.VISIBLE else View.GONE
         subscriberText.text =
             getString(R.string.push_pairing_subscriber, state.pairing?.subscriberId?.let { maskTail(it, 6) } ?: none)
         deviceIdText.text = getString(R.string.push_pairing_device_id, state.pairing?.deviceId ?: none)
