@@ -178,6 +178,23 @@
             <!-- The card's actions: pairing first, as its one filled button, then the other ways
                  in, then the paired device's maintenance. -->
             <Button
+                android:id="@+id/btnAccountSignIn"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:stateListAnimator="@null"
+                android:text="@string/krotri_account_signin"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnEnterCode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/push_pairing_enter_code"
+                android:visibility="gone" />
+
+            <Button
                 android:id="@+id/btnScanQr"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -191,6 +208,14 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:text="@string/kyidentity_signon_open" />
+
+            <Button
+                android:id="@+id/btnTryDemo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/demo_try"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnPasswordPairing"

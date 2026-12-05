@@ -580,13 +580,30 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: upload per-brand store screenshots
+        id: screenshots
         if: always() && matrix.api-level == 34
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: store-screenshots-${{ matrix.flavor }}
-          path: build/screenshots/*/*.png
+          path: |
+            build/screenshots/*/*/*.png
+            build/screenshots/*/index.html
+            build/screenshots/*/gallery-summary.md
           if-no-files-found: error
           retention-days: 14
+      - name: publish screen gallery summary
+        if: success() && matrix.api-level == 34 && steps.screenshots.outcome == 'success'
+        env:
+          ARTIFACT_URL: ${{ steps.screenshots.outputs.artifact-url }}
+          FLAVOR: ${{ matrix.flavor }}
+        run: |
+          {
+            echo "## Screen gallery ($FLAVOR)"
+            echo ""
+            echo "Artifact: [store-screenshots-$FLAVOR]($ARTIFACT_URL) (contains \`index.html\` and PNGs)"
+            echo ""
+            cat build/screenshots/*/gallery-summary.md
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # Installs release-build's minified APKs on an emulator; see release-smoke.yml. The job names
   # keep the checks reporting as "ci-play-release / smoke" and "ci-fdroid-release / smoke".

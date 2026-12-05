@@ -7,8 +7,10 @@ import android.content.Intent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.net.Uri
 import android.widget.BaseAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
@@ -21,9 +23,16 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.chip.Chip
 import com.google.android.material.progressindicator.LinearProgressIndicator
-import org.kysecurity.mail.applyCardOutline
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.kysecurity.mail.BuildConfig
+import org.kysecurity.mail.InboxActivity
+import org.kysecurity.mail.KyPostApp
+import org.kysecurity.mail.PinPosture
 import org.kysecurity.mail.R
+import org.kysecurity.mail.StatusTone
+import org.kysecurity.mail.applyCardOutline
 import org.kysecurity.mail.applyDangerButtonTheme
 import org.kysecurity.mail.applyGhostButtonTheme
 import org.kysecurity.mail.applyKyPostTopBar
@@ -31,16 +40,17 @@ import org.kysecurity.mail.applyPanelBackground
 import org.kysecurity.mail.applyPillChipTheme
 import org.kysecurity.mail.applyPrimaryButtonTheme
 import org.kysecurity.mail.applySectionEyebrowLabel
-import org.kysecurity.mail.StatusTone
 import org.kysecurity.mail.applyStatusText
 import org.kysecurity.mail.applyThemeToActivity
 import org.kysecurity.mail.applyTopInsetWithHeader
 import org.kysecurity.mail.bindLegalFooter
-import org.kysecurity.mail.paintLegalFooter
+import org.kysecurity.mail.demo.DemoMode
 import org.kysecurity.mail.getStoredThemePalette
-import kotlinx.coroutines.launch
+import org.kysecurity.mail.paintLegalFooter
+import org.kysecurity.mail.pairingHttpClient
 import java.text.DateFormat
 import java.util.Date
+import java.util.concurrent.atomic.AtomicBoolean
 import org.kysecurity.mail.signon.AuthenticatorPin
 import org.kysecurity.mail.signon.KyIdentitySignOnActivity
 import org.kysecurity.mail.signon.PendingPairingLink
@@ -55,9 +65,12 @@ class PushPairingActivity : LockedActivity() {
     private lateinit var btnResyncToken: Button
     private lateinit var btnUnpairDevice: Button
     private lateinit var btnReconnectServer: Button
+    private lateinit var btnAccountSignIn: Button
+    private lateinit var btnEnterCode: Button
     private lateinit var btnScanQr: Button
     private lateinit var btnPasswordPairing: Button
     private lateinit var btnKyIdentitySignOn: Button
+    private lateinit var btnTryDemo: Button
     private lateinit var chipUseUnifiedPush: Chip
     private lateinit var chipUseFirebase: Chip
 
@@ -119,10 +132,13 @@ class PushPairingActivity : LockedActivity() {
         btnResyncToken.setOnClickListener { viewModel.resyncToken() }
         btnUnpairDevice.setOnClickListener { confirmAndUnpairDevice() }
         btnReconnectServer.setOnClickListener { confirmAndReconnect() }
+        btnAccountSignIn.setOnClickListener { openHostedAccountSignIn() }
+        btnEnterCode.setOnClickListener { showEnterCodeDialog() }
         btnScanQr.setOnClickListener { scanQr() }
         btnCancelApproval.setOnClickListener { viewModel.cancelApproval() }
         btnPasswordPairing.setOnClickListener { startActivity(Intent(this, PasswordPairingActivity::class.java)) }
         btnKyIdentitySignOn.setOnClickListener { startActivity(Intent(this, KyIdentitySignOnActivity::class.java)) }
+        btnTryDemo.setOnClickListener { startDemoMode() }
         chipUseUnifiedPush.setOnClickListener { viewModel.switchToUnifiedPush(this) }
         chipUseFirebase.setOnClickListener {
             if (reviewLoginArmed) onReviewLoginTap() else viewModel.switchToFirebase()
@@ -149,12 +165,18 @@ class PushPairingActivity : LockedActivity() {
         if (redirectedToUnlock) return
         applyThemeToActivity(this)
         applyKyPostTopBar(this, getString(R.string.menu_pairing))
-        // One filled button per group: Scan QR pairs; the other ways in and the paired device's
-        // maintenance actions are secondary, and Unpair is destructive.
+        // One filled button per group: Krotri unpaired highlights Krotri Account sign-in; Ky and
+        // paired screens highlight Scan QR. Other ways in and maintenance actions stay secondary.
         applyGhostButtonTheme(this, btnResyncToken)
         applyDangerButtonTheme(this, btnUnpairDevice)
         applyGhostButtonTheme(this, btnReconnectServer)
-        applyPrimaryButtonTheme(this, btnScanQr)
+        applyPrimaryButtonTheme(this, btnAccountSignIn)
+        applyGhostButtonTheme(this, btnEnterCode)
+        if (BuildConfig.HOSTED_SERVER.isNotEmpty() && viewModel.uiState.value.pairing == null) {
+            applyGhostButtonTheme(this, btnScanQr)
+        } else {
+            applyPrimaryButtonTheme(this, btnScanQr)
+        }
         // The waiting card's only action; it backs out, so it is secondary.
         applyGhostButtonTheme(this, btnCancelApproval)
         applySectionEyebrowLabel(this, findViewById(R.id.pushPairingApprovalCodeLabel))
@@ -168,6 +190,7 @@ class PushPairingActivity : LockedActivity() {
         }
         applyGhostButtonTheme(this, btnPasswordPairing)
         applyGhostButtonTheme(this, btnKyIdentitySignOn)
+        applyGhostButtonTheme(this, btnTryDemo)
         btnKyIdentitySignOn.visibility = if (signOnAvailable()) View.VISIBLE else View.GONE
         // A sign-on finished while the app lock had destroyed its activity; the host dialog still applies.
         PendingPairingLink.take()?.let(::confirmAndApplyPairing)
@@ -189,16 +212,19 @@ class PushPairingActivity : LockedActivity() {
         intent.data = null
     }
 
-    /** KyAuth pins only the play applicationId, so the other flavors would be refused anyway. */
+    /** Only shown when the pinned authenticator is installed with a configured account. */
     private fun signOnAvailable() =
-        BuildConfig.APPLICATION_ID == "org.kysecurity.mail" && AuthenticatorPin.trustedAuthenticator(this)
+        BuildConfig.APPLICATION_ID == "org.kysecurity.mail" && AuthenticatorPin.hasConfiguredAccount(this)
 
     private fun initViews() {
         historyList = findViewById(R.id.pushPairingHistoryList)
+        btnAccountSignIn = findViewById(R.id.btnAccountSignIn)
+        btnEnterCode = findViewById(R.id.btnEnterCode)
         btnScanQr = findViewById(R.id.btnScanQr)
         btnPasswordPairing = findViewById(R.id.btnPasswordPairing)
         btnPasswordPairing.visibility = if (BuildConfig.ENABLE_REVIEW_PAIRING) View.VISIBLE else View.GONE
         btnKyIdentitySignOn = findViewById(R.id.btnKyIdentitySignOn)
+        btnTryDemo = findViewById(R.id.btnTryDemo)
         statusText = findViewById(R.id.pushPairingStatus)
         serverUrlText = findViewById(R.id.pushPairingServerUrl)
         subscriberText = findViewById(R.id.pushPairingSubscriber)
@@ -286,14 +312,27 @@ class PushPairingActivity : LockedActivity() {
         historyAdapter.submit(state.history)
 
         val paired = state.pairing != null
+        val hostedUnpaired = BuildConfig.HOSTED_SERVER.isNotEmpty() && !paired
+        btnAccountSignIn.visibility = if (hostedUnpaired) View.VISIBLE else View.GONE
+        btnEnterCode.visibility = if (hostedUnpaired) View.VISIBLE else View.GONE
+        btnTryDemo.visibility = if (hostedUnpaired) View.VISIBLE else View.GONE
+        if (hostedUnpaired) {
+            applyGhostButtonTheme(this, btnScanQr)
+        } else {
+            applyPrimaryButtonTheme(this, btnScanQr)
+        }
         val isUnifiedPush = state.transport == PushTransport.UNIFIED_PUSH
-        btnResyncToken.isEnabled = !state.isWorking
-        btnUnpairDevice.isEnabled = !state.isWorking
+        val busy = state.isWorking || reviewExchangeInFlight.get()
+        btnResyncToken.isEnabled = !busy
+        btnUnpairDevice.isEnabled = !busy
         // Only meaningful once something is stored to reset.
-        btnReconnectServer.isEnabled = !state.isWorking && paired
-        btnScanQr.isEnabled = !state.isWorking
-        btnPasswordPairing.isEnabled = !state.isWorking
-        btnKyIdentitySignOn.isEnabled = !state.isWorking
+        btnReconnectServer.isEnabled = !busy && paired
+        btnAccountSignIn.isEnabled = !busy
+        btnEnterCode.isEnabled = !busy
+        btnScanQr.isEnabled = !busy
+        btnPasswordPairing.isEnabled = !busy
+        btnKyIdentitySignOn.isEnabled = !busy
+        btnTryDemo.isEnabled = !busy
         chipUseUnifiedPush.isChecked = isUnifiedPush
         chipUseFirebase.isChecked = !isUnifiedPush
         // Not gated on pairing: the fdroid build cannot pair until a distributor has an endpoint.
@@ -394,10 +433,104 @@ class PushPairingActivity : LockedActivity() {
         AlertDialog.Builder(this)
             .setTitle(R.string.pairing_confirm_title)
             .setMessage(getString(messageRes, shownHost))
-            .setPositiveButton(R.string.pairing_confirm_positive) { _, _ -> viewModel.applyPairing(pairing) }
+            .setPositiveButton(R.string.pairing_confirm_positive) { _, _ ->
+                DemoMode.exit(this)
+                viewModel.applyPairing(pairing)
+            }
             .setNegativeButton(R.string.cancel, null)
             .create()
             .showSecurely()
+    }
+
+    private fun openHostedAccountSignIn() {
+        val base = BuildConfig.HOSTED_SERVER.trimEnd('/')
+        if (base.isEmpty()) return
+        val uri = Uri.parse("$base/api/auth/oidc/login")
+        val opened = runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+        }.isSuccess
+        Toast.makeText(
+            this,
+            if (opened) R.string.krotri_account_signin_opened else R.string.email_link_no_handler,
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
+    private fun showEnterCodeDialog() {
+        val padding = (20 * resources.displayMetrics.density).toInt()
+        val input = EditText(this).apply {
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            setHint(R.string.push_pairing_enter_code_hint)
+            setSingleLine(true)
+        }
+        val container = android.widget.FrameLayout(this).apply {
+            setPadding(padding, padding / 2, padding, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.push_pairing_enter_code)
+            .setView(container)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.push_pairing_enter_code_positive) { _, _ ->
+                val raw = input.text.toString()
+                when (val route = ManualPairingRouter.route(raw)) {
+                    is ManualPairingRoute.Rejected ->
+                        Toast.makeText(this, route.reason, Toast.LENGTH_LONG).show()
+                    is ManualPairingRoute.Normal -> confirmAndApplyPairing(route.pairing)
+                    is ManualPairingRoute.Review -> exchangeReviewCode(route)
+                }
+            }
+            .create()
+            .showSecurely()
+    }
+
+    private fun exchangeReviewCode(route: ManualPairingRoute.Review) {
+        if (!reviewExchangeInFlight.compareAndSet(false, true)) return
+        render(viewModel.uiState.value)
+        val app = application as KyPostApp
+        app.appScope.launch(Dispatchers.IO) {
+            val result = ReviewPairingClient(pairingHttpClient(PinPosture.TofuWindow, 30_000)).exchange(route)
+            withContext(Dispatchers.Main) {
+                reviewExchangeInFlight.set(false)
+                when (result) {
+                    is PairingParseResult.Error -> {
+                        if (!isFinishing && !isDestroyed) {
+                            render(viewModel.uiState.value)
+                            Toast.makeText(this@PushPairingActivity, result.reason, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    is PairingParseResult.Success -> {
+                        // Retained in PendingPairingLink so a recreation mid-exchange still shows confirmation on resume.
+                        PendingPairingLink.set(result.pairing)
+                        if (!isFinishing && !isDestroyed && !redirectedToUnlock &&
+                            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        ) {
+                            render(viewModel.uiState.value)
+                            PendingPairingLink.take()?.let(::confirmAndApplyPairing)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startDemoMode() {
+        btnTryDemo.isEnabled = false
+        lifecycleScope.launch(Dispatchers.IO) {
+            val entered = DemoMode.enter(applicationContext)
+            withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
+                btnTryDemo.isEnabled = true
+                if (entered) {
+                    startActivity(
+                        Intent(this@PushPairingActivity, InboxActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                        },
+                    )
+                    finish()
+                }
+            }
+        }
     }
 
     /** Unpairing now revokes server-side access (not just local state), so it gets the same
@@ -516,6 +649,10 @@ class PushPairingActivity : LockedActivity() {
 
             return view
         }
+    }
+
+    private companion object {
+        val reviewExchangeInFlight = AtomicBoolean(false)
     }
 }
 

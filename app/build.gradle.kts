@@ -68,6 +68,8 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(
     // Krotri builds have the hosted server built in and link its legal pages; Ky builds ask for a server.
     val krotri = profile == "krotri"
     buildConfigField("String", "HOSTED_SERVER", javaString(if (krotri) "https://mail.krotri.app" else ""))
+    buildConfigField("String", "REVIEW_PAIR_URL", javaString(if (krotri) "https://id.demo.krotri.app/review/pair" else ""))
+    buildConfigField("String", "REVIEW_APP_ORIGIN", javaString(if (krotri) "https://mail.demo.krotri.app" else ""))
     buildConfigField("String", "EULA_URL", javaString(if (krotri) "https://krotri.com/eula.html" else ""))
     buildConfigField("String", "PRIVACY_URL", javaString(if (krotri) "https://krotri.com/privacy.html" else ""))
 }

@@ -55,7 +55,8 @@ class MainActivity : LockedActivity() {
 
     private fun handleIntent(intent: Intent): Job =
         lifecycleScope.launch {
-            val configured = PushRuntime.graph(this@MainActivity).repository.state.first().pairing != null
+            val configured = PushRuntime.graph(this@MainActivity).repository.state.first().pairing != null ||
+                org.kysecurity.mail.demo.DemoMode.isActive()
 
             // An "Add account" request the app-lock redirect interrupted resumes where it was going,
             // once; any other launch goes where it was going. Process-local state, never read from
