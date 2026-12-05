@@ -64,12 +64,28 @@ class DemoModeTest {
         assertTrue(oldFolder.value.messages.isEmpty())
 
         source.createFolder("Invoices", "2026")
+        val childrenBeforeRename = (source.listFolders("Invoices") as MailOutcome.Success).value.folders.map { it.path }
+        assertEquals(listOf("Invoices/2026"), childrenBeforeRename)
+        val rootFolders = (source.listFolders(null) as MailOutcome.Success).value.folders.map { it.path }
+        assertTrue("Invoices" in rootFolders)
+        assertFalse("Invoices/2026" in rootFolders)
+
         source.performAction(MailAction.MOVE, listOf(receiptId), "Invoices", targetMailbox = "Invoices/2026")
         source.renameFolder("Invoices/2026", "FY26")
         val nested = source.fetchInbox("Invoices/FY26", 50) as MailOutcome.Success
         assertEquals(listOf(receiptId), nested.value.messages.map { it.id })
-        val folders = (source.listFolders(null) as MailOutcome.Success).value.folders.map { it.path }
-        assertTrue("Invoices/FY26" in folders)
-        assertFalse("Invoices/2026" in folders)
+        val childrenAfterRename = (source.listFolders("Invoices") as MailOutcome.Success).value.folders.map { it.path }
+        assertEquals(listOf("Invoices/FY26"), childrenAfterRename)
+        assertFalse("Invoices/2026" in childrenAfterRename)
+
+        source.createFolder("Invoices/FY26", "Q1")
+        assertEquals(
+            listOf("Invoices/FY26/Q1"),
+            (source.listFolders("Invoices/FY26") as MailOutcome.Success).value.folders.map { it.path },
+        )
+        assertEquals(
+            listOf("Invoices/FY26"),
+            (source.listFolders("Invoices") as MailOutcome.Success).value.folders.map { it.path },
+        )
     }
 }

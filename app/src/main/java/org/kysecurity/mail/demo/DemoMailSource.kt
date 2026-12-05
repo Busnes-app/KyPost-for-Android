@@ -65,10 +65,18 @@ class DemoMailSource : MailSource {
         MailOutcome.Success(MailPage(messages = emptyList(), hasMore = false, nextBefore = null))
 
     override fun listFolders(parent: String?): MailOutcome<FolderListResult> {
+        val cleanParent = parent?.trim()?.trimEnd('/').orEmpty()
         val list = synchronized(lock) {
-            if (parent.isNullOrBlank()) folders.toList() else emptyList()
+            if (cleanParent.isEmpty()) {
+                folders.filter { '/' !in it.path }
+            } else {
+                val prefix = "$cleanParent/"
+                folders.filter { info ->
+                    info.path.startsWith(prefix) && '/' !in info.path.substring(prefix.length)
+                }
+            }
         }
-        return MailOutcome.Success(FolderListResult(parent = parent.orEmpty(), folders = list))
+        return MailOutcome.Success(FolderListResult(parent = cleanParent, folders = list))
     }
 
     override fun searchMail(query: String, mailbox: String, limit: Int): MailOutcome<List<Email>> {
