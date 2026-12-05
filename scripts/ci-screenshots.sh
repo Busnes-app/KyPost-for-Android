@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Capture per-brand store-preview screenshots on a running CI emulator using a dedicated
-# -PallowScreenshots=true debug APK + opt-in StoreScreenshotTest instrumentation pass.
+# Capture per-brand screen gallery (phone/tablet, light/dark) on a running CI emulator using a
+# dedicated -PallowScreenshots=true debug APK + opt-in StoreScreenshotTest instrumentation pass.
 # Never run this before unit or instrumentation tests, which assert ALLOW_SCREENSHOTS=false.
 # Usage: bash scripts/ci-screenshots.sh <Play|Github|Fdroid> [output-dir]
 set -euo pipefail
@@ -9,20 +9,26 @@ flavor=${1:-Play}
 case $flavor in
     Play)
         brand=krotri
+        brand_file="$ROOT/brand/brand-build-krotri.json"
         pkg="org.kysecurity.mail"
         ;;
     Github)
         brand=ky
+        brand_file="$ROOT/brand/brand-build.json"
         pkg="org.kysecurity.mail.github"
         ;;
     Fdroid)
         brand=ky
+        brand_file="$ROOT/brand/brand-build.json"
         pkg="org.kysecurity.mail.fdroid"
         ;;
     *) echo "Flavor must be Play, Github or Fdroid." >&2; exit 1 ;;
 esac
 out=${2:-"$ROOT/build/screenshots/$brand"}
+rm -rf "$out"
 mkdir -p "$out"
+
+app_brand=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["products"]["kypost"]["native"]["name"])' "$brand_file")
 
 "$ROOT/gradlew" --no-daemon ":app:assemble${flavor}Debug" ":app:assemble${flavor}DebugAndroidTest" -PallowScreenshots=true
 app_apk="$ROOT/app/build/outputs/apk/${flavor,,}/debug/app-${flavor,,}-debug.apk"
@@ -31,25 +37,63 @@ test_apk="$ROOT/app/build/outputs/apk/androidTest/${flavor,,}/debug/app-${flavor
 [ -f "$test_apk" ] || { echo "Screenshot androidTest APK not found: $test_apk" >&2; exit 1; }
 
 cleanup() {
+    adb shell wm size reset >/dev/null 2>&1 || true
+    adb shell wm density reset >/dev/null 2>&1 || true
     adb shell cmd uimode night no >/dev/null 2>&1 || true
     adb shell am broadcast -a com.android.systemui.demo -e command exit >/dev/null 2>&1 || true
     adb shell pm clear "$pkg" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-run_capture_pass() {
-    local mode=$1
+screens=(
+    01-signin
+    02-signon
+    03-inbox
+    04-detail
+    05-compose
+    06-contacts
+    07-folders
+    08-scheduled
+    09-settings
+    10-themes
+    11-about
+)
+
+run_capture_profile() {
+    local form=$1
+    local night=$2
+    local profile="${form}-${night}"
+    if [ "$form" = "tablet" ]; then
+        adb shell wm size 2560x1600
+        adb shell wm density 320
+    else
+        adb shell wm size reset
+        adb shell wm density reset
+    fi
+    if [ "$night" = "dark" ]; then
+        adb shell cmd uimode night yes
+    else
+        adb shell cmd uimode night no
+    fi
+    sleep 1
+
     local result
     result=$(adb shell am instrument -w \
         -e class org.kysecurity.mail.StoreScreenshotTest \
         -e captureStoreScreenshots true \
-        -e screenshotMode "$mode" \
+        -e screenshotProfile "$profile" \
         "${pkg}.test/androidx.test.runner.AndroidJUnitRunner")
     printf '%s\n' "$result"
     if ! printf '%s\n' "$result" | grep -Eq 'OK \(1 test\)'; then
-        echo "StoreScreenshotTest failed for mode=$mode" >&2
+        echo "StoreScreenshotTest failed for profile=$profile" >&2
         exit 1
     fi
+
+    mkdir -p "$out/$profile"
+    for name in "${screens[@]}"; do
+        adb pull "/sdcard/Android/data/${pkg}/files/screenshots/${profile}/${name}.png" "$out/${profile}/${name}.png" >/dev/null
+        [ -s "$out/${profile}/${name}.png" ] || { echo "Missing or empty screenshot: $out/${profile}/${name}.png" >&2; exit 1; }
+    done
 }
 
 adb shell settings put global sysui_demo_allowed 1
@@ -64,17 +108,85 @@ adb install -r "$test_apk" >/dev/null
 adb shell pm clear "$pkg" >/dev/null
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 
-# Light mode screenshots (Heather Light on Play, Busnes Light on F-Droid/GitHub)
-adb shell cmd uimode night no
-run_capture_pass light
-
-# Dark mode screenshots (Heather Dark on Play, Busnes Dark on F-Droid/GitHub)
-adb shell cmd uimode night yes
-run_capture_pass dark
-
-for name in 01-pairing-light 02-themes-light 03-signon-light 04-about-light 05-pairing-dark 06-themes-dark; do
-    adb pull "/sdcard/Android/data/${pkg}/files/screenshots/${name}.png" "$out/${name}.png" >/dev/null
-    [ -s "$out/${name}.png" ] || { echo "Missing or empty screenshot: $out/${name}.png" >&2; exit 1; }
+profiles=(phone-light phone-dark tablet-light tablet-dark)
+for p in "${profiles[@]}"; do
+    run_capture_profile "${p%-*}" "${p#*-}"
 done
 
-ls -1 "$out"
+python3 -I - "$out" "$app_brand" "${profiles[@]}" <<'PY'
+import html, os, sys
+
+out_dir = sys.argv[1]
+app_brand = sys.argv[2]
+profiles = sys.argv[3:]
+screens = [
+    ("01-signin", "Sign-in & legal footer"),
+    ("02-signon", "Account sign-on"),
+    ("03-inbox", "Inbox (Try demo)"),
+    ("04-detail", "Message reader"),
+    ("05-compose", "Compose"),
+    ("06-contacts", "Contacts"),
+    ("07-folders", "Folders"),
+    ("08-scheduled", "Scheduled sends"),
+    ("09-settings", "Settings"),
+    ("10-themes", "Themes"),
+    ("11-about", "About"),
+]
+
+rows_html = []
+md_lines = [
+    f"### {app_brand} screen gallery",
+    "",
+    "| Screen | " + " | ".join(profiles) + " |",
+    "| --- | " + " | ".join(["---"] * len(profiles)) + " |",
+]
+
+for slug, label in screens:
+    cells = []
+    md_cells = []
+    for prof in profiles:
+        rel = f"{prof}/{slug}.png"
+        full = os.path.join(out_dir, rel)
+        if not os.path.isfile(full) or os.path.getsize(full) == 0:
+            raise SystemExit(f"Missing screenshot: {full}")
+        cells.append(
+            f'<td><a href="{html.escape(rel)}"><img src="{html.escape(rel)}" alt="{html.escape(label)} ({html.escape(prof)})" loading="lazy"></a></td>'
+        )
+        md_cells.append(f"`{rel}`")
+    rows_html.append(f"<tr><th>{html.escape(label)}</th>" + "".join(cells) + "</tr>")
+    md_lines.append(f"| {label} | " + " | ".join(md_cells) + " |")
+
+header_cells = "".join(f"<th>{html.escape(p)}</th>" for p in profiles)
+page = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{html.escape(app_brand)} Screen Gallery</title>
+<style>
+  body {{ font-family: system-ui, -apple-system, sans-serif; margin: 24px; background: #141418; color: #f4f4f6; }}
+  h1 {{ font-size: 22px; margin-bottom: 16px; }}
+  table {{ border-collapse: collapse; width: 100%; }}
+  th, td {{ border: 1px solid #2e2e38; padding: 10px; vertical-align: top; text-align: left; }}
+  th {{ background: #1e1e26; }}
+  img {{ max-width: 280px; max-height: 460px; height: auto; display: block; border-radius: 8px; }}
+</style>
+</head>
+<body>
+<h1>{html.escape(app_brand)} Screen Gallery</h1>
+<table>
+<thead><tr><th>Screen</th>{header_cells}</tr></thead>
+<tbody>
+{"".join(rows_html)}
+</tbody>
+</table>
+</body>
+</html>
+"""
+
+with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
+    f.write(page)
+with open(os.path.join(out_dir, "gallery-summary.md"), "w", encoding="utf-8") as f:
+    f.write("\n".join(md_lines) + "\n")
+PY
+
+find "$out" -maxdepth 2 \( -name '*.png' -o -name 'index.html' \) | sort

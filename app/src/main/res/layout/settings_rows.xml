@@ -4,6 +4,37 @@
 <merge xmlns:android="http://schemas.android.com/apk/res/android">
 
     <LinearLayout
+        android:id="@+id/settingsExitDemo"
+        style="@style/Widget.KyPost.ListRow"
+        android:visibility="gone">
+
+        <ImageView
+            style="@style/Widget.KyPost.ListRowIcon"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_row_pairing" />
+
+        <LinearLayout style="@style/Widget.KyPost.ListRowText">
+
+            <TextView
+                style="@style/Widget.KyPost.ListRowTitle"
+                android:text="@string/demo_exit" />
+
+            <TextView
+                style="@style/Widget.KyPost.ListRowBody"
+                android:text="@string/demo_banner_body" />
+        </LinearLayout>
+
+        <ImageView
+            style="@style/Widget.KyPost.ListRowChevron"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/settingsExitDemoDivider"
+        style="@style/Widget.KyPost.ListRowDivider"
+        android:visibility="gone" />
+
+    <LinearLayout
         android:id="@+id/settingsSecurity"
         style="@style/Widget.KyPost.ListRow">
 

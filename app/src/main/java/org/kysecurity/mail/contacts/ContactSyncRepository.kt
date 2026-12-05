@@ -81,6 +81,7 @@ class ContactSyncRepository(
     }
 
     private suspend fun syncLocked(session: Long): ContactSyncOutcome = run {
+        if (org.kysecurity.mail.demo.DemoMode.isActive()) return@run ContactSyncOutcome.Success
         val pairing = pairingProvider() ?: return@run ContactSyncOutcome.NotPaired
         val deviceId = pairing.deviceId
         val deviceSecret = pairing.deviceSecret

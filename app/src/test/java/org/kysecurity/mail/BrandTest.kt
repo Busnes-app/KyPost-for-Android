@@ -53,11 +53,26 @@ class BrandTest {
 
     @Test
     fun onlyKrotriBuildsHaveTheServerAndLegalLinksBuiltIn() {
-        val built = listOf(BuildConfig.HOSTED_SERVER, BuildConfig.EULA_URL, BuildConfig.PRIVACY_URL)
+        val built = listOf(
+            BuildConfig.HOSTED_SERVER,
+            BuildConfig.REVIEW_PAIR_URL,
+            BuildConfig.REVIEW_APP_ORIGIN,
+            BuildConfig.EULA_URL,
+            BuildConfig.PRIVACY_URL,
+        )
         if (isPlay) {
-            assertEquals(listOf("https://mail.krotri.app", "https://krotri.com/eula.html", "https://krotri.com/privacy.html"), built)
+            assertEquals(
+                listOf(
+                    "https://mail.krotri.app",
+                    "https://id.demo.krotri.app/review/pair",
+                    "https://mail.demo.krotri.app",
+                    "https://krotri.com/eula.html",
+                    "https://krotri.com/privacy.html",
+                ),
+                built,
+            )
         } else {
-            assertEquals(listOf("", "", ""), built)
+            assertEquals(listOf("", "", "", "", ""), built)
         }
     }
 

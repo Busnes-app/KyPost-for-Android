@@ -48,6 +48,15 @@ class SettingsActivity : LockedActivity() {
         setupPrimaryNavigation(this, bottomNav, R.id.nav_settings)
         applyTheme()
 
+        findViewById<View>(R.id.settingsExitDemo).setOnClickListener {
+            org.kysecurity.mail.demo.DemoMode.exit(this)
+            startActivity(
+                Intent(this, org.kysecurity.mail.push.PushPairingActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                },
+            )
+            finish()
+        }
         findViewById<View>(R.id.settingsSecurity).setOnClickListener {
             startActivity(Intent(this, SecuritySettingsActivity::class.java))
         }
@@ -91,6 +100,9 @@ class SettingsActivity : LockedActivity() {
     override fun onResume() {
         super.onResume()
         if (redirectedToUnlock) return
+        val demoVisibility = if (org.kysecurity.mail.demo.DemoMode.isActive()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.settingsExitDemo).visibility = demoVisibility
+        findViewById<View>(R.id.settingsExitDemoDivider).visibility = demoVisibility
         applyTheme()
         contactSyncObserver = contactSyncObserver ?: DeviceContactsRuntime.graph(this).settings.observe(::renderContactSync)
         renderContactSync()
@@ -181,6 +193,7 @@ class SettingsActivity : LockedActivity() {
         applyPrimaryNavigationTheme(this, bottomNav)
 
         listOf(
+            R.id.settingsExitDemo,
             R.id.settingsSecurity,
             R.id.settingsThemes,
             R.id.settingsKeywords,

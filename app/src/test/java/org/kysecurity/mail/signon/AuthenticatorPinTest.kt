@@ -13,6 +13,8 @@ class AuthenticatorPinTest {
     @Test
     fun decide_acceptsKyAuthWithPinnedCert() {
         assertTrue(AuthenticatorPin.decide(listOf(kyauth), { setOf(pinned) }, null))
+        assertTrue(AuthenticatorPin.decideWithAccounts(listOf(kyauth), { setOf(pinned) }, null, accountCount = 1))
+        assertFalse(AuthenticatorPin.decideWithAccounts(listOf(kyauth), { setOf(pinned) }, null, accountCount = 0))
     }
 
     @Test

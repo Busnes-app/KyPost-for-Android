@@ -915,4 +915,10 @@
     <string name="kyidentity_signon_other_server">another server</string>
     <string name="legal_eula">EULA</string>
     <string name="legal_privacy">Privacy Policy</string>
+    <string name="push_pairing_enter_code">Enter pairing code</string>
+    <string name="push_pairing_enter_code_hint">Pairing link or code</string>
+    <string name="push_pairing_enter_code_positive">Continue</string>
+    <string name="demo_try">Try demo</string>
+    <string name="demo_exit">Exit demo</string>
+    <string name="demo_banner_body">Sample mail and contacts on this device. Nothing is sent or saved.</string>
 </resources>

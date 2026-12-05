@@ -31,6 +31,24 @@ object AuthenticatorPin {
         return decide(packages, { pkg -> signingDigests(context.packageManager, pkg) }, debug)
     }
 
+    /** True only when the pinned authenticator is installed AND has at least one configured account. */
+    fun hasConfiguredAccount(context: Context): Boolean {
+        val am = AccountManager.get(context)
+        val packages = am.authenticatorTypes
+            .filter { it.type == ACCOUNT_TYPE }
+            .map { it.packageName }
+        val debug = BuildConfig.DEBUG_KYAUTH_CERT.takeIf { BuildConfig.DEBUG && it.isNotBlank() }
+        val accountCount = runCatching { am.getAccountsByType(ACCOUNT_TYPE).size }.getOrDefault(0)
+        return decideWithAccounts(packages, { pkg -> signingDigests(context.packageManager, pkg) }, debug, accountCount)
+    }
+
+    internal fun decideWithAccounts(
+        authenticatorPackages: List<String>,
+        certDigestsFor: (String) -> Set<String>,
+        extraDebugDigest: String?,
+        accountCount: Int,
+    ): Boolean = accountCount > 0 && decide(authenticatorPackages, certDigestsFor, extraDebugDigest)
+
     internal fun decide(
         authenticatorPackages: List<String>,
         certDigestsFor: (String) -> Set<String>,

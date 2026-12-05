@@ -53,7 +53,13 @@ they leave the app.
 1. **App → relay.** Every request to the relay uses the `pairingHttpClient` built in `PairingAuthHeaders.kt`. It
    follows no redirects, because OkHttp does not strip custom credential headers on a cross-host
    redirect, and it caps response bodies (8 MiB for JSON by default). After pairing, the client
-   pins the server's leaf SPKI (`push/PinnedCallFactory.kt`). A request to any other host is
+   pins the server's leaf SPKI (`push/PinnedCallFactory.kt`). In Krotri (`play`) builds only,
+   `push/ReviewPairing.kt` routes 100+-bit `KR-` store-review codes exclusively to compiled-in
+   `https://id.demo.krotri.app/review/pair`, fails closed locally on malformed `KR-` codes so they
+   never reach production, refuses normal pairing links targeting `https://mail.demo.krotri.app`,
+   and validates that both the response `origin` and the parsed `kypost://native-pair` `srv`/`reg`
+   origins match `https://mail.demo.krotri.app` before entering normal pairing confirmation and
+   registration. A request to any other host is
    refused, and a pin that existed and is gone fails closed (`TlsPinState.Lost`). After a
    certificate renewal the pin moves only to a leaf the relay's Ed25519 identity key signed, as
    observed on a credential-free fetch (`push/TlsPinRollover.kt`); the key itself arrives only on

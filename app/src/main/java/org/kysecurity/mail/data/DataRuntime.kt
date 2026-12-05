@@ -10,8 +10,8 @@ import org.kysecurity.mail.security.HostileLocationSettings
 class DataGraph(context: Context) : org.kysecurity.mail.ClosableGraph {
     private val appContext = context.applicationContext
 
-    // In-memory under Hostile Location Protection; decided once, so toggling it needs a relaunch.
-    val database: AppDatabase = if (HostileLocationSettings(appContext).isEnabled()) {
+    // In-memory under DemoMode or Hostile Location Protection; decided once per graph lifetime.
+    val database: AppDatabase = if (org.kysecurity.mail.demo.DemoMode.isActive() || HostileLocationSettings(appContext).isEnabled()) {
         Room.inMemoryDatabaseBuilder(appContext, AppDatabase::class.java).build()
     } else {
         Room.databaseBuilder(appContext, AppDatabase::class.java, DATABASE_NAME)

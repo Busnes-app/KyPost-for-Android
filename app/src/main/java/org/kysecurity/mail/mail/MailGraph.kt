@@ -10,12 +10,16 @@ class MailGraph(context: Context) {
     private val appContext = context.applicationContext
     private val mailCursorStore = MailCursorStore(appContext)
     private val pairingProvider = { PushRuntime.graph(appContext).repository.pairingForAuthenticatedCall() }
-    private val relaySource: MailSource = MailRuntime.sourceForTest ?: RelayMailSource(
-        pairingProvider = pairingProvider,
-        cursorProvider = mailCursorStore,
-        // The one shared pinned-or-refuse factory; a private provider here let mail downgrade.
-        callFactory = pinnedPairingCallFactory(appContext),
-    )
+    private val relaySource: MailSource = MailRuntime.sourceForTest ?: if (org.kysecurity.mail.demo.DemoMode.isActive()) {
+        org.kysecurity.mail.demo.DemoMode.currentSource()
+    } else {
+        RelayMailSource(
+            pairingProvider = pairingProvider,
+            cursorProvider = mailCursorStore,
+            // The one shared pinned-or-refuse factory; a private provider here let mail downgrade.
+            callFactory = pinnedPairingCallFactory(appContext),
+        )
+    }
 
     val repository = MailRepository(
         emailDao = DataRuntime.graph(appContext).database.emailDao(),
