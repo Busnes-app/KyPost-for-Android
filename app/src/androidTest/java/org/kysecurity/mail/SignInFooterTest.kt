@@ -2,7 +2,6 @@ package org.kysecurity.mail
 
 import android.Manifest
 import android.app.Activity
-import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -84,17 +83,15 @@ class SignInFooterTest {
         assertEquals(View.VISIBLE, footer.visibility)
         assertEquals(BuildConfig.OPERATOR_LINE, line.text.toString())
         if (largeFont) {
-            // Krotri's line overflows 360dp even at 8sp, so it wraps once, at 8sp; Ky's shorter line still fits.
-            assertEquals("operator line rows", if (krotri) 2 else 1, line.lineCount)
-            if (krotri) assertEquals(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8f, a.resources.displayMetrics), line.textSize, 0.5f)
+            // Since the 5 Dec d/b/a line, both brands' lines fit one row once shrunk.
+            assertEquals("operator line rows", 1, line.lineCount)
         } else {
             assertEquals(1, line.lineCount)
             assertTrue("operator line is cut off", line.paint.measureText(BuildConfig.OPERATOR_LINE) <= line.width - line.totalPaddingLeft - line.totalPaddingRight)
         }
         assertWholeOperatorLine(line)
         if (largeFont) {
-            // Owner, 4 Dec: "busnes.app" and "LLC" never on two lines; nor "Ky" and "Technologies".
-            if (krotri) assertOnOneRow(line, "busnes.app\u00a0LLC")
+            // Owner, 4 Dec: "Ky" and "Technologies" never on two lines.
             assertOnOneRow(line, "Ky\u00a0Technologies")
         }
         assertAboveNavigationBar(line)
