@@ -1,5 +1,6 @@
 package org.kysecurity.mail
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
@@ -825,12 +826,13 @@ private val monoFontFaceCssLock = Any()
 /** Inlined, not a `file:///android_asset/` URL: that grants the JS-enabled WebView file origin.
  * ponytail: Regular weight only — email body isn't bold/italic-styled. Upgrade path: add more
  * weights + font-weight variants here if the renderer ever needs them. */
+@SuppressLint("ResourceType") // a res/font .ttf is a plain file; this reads its bytes
 fun ibmPlexMonoFontFaceCss(context: Context): String {
     cachedMonoFontFaceCss?.let { return it }
     synchronized(monoFontFaceCssLock) {
         cachedMonoFontFaceCss?.let { return it }
-        val bytes = context.applicationContext.assets
-            .open("fonts/IBMPlexMono-Regular.ttf")
+        val bytes = context.applicationContext.resources
+            .openRawResource(R.font.ibm_plex_mono)
             .use { it.readBytes() }
         val css = buildMonoFontFaceCss(bytes)
         cachedMonoFontFaceCss = css
