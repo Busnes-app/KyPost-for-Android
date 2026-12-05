@@ -1,5 +1,9 @@
 package org.kysecurity.mail.push
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -10,6 +14,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.kysecurity.mail.BuildConfig
+import org.kysecurity.mail.ProcessScopedState
+import org.kysecurity.mail.ProcessState
 
 /**
  * Store-review pairing codes: `KR-` prefix followed by 100+ bits of Crockford base32
@@ -138,7 +144,7 @@ class ReviewPairingClient(private val callFactory: Call.Factory) {
 
         return try {
             callFactory.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
+                val body = response.body.string()
                 if (!response.isSuccessful) {
                     return PairingParseResult.Error("Pairing code was not recognized or has expired.")
                 }
@@ -181,5 +187,37 @@ class ReviewPairingClient(private val callFactory: Call.Factory) {
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+/**
+ * Process-scoped observable state for an in-flight review-code exchange so an Activity recreated
+ * before completion immediately updates its button state and receives the outcome on resume or
+ * while already resumed.
+ */
+object ReviewExchangeState : ProcessScopedState {
+    private val _inFlight = MutableStateFlow(false)
+    val inFlight: StateFlow<Boolean> = _inFlight.asStateFlow()
+
+    private val _pendingOutcome = MutableStateFlow<PairingParseResult?>(null)
+    val pendingOutcome: StateFlow<PairingParseResult?> = _pendingOutcome.asStateFlow()
+
+    init {
+        ProcessState.register(this)
+    }
+
+    fun tryBegin(): Boolean = _inFlight.compareAndSet(false, true)
+
+    fun finish(generation: Long, outcome: PairingParseResult?) {
+        if (outcome != null && ProcessState.isCurrent(generation)) {
+            _pendingOutcome.value = outcome
+        }
+        _inFlight.value = false
+    }
+
+    fun takeOutcome(): PairingParseResult? = _pendingOutcome.getAndUpdate { null }
+
+    override fun resetForNewSession() {
+        _pendingOutcome.value = null
     }
 }

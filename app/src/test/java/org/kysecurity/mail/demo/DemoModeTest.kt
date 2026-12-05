@@ -48,4 +48,28 @@ class DemoModeTest {
         val action = source.performAction(MailAction.READ, listOf("demo-1"), "INBOX") as MailOutcome.Success
         assertEquals(1, action.value.processed)
     }
+
+    @Test
+    fun renamingDemoFolderMovesItsMessagesAndPreservesParentPath() {
+        val source = DemoMailSource()
+
+        val before = source.fetchInbox("Receipts", 50) as MailOutcome.Success
+        assertTrue(before.value.messages.isNotEmpty())
+        val receiptId = before.value.messages.first().id
+
+        source.renameFolder("Receipts", "Invoices")
+        val renamed = source.fetchInbox("Invoices", 50) as MailOutcome.Success
+        assertEquals(listOf(receiptId), renamed.value.messages.map { it.id })
+        val oldFolder = source.fetchInbox("Receipts", 50) as MailOutcome.Success
+        assertTrue(oldFolder.value.messages.isEmpty())
+
+        source.createFolder("Invoices", "2026")
+        source.performAction(MailAction.MOVE, listOf(receiptId), "Invoices", targetMailbox = "Invoices/2026")
+        source.renameFolder("Invoices/2026", "FY26")
+        val nested = source.fetchInbox("Invoices/FY26", 50) as MailOutcome.Success
+        assertEquals(listOf(receiptId), nested.value.messages.map { it.id })
+        val folders = (source.listFolders(null) as MailOutcome.Success).value.folders.map { it.path }
+        assertTrue("Invoices/FY26" in folders)
+        assertFalse("Invoices/2026" in folders)
+    }
 }

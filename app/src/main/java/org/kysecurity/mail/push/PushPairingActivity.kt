@@ -30,6 +30,7 @@ import org.kysecurity.mail.BuildConfig
 import org.kysecurity.mail.InboxActivity
 import org.kysecurity.mail.KyPostApp
 import org.kysecurity.mail.PinPosture
+import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
 import org.kysecurity.mail.StatusTone
 import org.kysecurity.mail.applyCardOutline
@@ -50,7 +51,6 @@ import org.kysecurity.mail.paintLegalFooter
 import org.kysecurity.mail.pairingHttpClient
 import java.text.DateFormat
 import java.util.Date
-import java.util.concurrent.atomic.AtomicBoolean
 import org.kysecurity.mail.signon.AuthenticatorPin
 import org.kysecurity.mail.signon.KyIdentitySignOnActivity
 import org.kysecurity.mail.signon.PendingPairingLink
@@ -153,6 +153,18 @@ class PushPairingActivity : LockedActivity() {
                     viewModel.paired.collect {
                         org.kysecurity.mail.security.AppLockOffer.showIfDue(this@PushPairingActivity)
                         org.kysecurity.mail.contacts.KeptContactsPrompt.showIfNeeded(this@PushPairingActivity)
+                    }
+                }
+                launch {
+                    ReviewExchangeState.inFlight.collect {
+                        render(viewModel.uiState.value)
+                    }
+                }
+                launch {
+                    ReviewExchangeState.pendingOutcome.collect { outcome ->
+                        if (outcome != null && !isFinishing && !isDestroyed && !redirectedToUnlock) {
+                            ReviewExchangeState.takeOutcome()?.let(::deliverReviewOutcome)
+                        }
                     }
                 }
                 viewModel.uiState.collect { state -> render(state) }
@@ -322,7 +334,7 @@ class PushPairingActivity : LockedActivity() {
             applyPrimaryButtonTheme(this, btnScanQr)
         }
         val isUnifiedPush = state.transport == PushTransport.UNIFIED_PUSH
-        val busy = state.isWorking || reviewExchangeInFlight.get()
+        val busy = state.isWorking || ReviewExchangeState.inFlight.value
         btnResyncToken.isEnabled = !busy
         btnUnpairDevice.isEnabled = !busy
         // Only meaningful once something is stored to reset.
@@ -485,32 +497,25 @@ class PushPairingActivity : LockedActivity() {
     }
 
     private fun exchangeReviewCode(route: ManualPairingRoute.Review) {
-        if (!reviewExchangeInFlight.compareAndSet(false, true)) return
-        render(viewModel.uiState.value)
+        if (!ReviewExchangeState.tryBegin()) return
+        val generation = ProcessState.generation()
         val app = application as KyPostApp
         app.appScope.launch(Dispatchers.IO) {
-            val result = ReviewPairingClient(pairingHttpClient(PinPosture.TofuWindow, 30_000)).exchange(route)
-            withContext(Dispatchers.Main) {
-                reviewExchangeInFlight.set(false)
-                when (result) {
-                    is PairingParseResult.Error -> {
-                        if (!isFinishing && !isDestroyed) {
-                            render(viewModel.uiState.value)
-                            Toast.makeText(this@PushPairingActivity, result.reason, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    is PairingParseResult.Success -> {
-                        // Retained in PendingPairingLink so a recreation mid-exchange still shows confirmation on resume.
-                        PendingPairingLink.set(result.pairing)
-                        if (!isFinishing && !isDestroyed && !redirectedToUnlock &&
-                            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                        ) {
-                            render(viewModel.uiState.value)
-                            PendingPairingLink.take()?.let(::confirmAndApplyPairing)
-                        }
-                    }
-                }
+            var outcome: PairingParseResult? = null
+            try {
+                outcome = ReviewPairingClient(pairingHttpClient(PinPosture.TofuWindow, 30_000)).exchange(route)
+            } finally {
+                ReviewExchangeState.finish(generation, outcome)
             }
+        }
+    }
+
+    private fun deliverReviewOutcome(outcome: PairingParseResult) {
+        when (outcome) {
+            is PairingParseResult.Error ->
+                Toast.makeText(this, outcome.reason, Toast.LENGTH_LONG).show()
+            is PairingParseResult.Success ->
+                confirmAndApplyPairing(outcome.pairing)
         }
     }
 
@@ -649,10 +654,6 @@ class PushPairingActivity : LockedActivity() {
 
             return view
         }
-    }
-
-    private companion object {
-        val reviewExchangeInFlight = AtomicBoolean(false)
     }
 }
 

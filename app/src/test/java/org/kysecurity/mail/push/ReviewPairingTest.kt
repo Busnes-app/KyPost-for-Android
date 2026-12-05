@@ -19,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.kysecurity.mail.BuildConfig
+import org.kysecurity.mail.ProcessState
 
 class ReviewPairingTest {
     private val validCode = "KR-23456-789AB-CDEFG-HJKMN"
@@ -160,6 +161,32 @@ class ReviewPairingTest {
         val res = client.exchange(ManualPairingRoute.Review(validCode, demoPairUrl, demoMailOrigin))
         assertTrue(res is PairingParseResult.Error)
         assertFalse((res as PairingParseResult.Error).reason.contains(validCode))
+    }
+
+    @Test
+    fun reviewExchangeStatePublishesOutcomeAndDropsStaleGeneration() {
+        ProcessState.resetAll()
+        assertFalse(ReviewExchangeState.inFlight.value)
+        assertEquals(null, ReviewExchangeState.pendingOutcome.value)
+
+        assertTrue(ReviewExchangeState.tryBegin())
+        assertTrue(ReviewExchangeState.inFlight.value)
+        assertFalse(ReviewExchangeState.tryBegin())
+
+        val gen = ProcessState.generation()
+        val err = PairingParseResult.Error("expired")
+        ReviewExchangeState.finish(gen, err)
+        assertFalse(ReviewExchangeState.inFlight.value)
+        assertEquals(err, ReviewExchangeState.pendingOutcome.value)
+        assertEquals(err, ReviewExchangeState.takeOutcome())
+        assertEquals(null, ReviewExchangeState.takeOutcome())
+
+        assertTrue(ReviewExchangeState.tryBegin())
+        val staleGen = ProcessState.generation()
+        ProcessState.resetAll()
+        ReviewExchangeState.finish(staleGen, PairingParseResult.Error("stale"))
+        assertFalse(ReviewExchangeState.inFlight.value)
+        assertEquals(null, ReviewExchangeState.pendingOutcome.value)
     }
 
     private fun validResponse(topOrigin: String, srv: String, reg: String): String {

@@ -101,14 +101,42 @@ class DemoMailSource : MailSource {
         if (clean.isBlank()) return MailOutcome.BadRequest("Folder name is required")
         synchronized(lock) {
             val idx = folders.indexOfFirst { it.path == folder && it.deletable }
-            if (idx >= 0) folders[idx] = folders[idx].copy(path = clean)
+            if (idx < 0) return MailOutcome.Success(Unit)
+            val oldPath = folders[idx].path
+            val slash = oldPath.lastIndexOf('/')
+            val newPath = if (slash >= 0) "${oldPath.substring(0, slash + 1)}$clean" else clean
+            val prefix = "$oldPath/"
+            for (i in folders.indices) {
+                val existing = folders[i].path
+                when {
+                    existing == oldPath -> folders[i] = folders[i].copy(path = newPath)
+                    existing.startsWith(prefix) ->
+                        folders[i] = folders[i].copy(path = "$newPath/${existing.substring(prefix.length)}")
+                }
+            }
+            for (i in emails.indices) {
+                val existing = emails[i].folder
+                when {
+                    existing.equals(oldPath, ignoreCase = true) -> emails[i] = emails[i].copy(folder = newPath)
+                    existing.startsWith(prefix, ignoreCase = true) ->
+                        emails[i] = emails[i].copy(folder = "$newPath/${existing.substring(prefix.length)}")
+                }
+            }
         }
         return MailOutcome.Success(Unit)
     }
 
     override fun deleteFolder(folder: String): MailOutcome<Unit> {
         synchronized(lock) {
-            folders.removeAll { it.path == folder && it.deletable }
+            val target = folders.firstOrNull { it.path == folder && it.deletable } ?: return MailOutcome.Success(Unit)
+            val oldPath = target.path
+            val parent = oldPath.substringBeforeLast('/', "INBOX")
+            folders.removeAll { it.path == oldPath && it.deletable }
+            for (i in emails.indices) {
+                if (emails[i].folder.equals(oldPath, ignoreCase = true)) {
+                    emails[i] = emails[i].copy(folder = parent)
+                }
+            }
         }
         return MailOutcome.Success(Unit)
     }
