@@ -92,18 +92,18 @@ class KeywordSettingsActivity : LockedActivity() {
     }
 
     private inner class KeywordAdapter(private val keywords: List<String>) :
-        RecyclerView.Adapter<KeywordAdapter.ViewHolder>() {
+        RecyclerView.Adapter<KeywordAdapter.KeywordViewHolder>() {
 
-        inner class ViewHolder(val checkbox: CheckBox) : RecyclerView.ViewHolder(checkbox)
+        inner class KeywordViewHolder(val checkbox: CheckBox) : RecyclerView.ViewHolder(checkbox)
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            return ViewHolder(CheckBox(parent.context).apply {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): KeywordViewHolder {
+            return KeywordViewHolder(CheckBox(parent.context).apply {
                 textSize = 15f
                 minHeight = dpToPx(48)
             })
         }
 
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        override fun onBindViewHolder(holder: KeywordViewHolder, position: Int) {
             val keyword = keywords[position]
             holder.checkbox.setOnCheckedChangeListener(null)
             holder.checkbox.text = keyword
