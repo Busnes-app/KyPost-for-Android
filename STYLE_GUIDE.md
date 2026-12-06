@@ -60,8 +60,9 @@ two of accent, danger, warning and success.
 
 Every platform uses **Space Grotesk** (UI text) and **IBM Plex Mono** (code/log/email-body
 text). This is already wired up on Android — `themes.xml` sets
-`@font/space_grotesk` as the app-wide default `fontFamily` (downloadable font, Google
-Fonts provider, zero APK weight), and `@font/ibm_plex_mono` is applied per-view where a
+`@font/space_grotesk` as the app-wide default `fontFamily` (a bundled `.ttf`; the Google
+Fonts provider tied the app to Play services, which could kill it on a GMS update), and
+`@font/ibm_plex_mono` is applied per-view where a
 monospace field is called for (`activity_push_pairing.xml`,
 `activity_pgp_key.xml`). Linux Mobile bundles both as `.ttf` assets directly
 (`fonts/Space_Grotesk`, `fonts/IBM_Plex_Mono`) since Qt has no Google-Fonts-provider
@@ -192,7 +193,7 @@ why, not a to-do list — don't re-verify unless you suspect drift.
 
 1. **Email body monospace font — done.** `EmailDetailActivity` injects a base64-inlined
    `@font-face` rule (`AppTheme.ibmPlexMonoFontFaceCss`, sourced from the bundled
-   `assets/fonts/IBMPlexMono-Regular.ttf`, Regular weight only) into the `WebView`'s
+   `res/font/ibm_plex_mono.ttf`, Regular weight only) into the `WebView`'s
    `<style>` block instead of generic `font-family: monospace`. Inlined rather than
    referenced via a `file:///android_asset/` base URL deliberately — that WebView renders
    untrusted email HTML with JS enabled, and switching its base URL from `null` would

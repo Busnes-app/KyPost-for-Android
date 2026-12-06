@@ -48,6 +48,11 @@
             <meta-data
                 android:name="org.kysecurity.mail.ui.SplitInitializer"
                 android:value="androidx.startup" />
+            <!-- AppCompat's emoji2 fetches its font from the Play services font provider, and
+                 Android kills our process whenever that provider restarts. -->
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
         </provider>
 
         <activity

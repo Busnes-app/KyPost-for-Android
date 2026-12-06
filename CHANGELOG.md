@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Bundle the Space Grotesk and IBM Plex Mono fonts in the app instead of downloading them
+  through Google Play services. While a font download was open, a Play services update could
+  make Android close the app, even mid-compose. F-Droid and other devices without
+  Play services now get the brand fonts too. The APK grows by about 86 KB.
+- Stop AppCompat's emoji support from downloading its emoji font through Google Play services,
+  for the same reason: holding that download let a Play services update close the app. Emoji
+  now use the phone's own emoji font.
 - Krotri (Play) builds show "Krotri, built on Ky Technologies." as the operator line in the
   sign-in footer and About (was "Krotri is operated by busnes.app LLC. Built on Ky Technologies.").
   Krotri is a registered d/b/a; ky-ui 0.19.1. F-Droid and GitHub builds are unchanged.

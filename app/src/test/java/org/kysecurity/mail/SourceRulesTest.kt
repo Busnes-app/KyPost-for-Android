@@ -271,6 +271,19 @@ class SourceRulesTest {
         assertEquals(false, "exportHtml" in targetResolution, "Resolve custody before exporting a draft")
     }
 
+    /** Fonts ship in the APK. A provider font ties our process to Play services: when GMS
+     *  restarts, as it does on a module update, Android kills every app holding its font
+     *  provider, composer and all (CI run 47581415174). */
+    @Test
+    fun noFontComesFromAProvider() {
+        val src = listOf(File("src"), File("app/src")).first { it.isDirectory }
+        val offenders = src.walkTopDown()
+            .filter { it.isFile && it.extension == "xml" && "fontProvider" in it.readText() }
+            .map { it.invariantPath() }
+            .toList()
+        assertEquals(emptyList(), offenders, "Bundle the .ttf in res/font instead.")
+    }
+
     private class Source(val path: String, val relativePath: String, private val file: File) {
         fun readText(): String = file.readText()
     }
