@@ -439,6 +439,19 @@ jobs:
             # startup. Wait explicitly rather than racing it.
             adb wait-for-device
 
+            # NO TEST PROCESS MAY HOLD PLAY SERVICES' FONT PROVIDER. The WebView prefetches Google
+            # Sans and Noto Color Emoji Compat from it and keeps the files open for the process's
+            # life (Chromium AndroidFontLookupImpl), and no app setting stops that. When GMS
+            # restarts after boot for a module update, ActivityManager kills every process holding
+            # the provider: queue run 47601868610 and PR run 47612827197 lost ComposeDraftEditTest
+            # that way ("depends on provider ...FontsProvider in dying proc"). Disabled, the WebView
+            # falls back to system fonts. Our own code never uses the provider: SourceRulesTest,
+            # BundledFontsTest.
+            adb root
+            adb wait-for-device
+            adb shell pm disable com.google.android.gms/.fonts.provider.FontsProvider | tee /tmp/fontsprovider.txt
+            if ! grep -q "new state: disabled" /tmp/fontsprovider.txt; then echo "Play services' font provider is still enabled; a GMS restart would kill the app mid-test." >&2; exit 1; fi
+
             # EnrollmentVault.ensureKey() returns false on a device with no secure lock
             # screen, BY DESIGN — the envelope's protection IS the lock screen. On a bare
             # emulator that makes EnrollmentVaultTest, EnrollmentStateTest and the enrollment
