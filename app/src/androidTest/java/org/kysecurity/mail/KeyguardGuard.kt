@@ -11,10 +11,11 @@ import org.junit.runner.notification.RunListener
 
 /**
  * Holds the device state UI tests need for the whole run, not only at its start. Registered for
- * every connected run in app/build.gradle.kts. Before each test class it wakes the device and
- * checks the keyguard; on the CI emulator it also keeps the screen on. An Activity cannot reach
- * RESUMED behind a keyguard, so a re-armed one used to surface as dozens of app-looking lifecycle
- * failures (run 47117393060: 48).
+ * every connected run in app/build.gradle.kts. Applies CI stay-awake settings once per run and
+ * checks `PowerManager.isInteractive` and `KeyguardManager.isKeyguardLocked` in-process before
+ * every test class, shelling out only when the screen slept or the keyguard actually re-armed.
+ * An Activity cannot reach RESUMED behind a keyguard, so a re-armed one used to surface as dozens
+ * of app-looking lifecycle failures (run 47117393060: 48).
  *
  * With `ciDevicePin` (the disposable CI emulator's PIN, passed by ci.yml) it re-enters the PIN
  * through scripts/keyguard-pin-device.sh, which `ci-keyguard.sh unlock` installs.
@@ -24,16 +25,29 @@ import org.junit.runner.notification.RunListener
  * (mutation run 47165519013, API 34 Fdroid).
  */
 class KeyguardGuard : RunListener() {
-    override fun testSuiteStarted(description: Description) {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        val keyguard = context.getSystemService(KeyguardManager::class.java)
-        val pin = InstrumentationRegistry.getArguments().getString(PIN_ARGUMENT)
-        check(pin == null || pin.matches(DIGITS)) { "$PIN_ARGUMENT must be digits" }
-        // Settings only on the CI emulator: a developer's own phone keeps its screen timeout.
+
+    private var stayAwakeApplied = false
+
+    override fun testRunStarted(description: Description) {
+        val pin = validatedPin()
         if (pin != null) {
-            shell("svc power stayon true")
-            shell("settings put system screen_off_timeout $SCREEN_OFF_TIMEOUT_MS")
+            applyStayAwake()
+        }
+    }
+
+    override fun testSuiteStarted(description: Description) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val power = context.getSystemService(PowerManager::class.java)
+        val pin = validatedPin()
+        if (pin != null && !stayAwakeApplied) {
+            applyStayAwake()
+        }
+        // Fast path: two in-process Binder reads instead of three app_process forks per test class.
+        if (power.isInteractive && !keyguard.isKeyguardLocked) return
+
+        if (pin != null) {
+            applyStayAwake()
         }
         shell("input keyevent KEYCODE_WAKEUP")
         if (!keyguard.isKeyguardLocked) return
@@ -46,7 +60,6 @@ class KeyguardGuard : RunListener() {
             }
         }
 
-        val power = context.getSystemService(PowerManager::class.java)
         val state = "isKeyguardLocked=${keyguard.isKeyguardLocked} isDeviceLocked=${keyguard.isDeviceLocked} " +
             "isDeviceSecure=${keyguard.isDeviceSecure} isInteractive=${power.isInteractive} " +
             "pinGiven=${pin != null}"
@@ -55,6 +68,18 @@ class KeyguardGuard : RunListener() {
             "THE KEYGUARD IS UP before ${description.displayName} ($state). No Activity can reach " +
                 "RESUMED behind it, so UI failures from here on are the device, not the app.",
         )
+    }
+
+    private fun validatedPin(): String? =
+        InstrumentationRegistry.getArguments().getString(PIN_ARGUMENT)?.also {
+            check(it.matches(DIGITS)) { "$PIN_ARGUMENT must be digits" }
+        }
+
+    // Settings only on the CI emulator: a developer's own phone keeps its screen timeout.
+    private fun applyStayAwake() {
+        shell("svc power stayon true")
+        shell("settings put system screen_off_timeout $SCREEN_OFF_TIMEOUT_MS")
+        stayAwakeApplied = true
     }
 
     // The device-side script that ci-keyguard.sh installs. Its watcher calls the same script, which
