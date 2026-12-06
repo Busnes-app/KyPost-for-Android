@@ -27,7 +27,7 @@ dismiss_anr_dialog() {
 }
 
 # Says where a stalled app is stuck: its log, its Java stacks, and whether $1 shows up later.
-# Release builds are not debuggable, but the google_apis image allows adb root, so debuggerd can
+# Release builds are not debuggable, but the google_apis and default images allow adb root, so debuggerd can
 # read the stacks. Frames are R8-obfuscated; the workflow uploads mapping.txt to retrace them.
 stall_report() {
   pid=$(adb shell pidof "$pkg" | tr -d '\r')

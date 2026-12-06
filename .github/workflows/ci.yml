@@ -412,10 +412,12 @@ jobs:
       # target: google_apis, NOT google_apis_playstore. Play Store images are user builds,
       # where `adb shell locksettings` is not permitted — and without it the lock-screen step
       # below cannot run at all.
+      # Fdroid runs on the AOSP `default` image: no Play services, like an F-Droid user's phone
+      # (owner, 6 Dec). On google_apis, GMS restarting mid-test killed the app (PR #350).
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}
-          target: google_apis
+          target: ${{ matrix.flavor == 'Fdroid' && 'default' || 'google_apis' }}
           arch: x86_64
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -438,6 +440,11 @@ jobs:
             # run logged "Unable to connect to adb daemon" and three adb exit-code-1s during
             # startup. Wait explicitly rather than racing it.
             adb wait-for-device
+
+            # The Fdroid leg must have no Play services at all, or it is not testing what F-Droid users run.
+            adb shell pm list packages > /tmp/pkgs.txt || true
+            echo "com.google.android.gms packages: $(grep -c com.google.android.gms /tmp/pkgs.txt)"
+            if [ "${{ matrix.flavor }}" = Fdroid ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "The Fdroid leg has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
 
             # EnrollmentVault.ensureKey() returns false on a device with no secure lock
             # screen, BY DESIGN — the envelope's protection IS the lock screen. On a bare
