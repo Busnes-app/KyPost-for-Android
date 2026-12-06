@@ -29,8 +29,10 @@ Owns Android instrumentation tests executed on emulator/device.
   A test that ends in `CREATED` moves back to `RESUMED` first; a for-result launch whose screen
   finished calls `awaitDestroyed()` (`ScenarioClose.kt`) after its last assertion.
 - `KeyguardGuard` (a JUnit `RunListener`, registered as the `listener` runner argument in
-  `app/build.gradle.kts`) runs before every test class. It wakes the device and, if the keyguard
-  is up, re-enters the PIN given as `ciDevicePin` (CI's disposable emulator only). If the keyguard
+  `app/build.gradle.kts`) runs before every test class. It applies CI stay-awake settings once per
+  run, checks `PowerManager.isInteractive` and `KeyguardManager.isKeyguardLocked` in-process first,
+  and only shells out to wake the device or re-enter the PIN given as `ciDevicePin` (CI's
+  disposable emulator only) when the screen slept or the keyguard is up. If the keyguard
   is still up, it throws an `AssertionError` with the keyguard state, which ends the run. Keep it
   an `Error`: JUnit swallows a listener's `Exception` and the suite would hang on until the timeout. Without `ciDevicePin`
   it changes no settings. Don't remove it or catch its failure: a keyguard that re-arms mid-run
@@ -41,7 +43,12 @@ Owns Android instrumentation tests executed on emulator/device.
   entries corrupt each other. Don't add a second PIN-typing path.
 - CI runs `ComposeDraftEditTest` alone before the suite and stops the leg if it fails; it holds
   the regression for the editor's late "empty" report (queue run 47108953212).
-- Independent composition launches clear the preceding scenario’s in-memory draft unless the test explicitly exercises restoration. MediaStore fixture cleanup is best effort on disposable emulators; a disappearing external volume must not mask the assertion result.
+- Independent composition launches clear the preceding scenario’s in-memory draft unless the test
+  explicitly exercises restoration. `ComposeSharedAttachmentTest` and `ComposeAttachmentBudgetTest`
+  serve foreign `content://` fixtures from `TestForeignAttachmentProvider` (plain Java — Android
+  hosts it in the standalone `${applicationId}.test` process, whose classpath does not carry the
+  app APK's `kotlin-stdlib`; declared in `app/src/androidTest/AndroidManifest.xml`) rather than
+  `MediaStore.Downloads`, avoiding emulator `MediaProvider`/`external_primary` outages.
 - Inbox tests that seed rows with `setEmailsForTest` use a folder no launch refresh targets, as
   `InboxNewMailTest` and `InboxUndoTest` do; the launch refresh repaints INBOX whenever it lands.
 

@@ -1,16 +1,15 @@
 package org.kysecurity.mail.ui
 
-import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.StrictMode
-import android.provider.MediaStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,25 +24,17 @@ class ComposeSharedAttachmentTest {
 
     @Test
     fun sharedStreamsFromThisAppAreRefused() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val testContext = instrumentation.context
+        assertNotEquals("provider fixture must belong to another package", context.packageName, testContext.packageName)
+
         val privateFile = File(context.filesDir, "shared-attachment-check.txt").apply { writeText("private") }
         val ownProviderUri = EphemeralAttachmentBytes.register(byteArrayOf(1, 2, 3), "text/plain", "own.txt")
         assertNotNull(ownProviderUri)
-        val resolver = context.contentResolver
-        val foreignUri = resolver.insert(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, FOREIGN_NAME)
-                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-            },
-        )
-        assertNotNull(foreignUri)
+        val foreignUri = TestForeignAttachmentProvider.textUri(testContext, FOREIGN_NAME)
         val vmPolicy = StrictMode.getVmPolicy()
         try {
-            resolver.openOutputStream(foreignUri!!)!!.use { it.write("public".toByteArray()) }
-            // MediaStore may rename on a collision with an earlier run's leftover.
-            val foreignName = resolver.query(foreignUri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)!!
-                .use { it.moveToFirst(); it.getString(0) }
             // A file: extra would otherwise be refused by StrictMode before it reaches compose.
             StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
             val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
@@ -61,13 +52,10 @@ class ComposeSharedAttachmentTest {
             }
 
             ActivityScenario.launch<ComposeActivity>(intent).use { scenario ->
-                assertEquals(listOf(foreignName), awaitChipNames(scenario, foreignName))
+                assertEquals(listOf(FOREIGN_NAME), awaitChipNames(scenario, FOREIGN_NAME))
             }
         } finally {
             StrictMode.setVmPolicy(vmPolicy)
-            // Cleanup is best effort: an emulator can lose external_primary after assertions
-            // pass. The fixture must not turn that MediaProvider outage into an app failure.
-            runCatching { resolver.delete(foreignUri!!, null, null) }
             privateFile.delete()
         }
     }
@@ -76,20 +64,12 @@ class ComposeSharedAttachmentTest {
      *  this app's private files. The reader must refuse it on the resolved path. */
     @Test
     fun aForeignUriWhoseDescriptorIsPrivateIsRefusedByTheReader() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val testContext = instrumentation.context
         val privateFile = File(context.filesDir, "descriptor-check.txt").apply { writeText("private") }
-        val resolver = context.contentResolver
-        fun download(name: String): Uri = resolver.insert(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-            },
-        )!!.also { uri -> resolver.openOutputStream(uri)!!.use { it.write("public".toByteArray()) } }
-        val disguised = download(DISGUISED_NAME)
-        val sentinel = download(FOREIGN_NAME)
-        val sentinelName = resolver.query(sentinel, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)!!
-            .use { it.moveToFirst(); it.getString(0) }
+        val disguised = TestForeignAttachmentProvider.textUri(testContext, DISGUISED_NAME)
+        val sentinel = TestForeignAttachmentProvider.textUri(testContext, FOREIGN_NAME)
         ComposeActivity.openDescriptorForTest = { uri ->
             if (uri != disguised) {
                 null
@@ -110,12 +90,10 @@ class ComposeSharedAttachmentTest {
 
             // Streams are read in order, so the sentinel's chip means the disguised one was decided.
             ActivityScenario.launch<ComposeActivity>(intent).use { scenario ->
-                assertEquals(listOf(sentinelName), awaitChipNames(scenario, sentinelName))
+                assertEquals(listOf(FOREIGN_NAME), awaitChipNames(scenario, FOREIGN_NAME))
             }
         } finally {
             ComposeActivity.openDescriptorForTest = null
-            resolver.delete(disguised, null, null)
-            resolver.delete(sentinel, null, null)
             privateFile.delete()
         }
     }
