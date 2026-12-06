@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Krotri (Play) builds show "Krotri, built on Ky Technologies." as the operator line in the
+  sign-in footer and About (was "Krotri is operated by busnes.app LLC. Built on Ky Technologies.").
+  Krotri is a registered d/b/a; ky-ui 0.19.1. F-Droid and GitHub builds are unchanged.
 - Fix Compose occasionally treating a prefilled body (an edited draft, a reply or a forward) as
   empty: the placeholder covered the text and Send was refused with "fill all fields". The
   editor's empty flag could settle on a late "empty" report; the composer now reads the body
