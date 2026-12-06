@@ -1620,9 +1620,8 @@ class EmailDetailActivity : LockedActivity() {
         val message = android.text.SpannableStringBuilder(
             getString(R.string.email_link_confirm_message, target.host, shownUrl),
         )
-        // STYLE_GUIDE.md §2: addresses in IBM Plex Mono. The bundled face, not the downloadable one,
-        // which can block the main thread on a first fetch.
-        val mono = android.graphics.Typeface.createFromAsset(assets, "fonts/IBMPlexMono-Regular.ttf")
+        // STYLE_GUIDE.md §2: addresses in IBM Plex Mono.
+        val mono = resources.getFont(R.font.ibm_plex_mono)
         for (part in listOf(target.host, shownUrl)) {
             val start = message.indexOf(part).takeIf { it >= 0 } ?: continue
             message.setSpan(android.text.style.TypefaceSpan(mono), start, start + part.length, 0)
