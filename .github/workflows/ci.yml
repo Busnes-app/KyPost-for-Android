@@ -403,25 +403,16 @@ jobs:
       - uses: ./.github/actions/placeholder-google-services
 
       # Builds both APKs and warms UTP dependencies while the emulator image downloads and boots;
-      # the connected task below waits for it and then finds them up to date. Retries only on
-      # transient Maven Central HTTP 429 rate-limit responses (never touches verification metadata).
+      # the connected task below waits for it and then finds them up to date.
       - name: assemble the test APKs in the background
         run: |
           nohup sh -c '
-            rc=1
-            for attempt in 1 2 3; do
-              ./gradlew \
-                -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
-                assemble${{ matrix.flavor }}Debug \
-                assemble${{ matrix.flavor }}DebugAndroidTest \
-                :app:resolveInstrumentedDependencies > /tmp/assemble.log 2>&1
-              rc=$?
-              if [ "$rc" -eq 0 ]; then break; fi
-              if ! grep -qiE "status code 429|Too Many Requests" /tmp/assemble.log; then break; fi
-              echo "Transient HTTP 429 resolving Gradle dependencies (attempt $attempt/3); retrying..." >> /tmp/assemble.log
-              sleep $((attempt * 15))
-            done
-            echo "$rc" > /tmp/assemble.rc
+            ./gradlew \
+              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+              assemble${{ matrix.flavor }}Debug \
+              assemble${{ matrix.flavor }}DebugAndroidTest \
+              :app:resolveInstrumentedDependencies > /tmp/assemble.log 2>&1
+            echo $? > /tmp/assemble.rc
           ' > /dev/null 2>&1 &
 
       # Hardware acceleration for the emulator. Without it the AVD falls back to software
