@@ -54,7 +54,8 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
-          target: google_apis
+          # fdroid on the AOSP image without Play services, as in ci.yml.
+          target: ${{ inputs.flavor == 'fdroid' && 'default' || 'google_apis' }}
           arch: x86_64
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -62,6 +63,9 @@ jobs:
           # One `sh -c` per line, as in ci.yml: no multi-line constructs, no state between lines.
           script: |
             adb wait-for-device
+            adb shell pm list packages > /tmp/pkgs.txt || true
+            echo "com.google.android.gms packages: $(grep -c com.google.android.gms /tmp/pkgs.txt)"
+            if [ "$FLAVOR" = fdroid ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "The fdroid smoke has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
             adb shell input keyevent 224
             adb shell wm dismiss-keyguard
             sh scripts/release-smoke.sh "$RUNNER_TEMP/smoke.apk" "$PACKAGE"
