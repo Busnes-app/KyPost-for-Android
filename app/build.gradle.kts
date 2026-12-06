@@ -270,6 +270,9 @@ android {
     // Explicit fatal list rather than warningsAsErrors, which would need a 383-entry baseline.
     lint {
         abortOnError = true
+        // Every fatal check targets production code, manifests, and layouts; skipping test sources
+        // avoids six redundant lintAnalyze*Test tasks across the three flavors in CI.
+        ignoreTestSources = true
         fatal += listOf(
             // A fatal entry naming a check lint cannot resolve is a warning about itself, not a
             // gate. "ExportedActivity" sat in this list and was one; this is what would have said so.
@@ -670,6 +673,41 @@ tasks.withType<Test>().configureEach {
     // org.gradle.caching restores compile outputs, never a test verdict: the next test to read an
     // undeclared file would pass from the cache without running.
     outputs.doNotCacheIf("test verdicts always come from a real run") { true }
+}
+
+// Pre-resolves UTP and external instrumentation dependencies in ci-unit so setup-gradle caches
+// them on main; without this, all four read-only emulator legs hit Maven Central at once (429).
+tasks.register("resolveInstrumentedDependencies") {
+    group = "verification"
+    description = "Resolves UTP and external instrumentation dependencies into the Gradle cache."
+    val files = objects.fileCollection()
+    val utpConfigs = objects.listProperty(String::class.java)
+    configurations.matching { cfg ->
+        cfg.isCanBeResolved && (
+            cfg.name.contains("unified-test-platform") ||
+                cfg.name == "playDebugAndroidTestCompileClasspath" ||
+                cfg.name == "playDebugAndroidTestRuntimeClasspath" ||
+                cfg.name == "fdroidDebugAndroidTestCompileClasspath" ||
+                cfg.name == "fdroidDebugAndroidTestRuntimeClasspath"
+            )
+    }.configureEach {
+        if (name.contains("unified-test-platform")) {
+            utpConfigs.add(name)
+        }
+        // Filter to external Maven modules so AGP's internal :app variants are not resolved here.
+        files.from(
+            incoming.artifactView {
+                componentFilter { it is org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+            }.files,
+        )
+    }
+    doLast {
+        val matchedUtp = utpConfigs.get()
+        require(matchedUtp.isNotEmpty()) { "Expected at least one unified-test-platform configuration to match" }
+        val resolved = files.files
+        require(resolved.isNotEmpty()) { "Expected UTP/androidTest artifacts to resolve, got 0" }
+        logger.lifecycle("Resolved {} external instrumentation/UTP artifacts across {} UTP configs: {}", resolved.size, matchedUtp.size, matchedUtp.sorted())
+    }
 }
 
 dependencies {

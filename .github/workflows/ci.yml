@@ -89,10 +89,13 @@ jobs:
 
       - name: unit tests, lint and signing-secret check
         run: |
-          ./gradlew checkSigningSecretsAreNotInTheTree \
+          ./gradlew \
+            -Dorg.gradle.jvmargs='-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' \
+            checkSigningSecretsAreNotInTheTree \
             checkExportedComponentsPlayDebug \
             checkExportedComponentsGithubDebug \
             checkExportedComponentsFdroidDebug \
+            :app:resolveInstrumentedDependencies \
             testPlayDebugUnitTest \
             testGithubDebugUnitTest \
             testFdroidDebugUnitTest \
@@ -183,7 +186,10 @@ jobs:
       # Same check as the unit job, and it means something here: this job is the one that used
       # to write a cleartext password to disk.
       - name: assemble release
-        run: ./gradlew checkSigningSecretsAreNotInTheTree :app:assembleRelease
+        run: >-
+          ./gradlew
+          -Dorg.gradle.jvmargs='-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+          checkSigningSecretsAreNotInTheTree :app:assembleRelease
 
       # app/proguard-rules.pro told a reader to "verify with a look at mapping.txt" and nothing
       # ever did, so R8's actual output was checked by a comment. A keep rule that over-matches —
@@ -380,6 +386,8 @@ jobs:
     # unexplained; it is explained and fixed, so it gates like the other two and
     # `instrumented-gate` now means every leg passed.
     timeout-minutes: 45
+    env:
+      KYPOST_CI_GRADLE_JVMARGS: -Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -394,11 +402,18 @@ jobs:
 
       - uses: ./.github/actions/placeholder-google-services
 
-      # Builds both APKs while the emulator image downloads and boots; the connected task below
-      # waits for it and then finds them up to date. Same tasks it would run itself.
+      # Builds both APKs and warms UTP dependencies while the emulator image downloads and boots;
+      # the connected task below waits for it and then finds them up to date.
       - name: assemble the test APKs in the background
         run: |
-          nohup sh -c './gradlew assemble${{ matrix.flavor }}Debug assemble${{ matrix.flavor }}DebugAndroidTest > /tmp/assemble.log 2>&1; echo $? > /tmp/assemble.rc' > /dev/null 2>&1 &
+          nohup sh -c '
+            ./gradlew \
+              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+              assemble${{ matrix.flavor }}Debug \
+              assemble${{ matrix.flavor }}DebugAndroidTest \
+              :app:resolveInstrumentedDependencies > /tmp/assemble.log 2>&1
+            echo $? > /tmp/assemble.rc
+          ' > /dev/null 2>&1 &
 
       # Hardware acceleration for the emulator. Without it the AVD falls back to software
       # and a 45-minute timeout is not enough.
@@ -487,19 +502,19 @@ jobs:
             nohup sh scripts/ci-keyguard.sh watch > /tmp/keyguard-watch.txt 2>&1 &
 
             # The background assemble: wait, show it, and stop here if it failed.
-            while [ ! -f /tmp/assemble.rc ]; do sleep 5; done
+            while [ ! -f /tmp/assemble.rc ]; do sleep 1; done
             cat /tmp/assemble.log
             if [ "$(cat /tmp/assemble.rc)" != 0 ]; then echo "assembling the test APKs failed" >&2; exit 1; fi
 
             # FAIL FAST on the composer's body-ready race (queue run 47108953212): this class alone,
             # first, and the leg stops here on a failure instead of after the suite. The suite runs
             # it again; nothing is retried.
-            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { adb logcat -d > /tmp/logcat.txt 2>/dev/null; echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
+            ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { adb logcat -d > /tmp/logcat.txt 2>/dev/null; echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
 
             # `|| echo` rather than letting gradle fail the line: each line here is its own sh -c,
             # so a bare non-zero exit ends the script and the dump never runs. The marker file
             # re-raises the failure at the end, so nothing is silenced.
-            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notAnnotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || echo failed > /tmp/testfail.txt
+            ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notAnnotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || echo failed > /tmp/testfail.txt
 
             # @SystemPromptLifecycle tests run LAST, in their own pass. Recreating under an open
             # SystemUI prompt has intermittently killed window focus for the rest of the boot
@@ -511,7 +526,7 @@ jobs:
             # crashes API 31 SystemUI (NPE in SystemUIToast for the missing package); its restart
             # re-arms the keyguard, and the next prompt test fails behind it (PR #288 run 41253786863).
             mv app/build/outputs/androidTest-results/connected app/build/outputs/androidTest-results/suite || true
-            ./gradlew connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.annotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 || echo failed > /tmp/testfail.txt
+            ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.annotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 || echo failed > /tmp/testfail.txt
 
             # NAME THE WINDOW HOLDING FOCUS. When focus dies, every UI test reports has-window-focus=false
             # and nothing says who has it. Diagnostic only.
