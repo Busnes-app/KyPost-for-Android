@@ -30,7 +30,11 @@ mkdir -p "$out"
 
 app_brand=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["products"]["kypost"]["native"]["name"])' "$brand_file")
 
-"$ROOT/gradlew" --no-daemon ":app:assemble${flavor}Debug" ":app:assemble${flavor}DebugAndroidTest" -PallowScreenshots=true
+gradle_args=(":app:assemble${flavor}Debug" ":app:assemble${flavor}DebugAndroidTest" -PallowScreenshots=true)
+if [ -n "${KYPOST_CI_GRADLE_JVMARGS:-}" ]; then
+    gradle_args=("-Dorg.gradle.jvmargs=${KYPOST_CI_GRADLE_JVMARGS}" "${gradle_args[@]}")
+fi
+"$ROOT/gradlew" "${gradle_args[@]}"
 app_apk="$ROOT/app/build/outputs/apk/${flavor,,}/debug/app-${flavor,,}-debug.apk"
 test_apk="$ROOT/app/build/outputs/apk/androidTest/${flavor,,}/debug/app-${flavor,,}-debug-androidTest.apk"
 [ -f "$app_apk" ] || { echo "Screenshot APK not found: $app_apk" >&2; exit 1; }
@@ -90,8 +94,8 @@ run_capture_profile() {
     fi
 
     mkdir -p "$out/$profile"
+    adb pull "/sdcard/Android/data/${pkg}/files/screenshots/${profile}/." "$out/${profile}/" >/dev/null
     for name in "${screens[@]}"; do
-        adb pull "/sdcard/Android/data/${pkg}/files/screenshots/${profile}/${name}.png" "$out/${profile}/${name}.png" >/dev/null
         [ -s "$out/${profile}/${name}.png" ] || { echo "Missing or empty screenshot: $out/${profile}/${name}.png" >&2; exit 1; }
     done
 }

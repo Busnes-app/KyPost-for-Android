@@ -131,4 +131,20 @@ class DeviceContactMatcherTest {
         assertEquals("added", index.findMatch(emptyList(), listOf("555-123-4567")))
         assertEquals("first", index.findMatch(listOf("SHARED@example.com"), listOf("555-123-4567")))
     }
+
+    @Test
+    fun indexDoesNotMatchDigitFreePhonesOrBlankEmailsAsWildcards() {
+        val existing = listOf(
+            ContactDto(uid = "uid-placeholder", fn = "Front Desk", phones = listOf(ContactFieldDto(value = "n/a"))),
+            ContactDto(uid = "uid-blank-email", fn = "Blank", emails = listOf(ContactFieldDto(label = "work"))),
+            ContactDto(uid = "uid-real", fn = "Alice", emails = listOf(ContactFieldDto(value = "alice@corp.example"))),
+        )
+        val index = DeviceContactMatcher.Index.of(existing)
+
+        assertEquals("", DeviceContactMatcher.normalizePhone("n/a"))
+        assertEquals("", DeviceContactMatcher.normalizePhone("-"))
+        assertNull(index.findMatch(listOf("someone.else@other.example"), listOf("-")))
+        assertNull(index.findMatch(listOf("   "), emptyList()))
+        assertEquals("uid-real", index.findMatch(listOf("alice@corp.example"), emptyList()))
+    }
 }
