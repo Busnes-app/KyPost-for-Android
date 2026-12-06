@@ -100,7 +100,7 @@ class BrandTest {
             assertEquals("Krotri Mail", BuildConfig.BRAND_NAME)
             assertEquals("Mail", launcherLabel)
             assertEquals("Krotri Account", BuildConfig.BRAND_ACCOUNT_NAME)
-            assertEquals("Krotri is operated by busnes.app\u00a0LLC. Built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
+            assertEquals("Krotri, built on Ky\u00a0Technologies.", BuildConfig.OPERATOR_LINE)
             assertFalse(BuildConfig.OPERATOR_LINE.contains("trade name", ignoreCase = true))
             assertEquals("[Encrypted] Email sent by Krotri Mail", BuildConfig.ENCRYPTED_MAIL_SUBJECT)
             displayValues.forEach { value ->
