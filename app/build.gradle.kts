@@ -681,15 +681,19 @@ tasks.register("resolveInstrumentedDependencies") {
     group = "verification"
     description = "Resolves UTP and external instrumentation dependencies into the Gradle cache."
     val files = objects.fileCollection()
+    val utpConfigs = objects.listProperty(String::class.java)
     configurations.matching { cfg ->
         cfg.isCanBeResolved && (
-            cfg.name.startsWith("unified-test-platform") ||
+            cfg.name.contains("unified-test-platform") ||
                 cfg.name == "playDebugAndroidTestCompileClasspath" ||
                 cfg.name == "playDebugAndroidTestRuntimeClasspath" ||
                 cfg.name == "fdroidDebugAndroidTestCompileClasspath" ||
                 cfg.name == "fdroidDebugAndroidTestRuntimeClasspath"
             )
     }.configureEach {
+        if (name.contains("unified-test-platform")) {
+            utpConfigs.add(name)
+        }
         // Filter to external Maven modules so AGP's internal :app variants are not resolved here.
         files.from(
             incoming.artifactView {
@@ -698,7 +702,11 @@ tasks.register("resolveInstrumentedDependencies") {
         )
     }
     doLast {
-        require(files.files.isNotEmpty()) { "Expected UTP/androidTest artifacts to resolve, got 0" }
+        val matchedUtp = utpConfigs.get()
+        require(matchedUtp.isNotEmpty()) { "Expected at least one unified-test-platform configuration to match" }
+        val resolved = files.files
+        require(resolved.isNotEmpty()) { "Expected UTP/androidTest artifacts to resolve, got 0" }
+        logger.lifecycle("Resolved {} external instrumentation/UTP artifacts across {} UTP configs: {}", resolved.size, matchedUtp.size, matchedUtp.sorted())
     }
 }
 
