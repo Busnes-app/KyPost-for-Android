@@ -58,13 +58,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      # Gradle User Home, including the build cache (org.gradle.caching). Only this job saves it, and
-      # only on main: one cache key per build-file hash, and the debug compile it holds is what the
-      # emulator legs reuse. Every other job restores it read-only. `basic` is the MIT provider; the
-      # default `enhanced` one is proprietary and needs Gradle's terms of use accepted.
+      # Enhanced caching stores dependency, wrapper, and build-cache entries independently across
+      # build-file edits; written from main only, read-only on PRs and merge_group runs.
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-provider: basic
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: tune Gradle HTTP retries for CI
+        run: mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}" && printf 'systemProp.org.gradle.internal.repository.max.tentatives=6\nsystemProp.org.gradle.internal.repository.initial.backoff=2000\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
 
       - uses: ./.github/actions/placeholder-google-services
 
@@ -159,8 +159,9 @@ jobs:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-provider: basic
-          cache-read-only: true
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: tune Gradle HTTP retries for CI
+        run: mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}" && printf 'systemProp.org.gradle.internal.repository.max.tentatives=6\nsystemProp.org.gradle.internal.repository.initial.backoff=2000\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
 
       - uses: ./.github/actions/placeholder-google-services
 
@@ -394,8 +395,9 @@ jobs:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-provider: basic
-          cache-read-only: true
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: tune Gradle HTTP retries for CI
+        run: mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}" && printf 'systemProp.org.gradle.internal.repository.max.tentatives=6\nsystemProp.org.gradle.internal.repository.initial.backoff=2000\n' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
 
       - uses: ./.github/actions/placeholder-google-services
 
