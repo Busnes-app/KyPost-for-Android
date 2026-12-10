@@ -351,7 +351,7 @@ class PushPairingActivity : LockedActivity() {
         chipUseUnifiedPush.isEnabled = !state.isWorking && !isUnifiedPush
         // Before the first pairing there is nothing to switch, so on Play the chip counts taps
         // toward the review login instead; see ReviewLoginTaps.
-        reviewLoginArmed = ReviewLoginTaps.armed(BuildConfig.FLAVOR, state.everPaired)
+        reviewLoginArmed = ReviewLoginTaps.armed(BuildConfig.FLAVOR_channel, state.everPaired)
         renderedUnifiedPush = isUnifiedPush
         chipUseFirebase.isEnabled = !state.isWorking && ((paired && isUnifiedPush) || reviewLoginArmed)
 

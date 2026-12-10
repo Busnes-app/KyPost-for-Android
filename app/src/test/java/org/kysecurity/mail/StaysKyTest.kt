@@ -17,8 +17,13 @@ class StaysKyTest {
 
     @Test
     fun applicationIdsAndNamespace() {
-        val suffix = mapOf("play" to "", "github" to ".github", "fdroid" to ".fdroid").getValue(BuildConfig.FLAVOR)
-        assertEquals("org.kysecurity.mail$suffix", BuildConfig.APPLICATION_ID)
+        val expectedId = mapOf(
+            "krotriPlay" to "org.kysecurity.mail",
+            "krotriGithub" to "org.kysecurity.mail.github",
+            "krotriFdroid" to "org.kysecurity.mail.krotri.fdroid",
+            "kyFdroid" to "org.kysecurity.mail.fdroid",
+        ).getValue(BuildConfig.FLAVOR)
+        assertEquals(expectedId, BuildConfig.APPLICATION_ID)
         assertEquals("org.kysecurity.mail", BuildConfig::class.java.packageName)
     }
 

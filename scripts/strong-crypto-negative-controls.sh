@@ -18,7 +18,7 @@ mutations=(
   "strict ignores key size|$main/pgp/PgpDecryptor.kt|s/if (refuseLegacy \&\& !(PgpStrengthPolicy/if (false \&\& !(PgpStrengthPolicy/"
   "strict keeps 64-bit ciphers|$main/pgp/PgpStrengthPolicy.kt|s/-> !strict/-> true/"
 )
-results=app/build/test-results/testPlayDebugUnitTest
+results=app/build/test-results/testKrotriPlayDebugUnitTest
 failed=0
 for m in "${mutations[@]}"; do
   IFS='|' read -r name file expr <<<"$m"
@@ -26,7 +26,7 @@ for m in "${mutations[@]}"; do
   sed -i "$expr" "$file"
   if git diff --quiet HEAD -- "$file"; then echo "MUTATION DID NOT APPLY: $name"; failed=1; continue; fi
   rm -f "$results"/TEST-*.xml
-  if ./gradlew -q "$@" :app:testPlayDebugUnitTest --tests '*StrongTlsTest*' --tests '*PgpStrengthPolicyTest*' > /dev/null 2>&1; then
+  if ./gradlew -q "$@" :app:testKrotriPlayDebugUnitTest --tests '*StrongTlsTest*' --tests '*PgpStrengthPolicyTest*' > /dev/null 2>&1; then
     echo "SURVIVED: $name"; failed=1
   elif grep -q '<failure' "$results"/TEST-*.xml 2>/dev/null; then
     echo "killed: $name ($(grep -c '<failure' "$results"/TEST-*.xml | sed 's|.*TEST-org.kysecurity.mail.||; s|.xml:| |' | paste -sd' '))"

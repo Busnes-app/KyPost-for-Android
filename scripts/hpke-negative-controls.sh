@@ -16,7 +16,7 @@ mutations=(
   'suite id aead|s/0x00, 0x01, 0x00, 0x02)/0x00, 0x01, 0x00, 0x01)/'
   'kem_context without pkRm|s/enc + pkRm, N_SECRET/enc, N_SECRET/'
 )
-results=app/build/test-results/testPlayDebugUnitTest
+results=app/build/test-results/testKrotriPlayDebugUnitTest
 failed=0
 for m in "${mutations[@]}"; do
   name=${m%%|*}
@@ -24,7 +24,7 @@ for m in "${mutations[@]}"; do
   sed -i "${m#*|}" "$file"
   if git diff --quiet HEAD -- "$file"; then echo "MUTATION DID NOT APPLY: $name"; failed=1; continue; fi
   rm -f "$results"/TEST-*Hpke*.xml
-  if ./gradlew -q "$@" :app:testPlayDebugUnitTest --tests '*HpkeRecipientTest*' --tests '*EnrollmentCeremonyHpkeTest*' > /dev/null 2>&1; then
+  if ./gradlew -q "$@" :app:testKrotriPlayDebugUnitTest --tests '*HpkeRecipientTest*' --tests '*EnrollmentCeremonyHpkeTest*' > /dev/null 2>&1; then
     echo "SURVIVED: $name"; failed=1
   elif grep -q '<failure' "$results"/TEST-*Hpke*.xml 2>/dev/null; then
     echo "killed: $name ($(grep -c '<failure' "$results"/TEST-*Hpke*.xml | paste -sd' '))"

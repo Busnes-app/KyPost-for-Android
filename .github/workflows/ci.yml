@@ -92,14 +92,16 @@ jobs:
           ./gradlew \
             -Dorg.gradle.jvmargs='-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' \
             checkSigningSecretsAreNotInTheTree \
-            checkExportedComponentsPlayDebug \
-            checkExportedComponentsGithubDebug \
-            checkExportedComponentsFdroidDebug \
+            checkExportedComponentsKrotriPlayDebug \
+            checkExportedComponentsKrotriGithubDebug \
+            checkExportedComponentsKrotriFdroidDebug \
+            checkExportedComponentsKyFdroidDebug \
             :app:resolveInstrumentedDependencies \
-            testPlayDebugUnitTest \
-            testGithubDebugUnitTest \
-            testFdroidDebugUnitTest \
-            lint lintGithubDebug lintFdroidDebug
+            testKrotriPlayDebugUnitTest \
+            testKrotriGithubDebugUnitTest \
+            testKrotriFdroidDebugUnitTest \
+            testKyFdroidDebugUnitTest \
+            lint lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug
 
       # The other half of the rule above, expressed as a check rather than a comment: if
       # anything in this job regenerated the metadata, the file is dirty and the job fails.
@@ -212,102 +214,97 @@ jobs:
       - name: R8 actually obfuscated the app
         run: |
           set -euo pipefail
-          for flavor in play github fdroid; do
-            mapping=app/build/outputs/mapping/${flavor}Release/mapping.txt
+          for variant in krotriPlay krotriGithub krotriFdroid kyFdroid; do
+            mapping=app/build/outputs/mapping/${variant}Release/mapping.txt
             test -f "$mapping" || { echo "No $mapping — is minification still enabled?" >&2; exit 1; }
             total=$(grep -cE '^org\.kysecurity\.mail\.[^ ]* ->' "$mapping")
             kept=$(grep -cE '^org\.kysecurity\.mail\.[^ ]* -> org\.kysecurity\.mail\.' "$mapping")
-            echo "$flavor: app classes $total, keeping their original name $kept"
+            echo "$variant: app classes $total, keeping their original name $kept"
             test "$total" -gt 0
             test $((kept * 100 / total)) -lt 30
           done
+          for forbidden in kyPlay kyGithub; do
+            if [ -e "app/build/outputs/mapping/${forbidden}Release" ] || [ -e "app/build/outputs/apk/${forbidden}" ]; then
+              echo "Forbidden variant ${forbidden} was produced." >&2
+              exit 1
+            fi
+          done
 
-      # Asserted against the release build's own R8 mapping, not the build file — the build file
+      # Asserted against each release build's own R8 mapping, not the build file — the build file
       # is where a mistake would live, so it cannot also be the evidence.
       #
-      # The dex is the wrong artifact to read, and the mistake is instructive: R8 renames these
-      # classes in a release build, so grepping the dex for com/google/... descriptors returns
-      # nothing for EVERY flavor and a check written that way passes while proving nothing.
-      # mapping.txt records the original names.
-      #
-      # The play control is not decoration. Without it, a mistyped path, a renamed output
-      # directory or a grep that silently matches nothing all read as "fdroid is clean".
-      #
+      # Only krotriPlay may carry proprietary Google code. krotriGithub, krotriFdroid, and kyFdroid
+      # must all have 0 proprietary Google classes; krotriPlay acts as the positive control.
       # Scoped to firebase/gms/mlkit rather than all of com.google on purpose: com.google.zxing
-      # and com.google.gson are Apache-2 and ship in every flavor, F-Droid included. The test is
-      # proprietary-ness, not the package prefix.
-      - name: the fdroid build carries no Google code
+      # and com.google.gson are Apache-2 and ship in every variant.
+      - name: non-Play builds carry no Google code
         run: |
           set -euo pipefail
           google_classes() {
             grep -cE '^com\.google\.(firebase|android\.gms|mlkit)\.' "$1" || true
           }
-          fdroid=app/build/outputs/mapping/fdroidRelease/mapping.txt
-          play=app/build/outputs/mapping/playRelease/mapping.txt
-          for m in "$fdroid" "$play"; do
-            test -f "$m" || { echo "No $m — is minification still enabled?" >&2; exit 1; }
-          done
-
-          found=$(google_classes "$fdroid")
-          if [ "$found" -ne 0 ]; then
-            echo "The fdroid build contains $found proprietary Google classes. F-Droid will refuse it:" >&2
-            grep -E '^com\.google\.(firebase|android\.gms|mlkit)\.' "$fdroid" | head -10 >&2
-            exit 1
-          fi
-
-          # Proves the check can see these classes at all. play carries them by design.
+          play=app/build/outputs/mapping/krotriPlayRelease/mapping.txt
+          test -f "$play" || { echo "No $play — is minification still enabled?" >&2; exit 1; }
           control=$(google_classes "$play")
           if [ "$control" -eq 0 ]; then
-            echo "The play build has none either — this check is not reading what it thinks." >&2
+            echo "The krotriPlay build has none either — this check is not reading what it thinks." >&2
             exit 1
           fi
-          echo "fdroid: 0 proprietary Google classes (play control: $control)"
+          for variant in krotriGithub krotriFdroid kyFdroid; do
+            mapping="app/build/outputs/mapping/${variant}Release/mapping.txt"
+            test -f "$mapping" || { echo "No $mapping — is minification still enabled?" >&2; exit 1; }
+            found=$(google_classes "$mapping")
+            if [ "$found" -ne 0 ]; then
+              echo "The ${variant} build contains $found proprietary Google classes:" >&2
+              grep -E '^com\.google\.(firebase|android\.gms|mlkit)\.' "$mapping" | head -10 >&2
+              exit 1
+            fi
+            echo "${variant}: 0 proprietary Google classes (krotriPlay control: $control)"
+          done
 
-      # The camera permission belongs to the fdroid flavor alone. play and github scan with ML
-      # Kit, which runs the camera in the Play Services process, so they ask for nothing — and
-      # that absence is a Data Safety claim on the Play listing, not just a detail.
-      - name: only the fdroid build asks for CAMERA
+      # Only krotriPlay scans with ML Kit (in Play Services, needing no CAMERA permission); every
+      # Google-free variant (krotriGithub, krotriFdroid, kyFdroid) scans in-process with ZXing and
+      # must request CAMERA.
+      - name: only non-Play builds ask for CAMERA
         run: |
           set -euo pipefail
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
           test -n "$aapt" || { echo "No aapt2 found." >&2; exit 1; }
-          for flavor in play github; do
-            apk=$(find "app/build/outputs/apk/$flavor/release" -name '*.apk' | head -1)
-            test -n "$apk" || { echo "No $flavor release APK." >&2; exit 1; }
-            if "$aapt" dump permissions "$apk" | grep -q 'android.permission.CAMERA'; then
-              echo "The $flavor APK requests CAMERA. It scans with ML Kit and must not need it." >&2
-              exit 1
-            fi
-          done
-          # Control: fdroid must ask for it, or the FOSS scanner cannot open the camera and this
-          # check is passing because it is looking at the wrong thing.
-          apk=$(find app/build/outputs/apk/fdroid/release -name '*.apk' | head -1)
-          test -n "$apk" || { echo "No fdroid release APK." >&2; exit 1; }
-          "$aapt" dump permissions "$apk" | grep -q 'android.permission.CAMERA' || {
-            echo "The fdroid APK does not request CAMERA, so its scanner cannot work." >&2
+          play_apk=$(find app/build/outputs/apk/krotriPlay/release -name '*.apk' | head -1)
+          test -n "$play_apk" || { echo "No krotriPlay release APK." >&2; exit 1; }
+          if "$aapt" dump permissions "$play_apk" | grep -q 'android.permission.CAMERA'; then
+            echo "The krotriPlay APK requests CAMERA. It scans with ML Kit and must not need it." >&2
             exit 1
-          }
+          fi
+          for variant in krotriGithub krotriFdroid kyFdroid; do
+            apk=$(find "app/build/outputs/apk/$variant/release" -name '*.apk' | head -1)
+            test -n "$apk" || { echo "No $variant release APK." >&2; exit 1; }
+            "$aapt" dump permissions "$apk" | grep -q 'android.permission.CAMERA' || {
+              echo "The $variant APK does not request CAMERA, so its ZXing scanner cannot work." >&2
+              exit 1
+            }
+          done
 
       - name: dependency verification metadata is unchanged
         run: git diff --exit-code -- gradle/verification-metadata.xml
 
       # The smoke jobs below install these instead of building the same APKs a second time.
-      - name: upload the play release build
+      - name: upload the krotriPlay release build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-play
+          name: release-krotriPlay
           path: |
-            app/build/outputs/apk/play/release/app-play-release.apk
-            app/build/outputs/mapping/playRelease/mapping.txt
+            app/build/outputs/apk/krotriPlay/release/app-krotri-play-release.apk
+            app/build/outputs/mapping/krotriPlayRelease/mapping.txt
           if-no-files-found: error
           retention-days: 7
-      - name: upload the fdroid release build
+      - name: upload the kyFdroid release build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-fdroid
+          name: release-kyFdroid
           path: |
-            app/build/outputs/apk/fdroid/release/app-fdroid-release.apk
-            app/build/outputs/mapping/fdroidRelease/mapping.txt
+            app/build/outputs/apk/kyFdroid/release/app-ky-fdroid-release.apk
+            app/build/outputs/mapping/kyFdroidRelease/mapping.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -369,10 +366,10 @@ jobs:
         # The app was never implicated: no FATAL EXCEPTION, no ANR, nothing in logcat but normal
         # operation. Activity recreation is not broken for Android 16 users.
         api-level: [31, 34, 36]
-        flavor: [Play]
+        flavor: [KrotriPlay]
         include:
-          # One fdroid leg, not a full cross-product. This job is the only place the app is
-          # actually LAUNCHED, and the fdroid-specific risks are launch-shaped: a manifest that
+          # One KyFdroid leg, not a full cross-product. This job is the only place the app is
+          # actually LAUNCHED, and the Google-free risks are launch-shaped: a manifest that
           # still declares KyPostFirebaseMessagingService, a ChannelPush that cannot resolve, a
           # dependency the flavor no longer has. None of that is visible to a unit test, and all
           # of it fails identically on every API level — so one leg buys the coverage and three
@@ -381,7 +378,7 @@ jobs:
           # 34 rather than 31 or 36: it is the level this job ran on alone for its whole history,
           # so it is the one with the least emulator-specific noise of its own.
           - api-level: 34
-            flavor: Fdroid
+            flavor: KyFdroid
     # No leg is allowed to fail any more. 36 was `continue-on-error` while its failure was
     # unexplained; it is explained and fixed, so it gates like the other two and
     # `instrumented-gate` now means every leg passed.
@@ -432,7 +429,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}
-          target: ${{ matrix.flavor == 'Fdroid' && 'default' || 'google_apis' }}
+          target: ${{ matrix.flavor == 'KyFdroid' && 'default' || 'google_apis' }}
           arch: x86_64
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -456,10 +453,10 @@ jobs:
             # startup. Wait explicitly rather than racing it.
             adb wait-for-device
 
-            # The Fdroid leg must have no Play services at all, or it is not testing what F-Droid users run.
+            # The KyFdroid leg must have no Play services at all, or it is not testing what F-Droid users run.
             adb shell pm list packages > /tmp/pkgs.txt || true
             echo "com.google.android.gms packages: $(grep -c com.google.android.gms /tmp/pkgs.txt)"
-            if [ "${{ matrix.flavor }}" = Fdroid ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "The Fdroid leg has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
+            if [ "${{ matrix.flavor }}" = KyFdroid ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "The KyFdroid leg has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
 
             # EnrollmentVault.ensureKey() returns false on a device with no secure lock
             # screen, BY DESIGN — the envelope's protection IS the lock screen. On a bare
@@ -545,7 +542,7 @@ jobs:
             # stable representative: running this on all four legs would buy noise, not coverage.
             # `am start -W` measures the real launcher path, including lock/pairing routing; the
             # script discards one warm-up and gates the median of three cold starts.
-            if [ "${{ matrix.api-level }}-${{ matrix.flavor }}" = "34-Play" ]; then sh scripts/check-startup-time.sh || echo failed > /tmp/testfail.txt; fi
+            if [ "${{ matrix.api-level }}-${{ matrix.flavor }}" = "34-KrotriPlay" ]; then sh scripts/check-startup-time.sh || echo failed > /tmp/testfail.txt; fi
             if [ "${{ matrix.api-level }}" = "34" ]; then bash scripts/ci-screenshots.sh ${{ matrix.flavor }} || echo failed > /tmp/testfail.txt; fi
 
             # READ THE KEYGUARD AGAIN. Everything above proves it was down when the suite STARTED
@@ -634,7 +631,7 @@ jobs:
     needs: release-build
     uses: ./.github/workflows/release-smoke.yml
     with:
-      flavor: play
+      flavor: krotriPlay
       package: org.kysecurity.mail
 
   fdroid-release:
@@ -642,7 +639,7 @@ jobs:
     needs: release-build
     uses: ./.github/workflows/release-smoke.yml
     with:
-      flavor: fdroid
+      flavor: kyFdroid
       package: org.kysecurity.mail.fdroid
 
   # The context main's ruleset requires, supplied by a job with NO matrix so its check name is

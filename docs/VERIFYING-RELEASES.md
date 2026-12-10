@@ -2,12 +2,13 @@
 
 [Product overview](../README.md) · [Security](../SECURITY.md) · [Development](DEVELOPMENT.md)
 
-A KyPost GitHub release carries two APKs, each with a `.sha256` checksum. `kypost-vX.Y.Z.apk` is
-the `github` channel (`org.kysecurity.mail.github`), built for ARM phones only. Install this one.
-`kypost-fdroid-vX.Y.Z.apk` is the `fdroid` channel (`org.kysecurity.mail.fdroid`). It is published
-for F-Droid's reproducible-build check, described below. This page shows how to check that an
-APK was signed with KyPost's release key and which commit it says it was built from. It also
-explains which APK a rebuild from source reproduces, and why the `github` one does not.
+A KyPost GitHub release carries three APKs, each with a `.sha256` checksum. `kypost-vX.Y.Z.apk` is
+the Google-free `krotriGithub` variant (`org.kysecurity.mail.github`), built for ARM phones only.
+`krotri-fdroid-vX.Y.Z.apk` is the Google-free `krotriFdroid` variant (`org.kysecurity.mail.krotri.fdroid`)
+for Krotri's own F-Droid repo. `kypost-fdroid-vX.Y.Z.apk` is the Google-free `kyFdroid` variant
+(`org.kysecurity.mail.fdroid`), published for main F-Droid's reproducible-build check, described
+below. This page shows how to check that an APK was signed with KyPost's release key and which
+commit it says it was built from.
 
 The release workflow creates a **draft** when no release exists. If an operator already created
 the release, it attaches verified assets there and preserves its notes and publication status.
@@ -83,23 +84,16 @@ For v0.5.0 the three steps print the digest above, `org.kysecurity.mail.github` 
 
 ## Rebuilding from source
 
-The `fdroid` APK is a reproducible build. It has no Firebase and no secret inputs. F-Droid
+The `kyFdroid` APK is a reproducible build. It has no Firebase and no secret inputs. F-Droid
 rebuilds it from the tagged source, copies our signature onto its rebuild, and publishes it only
-if the result verifies. An unsigned `assembleFdroidRelease` built in F-Droid's buildserver image
+if the result verifies. An unsigned `assembleKyFdroidRelease` built in F-Droid's buildserver image
 (Debian OpenJDK 21) matched one built with Temurin 21, apart from
 `META-INF/version-control-info.textproto`. That file differed only because the second build ran in
 a git worktree, where the plugin cannot read the commit.
 
-The `github` APK does **not** rebuild to the same bytes, and this page offers no rebuild check for
-it. The reasons:
-
-- The release build embeds the production Firebase configuration from the `GOOGLE_SERVICES_JSON`
-  secret (`app/google-services.json` is gitignored). A rebuild from the public tree has different
-  Firebase resources.
-- The release key is needed to reproduce the signature. A rebuild can only be compared entry by
-  entry against the published APK. That works only if every other input matches: the same JDK,
-  Android SDK and `-PkypostArmOnlyApk` flag, and even the zlib library that compresses the ART
-  baseline profiles. A KyAuth rebuild differed from its release in exactly those profiles.
+The `krotriGithub` APK (`-PkypostArmOnlyApk`) and `krotriFdroid` APK are also Google-free (no
+`google-services.json`), though the release key is still needed to reproduce their signatures and
+an entry-by-entry comparison requires matching JDK, Android SDK, and `-PkypostArmOnlyApk` flags.
 
 ## What this does not prove
 

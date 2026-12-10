@@ -2,29 +2,42 @@
 # Capture per-brand screen gallery (phone/tablet, light/dark) on a running CI emulator using a
 # dedicated -PallowScreenshots=true debug APK + opt-in StoreScreenshotTest instrumentation pass.
 # Never run this before unit or instrumentation tests, which assert ALLOW_SCREENSHOTS=false.
-# Usage: bash scripts/ci-screenshots.sh <Play|Github|Fdroid> [output-dir]
+# Usage: bash scripts/ci-screenshots.sh <KrotriPlay|KrotriGithub|KrotriFdroid|KyFdroid> [output-dir]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-flavor=${1:-Play}
+flavor=${1:-KrotriPlay}
 case $flavor in
-    Play)
+    KrotriPlay)
         brand=krotri
         brand_file="$ROOT/brand/brand-build-krotri.json"
         pkg="org.kysecurity.mail"
+        apk_dir=krotriPlay
+        apk_slug=krotri-play
         ;;
-    Github)
-        brand=ky
-        brand_file="$ROOT/brand/brand-build.json"
+    KrotriGithub)
+        brand=krotri
+        brand_file="$ROOT/brand/brand-build-krotri.json"
         pkg="org.kysecurity.mail.github"
+        apk_dir=krotriGithub
+        apk_slug=krotri-github
         ;;
-    Fdroid)
+    KrotriFdroid)
+        brand=krotri
+        brand_file="$ROOT/brand/brand-build-krotri.json"
+        pkg="org.kysecurity.mail.krotri.fdroid"
+        apk_dir=krotriFdroid
+        apk_slug=krotri-fdroid
+        ;;
+    KyFdroid)
         brand=ky
         brand_file="$ROOT/brand/brand-build.json"
         pkg="org.kysecurity.mail.fdroid"
+        apk_dir=kyFdroid
+        apk_slug=ky-fdroid
         ;;
-    *) echo "Flavor must be Play, Github or Fdroid." >&2; exit 1 ;;
+    *) echo "Flavor must be KrotriPlay, KrotriGithub, KrotriFdroid, or KyFdroid." >&2; exit 1 ;;
 esac
-out=${2:-"$ROOT/build/screenshots/$brand"}
+out=${2:-"$ROOT/build/screenshots/$apk_dir"}
 rm -rf "$out"
 mkdir -p "$out"
 
@@ -35,8 +48,8 @@ if [ -n "${KYPOST_CI_GRADLE_JVMARGS:-}" ]; then
     gradle_args=("-Dorg.gradle.jvmargs=${KYPOST_CI_GRADLE_JVMARGS}" "${gradle_args[@]}")
 fi
 "$ROOT/gradlew" "${gradle_args[@]}"
-app_apk="$ROOT/app/build/outputs/apk/${flavor,,}/debug/app-${flavor,,}-debug.apk"
-test_apk="$ROOT/app/build/outputs/apk/androidTest/${flavor,,}/debug/app-${flavor,,}-debug-androidTest.apk"
+app_apk="$ROOT/app/build/outputs/apk/${apk_dir}/debug/app-${apk_slug}-debug.apk"
+test_apk="$ROOT/app/build/outputs/apk/androidTest/${apk_dir}/debug/app-${apk_slug}-debug-androidTest.apk"
 [ -f "$app_apk" ] || { echo "Screenshot APK not found: $app_apk" >&2; exit 1; }
 [ -f "$test_apk" ] || { echo "Screenshot androidTest APK not found: $test_apk" >&2; exit 1; }
 

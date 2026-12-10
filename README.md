@@ -6,8 +6,8 @@
 KyPost is an Android email client for a self-hosted KyPost server. Read and send mail,
 organize keyword-based inbox tabs, exchange PGP keys and synchronize contacts in both
 directions. Pairing creates per-device credentials; the phone does not need the mailbox’s
-IMAP/SMTP password. Play/GitHub builds receive FCM notifications; the Google-free F-Droid
-variant uses the server’s pull path.
+IMAP/SMTP password. The Play build (`krotriPlay`) receives FCM notifications; every non-Play
+variant (`krotriGithub`, `krotriFdroid`, `kyFdroid`) is Google-free and uses UnifiedPush or pull.
 
 ## Install and pair
 
@@ -39,7 +39,7 @@ channel/package is a separate install and requires pairing again. See [Channels]
 
 ## Privacy and data collection
 
-The Google/Firebase dependency details below apply to Play/GitHub variants. F-Droid omits those libraries; all variants still send pairing credentials to the chosen server.
+The Google/Firebase dependency details below apply to the Play (`krotriPlay`) variant only. `krotriGithub`, `krotriFdroid`, and `kyFdroid` omit those libraries; all variants still send pairing credentials to the chosen server.
 
 - The app does not use the Android advertising ID (AAID). No source file calls `AdvertisingIdClient`, and no merged manifest declares `com.google.android.gms.permission.AD_ID`.
 - No advertising or attribution library is in the dependency graph. The resolved Google Play services artifacts are `play-services-base`, `-basement`, `-cloud-messaging`, `-code-scanner`, `-stats`, and `-tasks`. Neither `play-services-ads-identifier` nor `play-services-appset` is present.

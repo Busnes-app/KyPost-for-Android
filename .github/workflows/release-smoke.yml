@@ -12,7 +12,7 @@ on:
   workflow_call:
     inputs:
       flavor:
-        description: Flavor name as in app/build.gradle.kts, e.g. play.
+        description: Variant flavor name as in app/build.gradle.kts, e.g. krotriPlay or kyFdroid.
         required: true
         type: string
       package:
@@ -40,7 +40,15 @@ jobs:
           name: release-${{ inputs.flavor }}
           path: ${{ runner.temp }}/release
       - name: the release APK
-        run: cp "$RUNNER_TEMP/release/apk/$FLAVOR/release/app-$FLAVOR-release.apk" "$RUNNER_TEMP/smoke.apk"
+        run: |
+          case "$FLAVOR" in
+            krotriPlay)   apk_file=app-krotri-play-release.apk ;;
+            krotriGithub) apk_file=app-krotri-github-release.apk ;;
+            krotriFdroid) apk_file=app-krotri-fdroid-release.apk ;;
+            kyFdroid)     apk_file=app-ky-fdroid-release.apk ;;
+            *) echo "Unknown flavor: $FLAVOR" >&2; exit 1 ;;
+          esac
+          cp "$RUNNER_TEMP/release/apk/$FLAVOR/release/$apk_file" "$RUNNER_TEMP/smoke.apk"
 
       # Same emulator setup as ci.yml's instrumented job, minus the lock-screen PIN: nothing here
       # needs a secure keyguard, and that PIN is what made the keyguard hard to dismiss there.
@@ -54,8 +62,8 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
-          # fdroid on the AOSP image without Play services, as in ci.yml.
-          target: ${{ inputs.flavor == 'fdroid' && 'default' || 'google_apis' }}
+          # Non-Play builds run on the AOSP image without Play services, as in ci.yml.
+          target: ${{ inputs.flavor == 'krotriPlay' && 'google_apis' || 'default' }}
           arch: x86_64
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -65,7 +73,7 @@ jobs:
             adb wait-for-device
             adb shell pm list packages > /tmp/pkgs.txt || true
             echo "com.google.android.gms packages: $(grep -c com.google.android.gms /tmp/pkgs.txt)"
-            if [ "$FLAVOR" = fdroid ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "The fdroid smoke has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
+            if [ "$FLAVOR" != krotriPlay ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "Non-Play smoke ($FLAVOR) has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
             adb shell input keyevent 224
             adb shell wm dismiss-keyguard
             sh scripts/release-smoke.sh "$RUNNER_TEMP/smoke.apk" "$PACKAGE"

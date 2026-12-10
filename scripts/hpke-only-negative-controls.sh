@@ -16,7 +16,7 @@ mutations=(
   "open v2/v3 again (both)|$advertise;$refusal"
   "quoted version tag|s/if (v.isString) return null/if (false) return null/"
 )
-results=app/build/test-results/testPlayDebugUnitTest
+results=app/build/test-results/testKrotriPlayDebugUnitTest
 failed=0
 for m in "${mutations[@]}"; do
   name=${m%%|*}
@@ -24,7 +24,7 @@ for m in "${mutations[@]}"; do
   sed -i "${m#*|}" "${files[@]}"
   if git diff --quiet HEAD -- "${files[@]}"; then echo "MUTATION DID NOT APPLY: $name"; failed=1; continue; fi
   rm -f "$results"/TEST-*.xml
-  if ./gradlew -q "$@" :app:testPlayDebugUnitTest --tests '*DeviceEnvelopeTest*' --tests '*EnrollmentClientsTest*' \
+  if ./gradlew -q "$@" :app:testKrotriPlayDebugUnitTest --tests '*DeviceEnvelopeTest*' --tests '*EnrollmentClientsTest*' \
       --tests '*EnrollmentCeremony*' > /dev/null 2>&1; then
     echo "SURVIVED: $name"; failed=1
   elif grep -q '<failure' "$results"/TEST-*.xml 2>/dev/null; then

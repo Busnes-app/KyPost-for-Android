@@ -11,7 +11,8 @@ plugins {
 }
 
 // Display names and defaults come from the vendored ky-ui brand configs (brand/README.md):
-// play ships Krotri; github and fdroid ship Ky (owner decision, 2026-12-03). Identifiers never change.
+// Krotri ships on Play, GitHub, and our own F-Droid repo; Ky ships only in the main F-Droid repo
+// (owner decision, 2026-12-10). Identifiers never change.
 @Suppress("UNCHECKED_CAST")
 fun loadBrand(fileName: String): Map<String, Any> = groovy.json.JsonSlurper().parseText(
     providers.fileContents(rootProject.layout.projectDirectory.file("brand/$fileName")).asText.get(),
@@ -213,47 +214,55 @@ android {
     }
 
     // Android identifies an app by applicationId AND signature, and Play re-signs under Play App
-    // Signing while the GitHub and F-Droid APKs carry the upload key (F-Droid publishes ours as a
-    // reproducible build). One applicationId across all three means a user who installed from one
-    // cannot update from another without uninstalling, which destroys local data. Distinct ids
-    // dissolve that: each is a separate app, and they install side by side.
-    flavorDimensions += "channel"
+    // Signing while GitHub, Krotri F-Droid, and main F-Droid carry distinct channels/repos.
+    // Distinct ids let each install side by side without clobbering local data:
+    //   krotriPlay   -> org.kysecurity.mail (published Play listing; never change)
+    //   krotriGithub -> org.kysecurity.mail.github (GitHub releases, Google-free)
+    //   krotriFdroid -> org.kysecurity.mail.krotri.fdroid (our own F-Droid repo, Google-free; set in onVariants)
+    //   kyFdroid     -> org.kysecurity.mail.fdroid (main F-Droid repo, Google-free)
+    flavorDimensions += listOf("brand", "channel")
     productFlavors {
         // Declared first for readability, but declaration order is NOT what AGP uses to pick the
-        // default variant — left to itself it picks alphabetically, which would be fdroid. `./gradlew
-        // lint` (and CI's lint step) analyses only the default variant, so isDefault pins it to play.
+        // default variant — left to itself it picks alphabetically. `./gradlew lint` analyses only
+        // the default variant, so isDefault pins it to krotriPlay.
+        create("krotri") {
+            dimension = "brand"
+            isDefault = true
+            applyBrand("krotri", krotriBrand, kyBrand)
+        }
+        create("ky") {
+            dimension = "brand"
+            applyBrand("ky", kyBrand, krotriBrand)
+        }
         create("play") {
             dimension = "channel"
             isDefault = true
-            // No suffix. This id is in the closed test; changing it breaks every tester's update.
-            applyBrand("krotri", krotriBrand, kyBrand)
+            // No suffix. This id is in the Play listing; changing it breaks every tester's update.
         }
         create("github") {
             dimension = "channel"
             applicationIdSuffix = ".github"
-            applyBrand("ky", kyBrand, krotriBrand)
         }
         create("fdroid") {
             dimension = "channel"
             applicationIdSuffix = ".fdroid"
-            applyBrand("ky", kyBrand, krotriBrand)
         }
     }
 
-    // play and github are the same build with two applicationIds; fdroid is the one that differs,
-    // because F-Droid refuses proprietary dependencies and so that flavor ships no Google code at
-    // all. `gms` is not a flavor name, so AGP does not pick it up on its own — everything that
-    // touches Firebase or Play Services lives there and is compiled into those two only.
+    // Only the Play channel includes Google Play Services / Firebase / ML Kit / Play Billing.
+    // Every non-Play channel (krotriGithub, krotriFdroid, kyFdroid) is Google-free and uses
+    // UnifiedPush + ZXing from src/fdroid.
     sourceSets {
         // Both `java` and `kotlin`: AGP's java.srcDir alone does not reach the Kotlin compiler for
         // a flavor source set, so the sources resolve for javac and are invisible to kotlinc —
         // which shows up as "Unresolved reference 'ChannelPush'" and nothing else.
-        listOf("play", "github").forEach { flavor ->
-            getByName(flavor).java.directories += "src/gms/java"
-            getByName(flavor).kotlin.directories += "src/gms/java"
-        }
+        getByName("play").java.directories += "src/gms/java"
+        getByName("play").kotlin.directories += "src/gms/java"
         getByName("play").manifest.srcFile("src/play/AndroidManifest.xml")
-        getByName("github").manifest.srcFile("src/gms/AndroidManifest.xml")
+
+        getByName("github").java.directories += "src/fdroid/java"
+        getByName("github").kotlin.directories += "src/fdroid/java"
+        getByName("github").manifest.srcFile("src/fdroid/AndroidManifest.xml")
     }
 
     signingConfigs {
@@ -388,29 +397,38 @@ android {
 
 }
 
+// Only krotriPlay, krotriGithub, krotriFdroid, and kyFdroid are valid; Ky ships only on F-Droid.
+androidComponents.beforeVariants { variantBuilder ->
+    val brand = variantBuilder.productFlavors.firstOrNull { it.first == "brand" }?.second
+    val channel = variantBuilder.productFlavors.firstOrNull { it.first == "channel" }?.second
+    if (brand == "ky" && channel != "fdroid") {
+        variantBuilder.enable = false
+    }
+}
+
 // The google-services plugin is applied to the whole module, but its work is per variant, and
-// fdroid must have none of it: F-Droid builds from source, app/google-services.json is gitignored,
-// so `processFdroidDebugGoogleServices` failed a clean checkout before one line of fdroid source
-// compiled. Disabled per variant rather than dropped from the plugins block — play and github must
-// still fail loudly on a missing file, because without it their FCM registration silently never works.
+// every non-Play variant (krotriGithub, krotriFdroid, kyFdroid) must be Google-free: app/google-services.json
+// is gitignored, and only krotriPlay carries Firebase. Disabled per non-Play variant rather than
+// dropped from the plugins block so krotriPlay still fails loudly on a missing google-services.json.
 val expectedGoogleServicesTaskNames = mutableListOf<String>()
 
 androidComponents.onVariants { variant ->
-    if (variant.flavorName != "fdroid") return@onVariants
+    val channel = variant.productFlavors.first { it.first == "channel" }.second
+    if (channel == "play") return@onVariants
     val taskName = "process${variant.name.replaceFirstChar { it.uppercase() }}GoogleServices"
     expectedGoogleServicesTaskNames += taskName
     tasks.matching { it.name == taskName }.configureEach { enabled = false }
 }
 
 // Same reasoning as the release-packaging gate below: a task this build disables by name is gone
-// the moment the plugin renames it, and a silently re-enabled Google config step on fdroid is
-// exactly what nobody would notice on a green build.
+// the moment the plugin renames it, and a silently re-enabled Google config step on a non-Play
+// variant is exactly what nobody would notice on a green build.
 afterEvaluate {
     val missing = expectedGoogleServicesTaskNames.filterNot { it in tasks.names }
     if (missing.isNotEmpty()) {
         throw GradleException(
-            "Expected google-services task(s) not found: $missing. The fdroid flavor disables them " +
-                "by name; if the plugin renamed them, fdroid is building Google configuration again.",
+            "Expected google-services task(s) not found: $missing. Non-Play variants disable them " +
+                "by name; if the plugin renamed them, a Google-free variant is building Google configuration again.",
         )
     }
 }
@@ -443,10 +461,10 @@ androidComponents.onVariants { variant ->
         // Resolved at configuration time and captured below as a plain Boolean. Referencing
         // `keystorePropertiesFile` from inside doFirst instead makes the action hold a reference to the
         // build script, which the configuration cache cannot serialize.
-        // fdroid is exempt: F-Droid builds it from source with no key, then checks the unsigned APK
-        // against release.yml's signed one, so refusing there failed F-Droid's build. The secrets
-        // check above still runs for it.
-        val signingMaterialPresent = signingMaterial != null || variant.flavorName == "fdroid"
+        // kyFdroid is exempt: main F-Droid builds it from source with no key, then checks the unsigned
+        // APK against release.yml's signed one, so refusing there failed F-Droid's build. The secrets
+        // check above still runs for it. krotriPlay, krotriGithub, and krotriFdroid are signed by us.
+        val signingMaterialPresent = signingMaterial != null || variant.flavorName == "kyFdroid"
         doFirst {
             if (!signingMaterialPresent) {
                 throw GradleException(
@@ -530,6 +548,15 @@ val runtimeMatchedClassNames = setOf(
 )
 
 androidComponents.onVariants { variant ->
+    val brand = variant.productFlavors.first { it.first == "brand" }.second
+    val channel = variant.productFlavors.first { it.first == "channel" }.second
+
+    // Keep main F-Droid (kyFdroid) on org.kysecurity.mail.fdroid and give Krotri's own F-Droid
+    // repo (krotriFdroid) a distinct applicationId so the two F-Droid repos never collide.
+    if (brand == "krotri" && channel == "fdroid") {
+        variant.applicationId.set("org.kysecurity.mail.krotri.fdroid")
+    }
+
     // Derived, not a literal per flavor: a hand-typed literal can drift from applicationId
     // without the build noticing, and DeviceContactAccount.ACCOUNT_TYPE computes exactly this
     // string from BuildConfig.APPLICATION_ID at runtime. See the resValue comment in defaultConfig.
@@ -538,10 +565,10 @@ androidComponents.onVariants { variant ->
         variant.applicationId.map { ResValue("$it.contacts") },
     )
 
-    val variantBrandTokens = if (variant.flavorName == "play") krotriBrandTokens else kyBrandTokens
+    val variantBrandTokens = if (brand == "krotri") krotriBrandTokens else kyBrandTokens
     val brandStrings = tasks.register<BrandStrings>("generate${variant.name.replaceFirstChar { it.uppercase() }}BrandStrings") {
         template.set(layout.projectDirectory.file("src/main/brand-strings.xml"))
-        tokens.set(variantBrandTokens + ("channel" to channelLabelSuffix.getValue(variant.flavorName.orEmpty())))
+        tokens.set(variantBrandTokens + ("channel" to channelLabelSuffix.getValue(channel)))
     }
     variant.sources.res?.addGeneratedSourceDirectory(brandStrings, BrandStrings::outputDir)
 
@@ -549,7 +576,7 @@ androidComponents.onVariants { variant ->
     // Resolved here, at configuration time, into a plain Set the task action captures — the
     // action must not reference `variant` or it cannot be serialized to the configuration cache.
     val allowed = allowedExportedComponents +
-        if (variant.flavorName == "fdroid") emptySet() else gmsExportedComponents
+        if (channel == "play") gmsExportedComponents else emptySet()
     val gate = tasks.register("checkExportedComponents${variant.name.replaceFirstChar { it.uppercase() }}") {
         description = "Fails if the merged manifest exports a component outside the allowlist."
         inputs.file(mergedManifest).withPropertyName("mergedManifest")
@@ -634,12 +661,13 @@ androidComponents.onVariants { variant ->
     }
 }
 
-// Declared once and extended into play and github, so the Google dependencies are named in one
-// place and fdroid provably cannot resolve them. A `configurations.all` exclude would not do:
-// that hides the artifact while leaving the flavor's compile path claiming it exists.
+// Google/Firebase dependencies extend ONLY into playImplementation so krotriGithub, krotriFdroid,
+// and kyFdroid provably cannot resolve them. Non-Play channels extend fossImplementation (ZXing).
 val gmsImplementation = configurations.create("gmsImplementation")
 configurations.named("playImplementation") { extendsFrom(gmsImplementation) }
-configurations.named("githubImplementation") { extendsFrom(gmsImplementation) }
+val fossImplementation = configurations.create("fossImplementation")
+configurations.named("githubImplementation") { extendsFrom(fossImplementation) }
+configurations.named("fdroidImplementation") { extendsFrom(fossImplementation) }
 
 // PairingChooserIsLegibleTest reads the manifest and the flavors' strings.xml at run time, and
 // neither is on the unit-test classpath — so Gradle saw no reason to re-run it when they changed
@@ -685,10 +713,10 @@ tasks.register("resolveInstrumentedDependencies") {
     configurations.matching { cfg ->
         cfg.isCanBeResolved && (
             cfg.name.contains("unified-test-platform") ||
-                cfg.name == "playDebugAndroidTestCompileClasspath" ||
-                cfg.name == "playDebugAndroidTestRuntimeClasspath" ||
-                cfg.name == "fdroidDebugAndroidTestCompileClasspath" ||
-                cfg.name == "fdroidDebugAndroidTestRuntimeClasspath"
+                cfg.name == "krotriPlayDebugAndroidTestCompileClasspath" ||
+                cfg.name == "krotriPlayDebugAndroidTestRuntimeClasspath" ||
+                cfg.name == "kyFdroidDebugAndroidTestCompileClasspath" ||
+                cfg.name == "kyFdroidDebugAndroidTestRuntimeClasspath"
             )
     }.configureEach {
         if (name.contains("unified-test-platform")) {
@@ -733,11 +761,8 @@ dependencies {
     }
     gmsImplementation(libs.play.services.code.scanner)
     "playImplementation"(libs.play.billing)
-    // The fdroid flavor's scanner. Behind the same QrScanner seam as the ML Kit one above.
-    // String notation: AGP creates the per-flavor configurations, and unlike
-    // gmsImplementation above (a configurations.creating val) they have no generated
-    // Kotlin accessor.
-    "fdroidImplementation"(libs.zxing.android.embedded)
+    // The non-Play channels' scanner (krotriGithub, krotriFdroid, kyFdroid). Behind the same QrScanner seam.
+    fossImplementation(libs.zxing.android.embedded)
     // QR *generation* for the "My QR Code" screen — play-services-code-scanner above only scans.
     implementation(libs.zxing.core)
     implementation(libs.rich.html.editor)
