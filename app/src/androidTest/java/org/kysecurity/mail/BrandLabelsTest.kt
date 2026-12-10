@@ -14,14 +14,14 @@ import org.junit.runner.RunWith
 class BrandLabelsTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val suffix = mapOf("play" to "", "github" to " (GitHub)", "fdroid" to " (F-Droid)").getValue(BuildConfig.FLAVOR)
+    private val suffix = mapOf("play" to "", "github" to " (GitHub)", "fdroid" to " (F-Droid)").getValue(BuildConfig.FLAVOR_channel)
 
     @Test
     fun applicationAndLauncherLabels() {
         val pm = context.packageManager
-        val isPlay = BuildConfig.FLAVOR == "play"
-        val expectedBrand = if (isPlay) "Krotri Mail" else "KyPost"
-        val expectedLauncher = if (isPlay) "Mail" else "KyPost"
+        val isKrotri = BuildConfig.FLAVOR_brand == "krotri"
+        val expectedBrand = if (isKrotri) "Krotri Mail" else "KyPost"
+        val expectedLauncher = if (isKrotri) "Mail" else "KyPost"
         assertEquals("$expectedBrand$suffix", context.applicationInfo.loadLabel(pm).toString())
         val launcher = pm.getActivityInfo(ComponentName(context, MainActivity::class.java), 0)
         assertEquals("$expectedLauncher$suffix", launcher.loadLabel(pm).toString())

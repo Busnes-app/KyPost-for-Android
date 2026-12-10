@@ -6,39 +6,39 @@ Commands and unlinked file paths below are relative to the repository root.
 
 ## Firebase setup
 
-Firebase is required for the `play` and `github` build variants only:
+Firebase is required for the `krotriPlay` build variant only:
 
-1. Register `org.kysecurity.mail` and/or `org.kysecurity.mail.github` in your Firebase project for the variants you intend to build.
-2. Download `google-services.json` with the matching client entries and place it at `app/google-services.json` (gitignored).
+1. Register `org.kysecurity.mail` in your Firebase project.
+2. Download `google-services.json` with the matching client entry and place it at `app/google-services.json` (gitignored).
 3. Enable FCM and configure the paired backend’s native push delivery.
 
-The `fdroid` variant contains no Google/Firebase code and disables its Google Services
-processing tasks. It needs neither a Firebase app entry nor `google-services.json`; its
-pull-based operation does not qualify FCM delivery. On Play/GitHub, a missing matching
-client fails `process<Variant>GoogleServices` rather than silently disabling push.
+Every non-Play variant (`krotriGithub`, `krotriFdroid`, `kyFdroid`) contains no Google/Firebase
+code and disables its Google Services processing tasks. They need neither a Firebase app entry nor
+`google-services.json`; they use UnifiedPush or pull. On `krotriPlay`, a missing matching client
+fails `processKrotriPlay*GoogleServices` rather than silently disabling push.
 
 ## Build and test
 
 Clone this repository, install Android SDK platform 36.1/build tools as required by the
 Gradle configuration, and set `ANDROID_HOME` or a gitignored `local.properties` SDK path.
-Use the checked-in wrapper; its daemon criteria select JDK 21. Play/GitHub builds also
+Use the checked-in wrapper; its daemon criteria select JDK 25. `krotriPlay` builds also
 need the matching Firebase configuration above. For a local build without Firebase:
 
 ```sh
-./gradlew assembleFdroidDebug
+./gradlew assembleKyFdroidDebug
 # With a disposable Android 12+ device connected and USB debugging enabled:
-./gradlew installFdroidDebug
+./gradlew installKyFdroidDebug
 ```
 
 These are development APKs, not signed distribution releases. Use a separate test install
-and keep existing release-channel data. The Play-specific checks below need Firebase.
+and keep existing release-channel data. The `krotriPlay` checks below need Firebase.
 
 ```sh
-./gradlew testPlayDebugUnitTest
+./gradlew testKrotriPlayDebugUnitTest
 ```
 
 ```sh
-./gradlew assemblePlayDebug
+./gradlew assembleKrotriPlayDebug
 ```
 
 Instrumented tests need a connected device or emulator, **with a secure lock screen set**. The Keystore-backed enrollment vault refuses to create a key without one by design, so on a bare emulator the vault suites fail as though the code were broken. CI sets a PIN first; see the `instrumented` job in `.github/workflows/ci.yml`.
@@ -46,7 +46,7 @@ Instrumented tests need a connected device or emulator, **with a secure lock scr
 The screen must also stay on and unlocked for the whole run: an Activity cannot reach RESUMED behind the keyguard. Every connected run registers the `KeyguardGuard` listener, which checks the keyguard before each test class and fails the run with its state if the keyguard is up. On a disposable emulator with CI's PIN 1234, `scripts/dev-keyguard-down.sh` unlocks it the way CI does. After that script has run (it installs the PIN helper the listener calls), pass `-Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234` to make the listener re-enter that PIN, keep the screen on and set a 30-minute screen timeout. Never pass it for your own phone.
 
 ```sh
-./gradlew connectedPlayDebugAndroidTest
+./gradlew connectedKrotriPlayDebugAndroidTest
 ```
 
 The opt-in `NativeMailboxRoundtripTest` requires a dedicated disposable emulator and
@@ -61,9 +61,10 @@ and live provider receipt remain separate checks.
 
 ### Release builds
 
-Use channel-specific tasks: `assembleGithubRelease`, `bundlePlayRelease`, or
-`assembleFdroidRelease`. Release packaging **fails without signing material** by design,
-except `fdroid`: F-Droid builds that flavor from source and signs the unsigned APK itself.
+Use variant-specific tasks: `bundleKrotriPlayRelease`, `assembleKrotriGithubRelease`,
+`assembleKrotriFdroidRelease`, or `assembleKyFdroidRelease`. Release packaging **fails without
+signing material** by design, except `kyFdroid`: main F-Droid builds that variant from source and
+signs the unsigned APK itself.
 Keep only the keystore path and alias in a gitignored `keystore.properties`:
 
 ```properties
@@ -83,13 +84,14 @@ for future updates. Debug keys and CI’s throwaway signer are not distribution 
 
 ### Channels
 
-KyPost for Android ships from three channels, and each is a separate app on your device:
+Four valid `brand` × `channel` variants ship as separate apps on your device:
 
-| Channel | Package | Signed by |
-| --- | --- | --- |
-| Google Play | `org.kysecurity.mail` | Google, under Play App Signing |
-| GitHub Releases | `org.kysecurity.mail.github` | our upload key |
-| F-Droid | `org.kysecurity.mail.fdroid` | our upload key: F-Droid rebuilds from source and publishes our APK only if its rebuild matches. Submission is in review. |
+| Variant | Brand | Channel | Package | Signed by |
+| --- | --- | --- | --- | --- |
+| `krotriPlay` | Krotri Mail | Google Play | `org.kysecurity.mail` | Google, under Play App Signing |
+| `krotriGithub` | Krotri Mail | GitHub Releases (Google-free) | `org.kysecurity.mail.github` | our upload key |
+| `krotriFdroid` | Krotri Mail | Krotri F-Droid repo (Google-free) | `org.kysecurity.mail.krotri.fdroid` | our upload key |
+| `kyFdroid` | KyPost | Main F-Droid repo (Google-free) | `org.kysecurity.mail.fdroid` | our upload key: F-Droid rebuilds from source and publishes our APK only if its rebuild matches |
 
 Android identifies an app by its package **and** its signature, so a build from one
 channel can never update a build from another. Distinct packages make that explicit

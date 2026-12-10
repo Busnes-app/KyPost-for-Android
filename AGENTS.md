@@ -9,36 +9,36 @@ component patterns.
 
 # Pairing paths
 
-- On Krotri (`play`) builds when unpaired, `PushPairingActivity` offers standalone browser sign-in with Krotri Account (`https://mail.krotri.app/api/auth/oidc/login`, no server address field, no other app required), manual pairing-code entry (`ManualPairingRouter` + `ReviewPairingClient` accepting `kypost://native-pair` links or 100+-bit `KR-` review codes routed exclusively to `https://id.demo.krotri.app/review/pair` and origin-locked to `https://mail.demo.krotri.app`), QR scan, and offline **Try demo** (`demo/DemoMode.kt` + `DemoMailSource`, in-memory Room DB, zero network or disk writes). Ky (`github`, `fdroid`) builds keep their existing sign-in flow unchanged.
-- Besides QR/deep link and the review-only password path, "Sign in with KyAuth" (`signon/`) pairs through KyAuth's `org.kysecurity.identity` account. The button shows only when `AuthenticatorPin.hasConfiguredAccount` sees exactly one such authenticator, from `org.kysecurity.authenticator`, with a pinned signing certificate AND at least one configured account in `AccountManager`. The flow reads `GET /api/auth/sso-config` (`issuerUrl`, `clientId`), requires the account's `server_url` to match `issuerUrl`, calls `AccountManager.getAuthToken(account, clientId, ...)` (KyAuth prompts and returns a short-lived ID token) and posts it to `POST /api/auth/native/signon`. The reply is the same `kypost://native-pair` deep link the password path gets, so everything after is the normal pairing pipeline. The token is never stored. KyAuth pins only `org.kysecurity.mail`, so the `github` and `fdroid` flavors are refused until pinned and hide the button.
+- On Krotri (`krotriPlay`, `krotriGithub`, `krotriFdroid`) builds when unpaired, `PushPairingActivity` offers standalone browser sign-in with Krotri Account (`https://mail.krotri.app/api/auth/oidc/login`, no server address field, no other app required), manual pairing-code entry (`ManualPairingRouter` + `ReviewPairingClient` accepting `kypost://native-pair` links or 100+-bit `KR-` review codes routed exclusively to `https://id.demo.krotri.app/review/pair` and origin-locked to `https://mail.demo.krotri.app`), QR scan, and offline **Try demo** (`demo/DemoMode.kt` + `DemoMailSource`, in-memory Room DB, zero network or disk writes). Ky (`kyFdroid`) builds keep their existing sign-in flow unchanged.
+- Besides QR/deep link and the review-only password path, "Sign in with KyAuth" (`signon/`) pairs through KyAuth's `org.kysecurity.identity` account. The button shows only when `AuthenticatorPin.hasConfiguredAccount` sees exactly one such authenticator, from `org.kysecurity.authenticator`, with a pinned signing certificate AND at least one configured account in `AccountManager`. The flow reads `GET /api/auth/sso-config` (`issuerUrl`, `clientId`), requires the account's `server_url` to match `issuerUrl`, calls `AccountManager.getAuthToken(account, clientId, ...)` (KyAuth prompts and returns a short-lived ID token) and posts it to `POST /api/auth/native/signon`. The reply is the same `kypost://native-pair` deep link the password path gets, so everything after is the normal pairing pipeline. The token is never stored. KyAuth pins only `org.kysecurity.mail`, so the non-Play variants are refused until pinned and hide the button.
 
 # Distribution channels
 
-Three product flavors on the `channel` dimension, in `app/build.gradle.kts`:
+Two product flavor dimensions (`brand`: `krotri`/`ky` × `channel`: `play`/`github`/`fdroid`) in `app/build.gradle.kts`, filtered by `androidComponents.beforeVariants` to four valid variants (`kyPlay` and `kyGithub` are disabled):
 
-| Flavor | `applicationId` | Ships as |
-| --- | --- | --- |
-| `play` | `org.kysecurity.mail` | Play bundle, `bundlePlayRelease` |
-| `github` | `org.kysecurity.mail.github` | sideload APK, `assembleGithubRelease` |
-| `fdroid` | `org.kysecurity.mail.fdroid` | signed APK, `assembleFdroidRelease`; F-Droid rebuilds it from source and publishes ours only if the bytes match |
+| Variant | Brand | `applicationId` | Push / QR | Ships as |
+| --- | --- | --- | --- | --- |
+| `krotriPlay` | Krotri Mail | `org.kysecurity.mail` | FCM + ML Kit + Play Billing | Play bundle, `bundleKrotriPlayRelease` |
+| `krotriGithub` | Krotri Mail | `org.kysecurity.mail.github` | UnifiedPush + ZXing (Google-free) | sideload APK, `assembleKrotriGithubRelease` |
+| `krotriFdroid` | Krotri Mail | `org.kysecurity.mail.krotri.fdroid` | UnifiedPush + ZXing (Google-free) | Krotri F-Droid repo APK, `assembleKrotriFdroidRelease` |
+| `kyFdroid` | KyPost | `org.kysecurity.mail.fdroid` | UnifiedPush + ZXing (Google-free) | main F-Droid APK, `assembleKyFdroidRelease` (reproducible build) |
 
-`play` must keep `org.kysecurity.mail`; it is the id in the Play listing, and Play App
-Signing is scoped to it. `play` is the default variant because it sets `isDefault = true`
+`krotriPlay` must keep `org.kysecurity.mail`; it is the id in the Play listing, and Play App
+Signing is scoped to it. `krotriPlay` is the default variant because both `krotri` and `play` set `isDefault = true`
 in `productFlavors` — declaration order does **not** determine this. Without it, AGP picks
-alphabetically, so `fdroid` would win and bare `./gradlew lint` (and CI's `lint`) would
-analyse `fdroidDebug` instead of `play`.
+alphabetically and bare `./gradlew lint` would analyse another variant instead of `krotriPlayDebug`.
 
-`namespace` stays `org.kysecurity.mail` on every flavor — Kotlin packages, `BuildConfig`
-and manifest class names are flavor-independent, and `allowedExportedComponents` in
-`app/build.gradle.kts` lists them by their fixed names.
+`namespace` stays `org.kysecurity.mail` on every variant — Kotlin packages, `BuildConfig`
+and manifest class names are variant-independent, and `allowedExportedComponents` in
+`app/build.gradle.kts` lists them by their fixed names (only `krotriPlay` adds `gmsExportedComponents`).
 
 Anything that identifies this app to the *device* must derive from `applicationId`, or
-the three installs collide. Today that is the two provider authorities (already
+the installs collide. Today that is the two provider authorities (already
 `${applicationId}`-interpolated in the manifest) and the contacts `accountType` (the
 `contact_account_type` resValue, mirrored by `DeviceContactAccount.ACCOUNT_TYPE`).
 Adding another such identifier means adding it to that list.
 
-Variant-named Gradle tasks: use `…PlayDebug`, not `…Debug`.
+Variant-named Gradle tasks: use `…KrotriPlayDebug`, `…KrotriGithubDebug`, `…KrotriFdroidDebug`, `…KyFdroidDebug`.
 
 # Ponytail, lazy senior dev mode
 

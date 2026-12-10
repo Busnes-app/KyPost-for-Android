@@ -123,15 +123,11 @@ jobs:
             echo "GOOGLE_SERVICES_JSON holds the CI placeholder project; push would not work." >&2
             exit 1
           fi
-          # One client per flavor. The google-services plugin fails any variant whose
-          # applicationId it cannot find, so a secret that is missing one silently means that
-          # channel's release never builds -- discovered at tag time, which is the worst moment.
-          for pkg in org.kysecurity.mail org.kysecurity.mail.github org.kysecurity.mail.fdroid; do
-            if ! grep -q "\"package_name\": *\"${pkg}\"" app/google-services.json; then
-              echo "GOOGLE_SERVICES_JSON does not name package ${pkg}." >&2
-              exit 1
-            fi
-          done
+          # Only krotriPlay (org.kysecurity.mail) uses Firebase; all other variants are Google-free.
+          if ! grep -q '"package_name": *"org.kysecurity.mail"' app/google-services.json; then
+            echo "GOOGLE_SERVICES_JSON does not name package org.kysecurity.mail." >&2
+            exit 1
+          fi
 
       - name: release signing material
         env:
@@ -161,13 +157,15 @@ jobs:
       - name: assemble release
         run: |
           set -euo pipefail
-          # play: the bundle is the Play upload artifact, and Play is the only channel that takes
-          # one. fdroid: full-ABI, because F-Droid rebuilds it from source without the flag and
-          # publishes this signed APK only if its rebuild matches (reproducible build).
-          ./gradlew checkSigningSecretsAreNotInTheTree :app:bundlePlayRelease :app:assembleFdroidRelease
-          # github only, arm-only: this is the sideload APK. The Play bundle above must NOT carry
-          # the flag, so Play keeps every ABI and x86_64 Chromebooks still get served.
-          ./gradlew -PkypostArmOnlyApk :app:assembleGithubRelease
+          # krotriPlay: Play App Bundle (full ABI). krotriFdroid and kyFdroid: full-ABI APKs
+          # (main F-Droid rebuilds kyFdroid from source without the flag for reproducible builds).
+          ./gradlew checkSigningSecretsAreNotInTheTree \
+            :app:bundleKrotriPlayRelease \
+            :app:assembleKrotriFdroidRelease \
+            :app:assembleKyFdroidRelease
+          # krotriGithub only, arm-only: the GitHub sideload APK. The Play bundle above must NOT
+          # carry the flag, so Play keeps every ABI and x86_64 Chromebooks still get served.
+          ./gradlew -PkypostArmOnlyApk :app:assembleKrotriGithubRelease
 
       - name: dependency verification metadata is unchanged
         run: git diff --exit-code -- gradle/verification-metadata.xml
@@ -186,18 +184,18 @@ jobs:
           GATED_VERSION_CODE: ${{ steps.gate.outputs.version_code }}
         run: |
           set -euo pipefail
-          for flavor in github fdroid; do
-            metadata=app/build/outputs/apk/${flavor}/release/output-metadata.json
+          for variant in krotriGithub krotriFdroid kyFdroid; do
+            metadata=app/build/outputs/apk/${variant}/release/output-metadata.json
             version_name=$(jq -r '.elements[0].versionName' "$metadata")
             version_code=$(jq -r '.elements[0].versionCode' "$metadata")
-            echo "${flavor}: tag=${TAG} versionName=${version_name} versionCode=${version_code}"
+            echo "${variant}: tag=${TAG} versionName=${version_name} versionCode=${version_code}"
             if [ "${TAG#v}" != "${version_name}" ]; then
               echo "Tag ${TAG} does not match versionName ${version_name} in app/build.gradle.kts." >&2
               exit 1
             fi
             # The gate parsed the source; this proves the APK carries what it checked.
             if [ "${version_code}" != "${GATED_VERSION_CODE}" ]; then
-              echo "${flavor} APK versionCode ${version_code} is not the gated ${GATED_VERSION_CODE}." >&2
+              echo "${variant} APK versionCode ${version_code} is not the gated ${GATED_VERSION_CODE}." >&2
               exit 1
             fi
           done
@@ -221,8 +219,12 @@ jobs:
             exit 1
           fi
 
-          for flavor in github fdroid; do
-            apk=app/build/outputs/apk/${flavor}/release/app-${flavor}-release.apk
+          for entry in \
+            krotriGithub:app-krotri-github-release.apk \
+            krotriFdroid:app-krotri-fdroid-release.apk \
+            kyFdroid:app-ky-fdroid-release.apk; do
+            variant=${entry%%:*}
+            apk=app/build/outputs/apk/${variant}/release/${entry#*:}
 
             # The signature is valid at all — separate from, and prior to, asking whose it is.
             "$apksigner" verify "$apk"
@@ -239,10 +241,10 @@ jobs:
               exit 1
             fi
             if [ "$actual" != "$expected" ]; then
-              echo "${flavor} APK is signed by ${actual}, expected ${expected}. Refusing to publish." >&2
+              echo "${variant} APK is signed by ${actual}, expected ${expected}. Refusing to publish." >&2
               exit 1
             fi
-            echo "${flavor} signer verified: ${actual}"
+            echo "${variant} signer verified: ${actual}"
           done
 
       - name: name the artifact
@@ -250,23 +252,29 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/github/release/app-github-release.apk "${RUNNER_TEMP}/kypost-${TAG}.apk"
+          cp app/build/outputs/apk/krotriGithub/release/app-krotri-github-release.apk "${RUNNER_TEMP}/kypost-${TAG}.apk"
           sha256sum "${RUNNER_TEMP}/kypost-${TAG}.apk" \
             | sed "s|${RUNNER_TEMP}/||" > "${RUNNER_TEMP}/kypost-${TAG}.apk.sha256"
 
-          # The fdroid metadata's Binaries: URL names this file; renaming it breaks F-Droid updates.
-          cp app/build/outputs/apk/fdroid/release/app-fdroid-release.apk "${RUNNER_TEMP}/kypost-fdroid-${TAG}.apk"
+          # Krotri's own F-Droid repo APK (signed by our existing release key).
+          # TODO: wire publication into Krotri's own F-Droid repo once its repo upload secret/job is provisioned (never create signing keys here).
+          cp app/build/outputs/apk/krotriFdroid/release/app-krotri-fdroid-release.apk "${RUNNER_TEMP}/krotri-fdroid-${TAG}.apk"
+          sha256sum "${RUNNER_TEMP}/krotri-fdroid-${TAG}.apk" \
+            | sed "s|${RUNNER_TEMP}/||" > "${RUNNER_TEMP}/krotri-fdroid-${TAG}.apk.sha256"
+
+          # Main F-Droid metadata's Binaries: URL names this file; renaming it breaks F-Droid updates.
+          cp app/build/outputs/apk/kyFdroid/release/app-ky-fdroid-release.apk "${RUNNER_TEMP}/kypost-fdroid-${TAG}.apk"
           sha256sum "${RUNNER_TEMP}/kypost-fdroid-${TAG}.apk" \
             | sed "s|${RUNNER_TEMP}/||" > "${RUNNER_TEMP}/kypost-fdroid-${TAG}.apk.sha256"
 
           # App Bundle for Google Play
-          cp app/build/outputs/bundle/playRelease/app-play-release.aab "${RUNNER_TEMP}/kypost-${TAG}.aab"
+          cp app/build/outputs/bundle/krotriPlayRelease/app-krotri-play-release.aab "${RUNNER_TEMP}/kypost-${TAG}.aab"
           sha256sum "${RUNNER_TEMP}/kypost-${TAG}.aab" \
             | sed "s|${RUNNER_TEMP}/||" > "${RUNNER_TEMP}/kypost-${TAG}.aab.sha256"
 
       # SLSA build provenance for every file the release publishes, signed keylessly through
       # GitHub's Sigstore integration: no key to hold, the signer is this workflow at this tag.
-      # One attestation, four subjects. The bundle is also attached to the Release, because a
+      # One attestation, six subjects. The bundle is also attached to the Release, because a
       # copy only in the attestations API is invisible to anyone checking the Releases page.
       - name: attest build provenance
         id: attest
@@ -275,6 +283,8 @@ jobs:
           subject-path: |
             ${{ runner.temp }}/kypost-${{ github.ref_name }}.apk
             ${{ runner.temp }}/kypost-${{ github.ref_name }}.apk.sha256
+            ${{ runner.temp }}/krotri-fdroid-${{ github.ref_name }}.apk
+            ${{ runner.temp }}/krotri-fdroid-${{ github.ref_name }}.apk.sha256
             ${{ runner.temp }}/kypost-fdroid-${{ github.ref_name }}.apk
             ${{ runner.temp }}/kypost-fdroid-${{ github.ref_name }}.apk.sha256
 
@@ -289,34 +299,37 @@ jobs:
           set -euo pipefail
           cp "${BUNDLE}" "${RUNNER_TEMP}/kypost-${TAG}.intoto.jsonl"
           for file in "kypost-${TAG}.apk" "kypost-${TAG}.apk.sha256" \
+                      "krotri-fdroid-${TAG}.apk" "krotri-fdroid-${TAG}.apk.sha256" \
                       "kypost-fdroid-${TAG}.apk" "kypost-fdroid-${TAG}.apk.sha256"; do
             gh attestation verify "${RUNNER_TEMP}/${file}" --repo "${GITHUB_REPOSITORY}" \
               --bundle "${RUNNER_TEMP}/kypost-${TAG}.intoto.jsonl"
           done
 
-      # R8's mapping files, one per published flavor, kept as a workflow artifact rather than
+      # R8's mapping files, one per published variant, kept as a workflow artifact rather than
       # attached to the Release. Without them crash reports from this build are unreadable;
       # published alongside the APK they also hand an analyst a full symbol table for a
       # security-sensitive binary. Retained long enough to outlive the release they belong to.
       #
       # Checked explicitly before uploading: if-no-files-found: error only fires when NO path
-      # matches, so losing one flavor's mapping would otherwise upload the rest silently and
+      # matches, so losing one variant's mapping would otherwise upload the rest silently and
       # nothing would say a mapping file went missing.
       - name: every R8 mapping file exists
         run: |
           set -euo pipefail
-          test -f app/build/outputs/mapping/playRelease/mapping.txt
-          test -f app/build/outputs/mapping/githubRelease/mapping.txt
-          test -f app/build/outputs/mapping/fdroidRelease/mapping.txt
+          test -f app/build/outputs/mapping/krotriPlayRelease/mapping.txt
+          test -f app/build/outputs/mapping/krotriGithubRelease/mapping.txt
+          test -f app/build/outputs/mapping/krotriFdroidRelease/mapping.txt
+          test -f app/build/outputs/mapping/kyFdroidRelease/mapping.txt
 
       - name: retain the R8 mapping
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mapping-${{ github.ref_name }}
           path: |
-            app/build/outputs/mapping/playRelease/mapping.txt
-            app/build/outputs/mapping/githubRelease/mapping.txt
-            app/build/outputs/mapping/fdroidRelease/mapping.txt
+            app/build/outputs/mapping/krotriPlayRelease/mapping.txt
+            app/build/outputs/mapping/krotriGithubRelease/mapping.txt
+            app/build/outputs/mapping/krotriFdroidRelease/mapping.txt
+            app/build/outputs/mapping/kyFdroidRelease/mapping.txt
           retention-days: 90
           if-no-files-found: error
 
@@ -349,6 +362,8 @@ jobs:
           assets=(
             "${RUNNER_TEMP}/kypost-${TAG}.apk" \
             "${RUNNER_TEMP}/kypost-${TAG}.apk.sha256" \
+            "${RUNNER_TEMP}/krotri-fdroid-${TAG}.apk" \
+            "${RUNNER_TEMP}/krotri-fdroid-${TAG}.apk.sha256" \
             "${RUNNER_TEMP}/kypost-fdroid-${TAG}.apk" \
             "${RUNNER_TEMP}/kypost-fdroid-${TAG}.apk.sha256" \
             "${RUNNER_TEMP}/kypost-${TAG}.intoto.jsonl"
@@ -398,6 +413,6 @@ jobs:
           serviceAccountJsonPlainText: ${{ env.PLAY_JSON }}
           packageName: org.kysecurity.mail
           releaseFiles: kypost-${{ github.ref_name }}.aab
-          mappingFile: mapping/playRelease/mapping.txt
+          mappingFile: mapping/krotriPlayRelease/mapping.txt
           tracks: internal
           status: completed

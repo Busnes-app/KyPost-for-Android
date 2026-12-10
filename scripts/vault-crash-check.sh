@@ -79,7 +79,7 @@ cycle() {
   phase "$2"
 }
 
-./gradlew -q :app:installPlayDebug :app:installPlayDebugAndroidTest
+./gradlew -q :app:installKrotriPlayDebug :app:installKrotriPlayDebugAndroidTest
 # A clean reboot makes the installs themselves durable: the package manager persists its
 # settings on a delay that sync-and-wait does not reliably cover, and a crash that loses the
 # test APK reports INSTRUMENTATION_FAILED instead of testing the vault.

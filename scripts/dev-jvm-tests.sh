@@ -10,7 +10,7 @@ if [ "${#args[@]}" -eq 0 ]; then
         --tests '*EnrollmentCeremony*' --tests '*KeyringImportTest*' --tests '*KeyringSessionTest*'
         --tests '*ClientEncryptedSenderTest*' --tests '*RelayMailSourceTest*' --tests '*DeviceEnvelopeTest*')
 fi
-timeout 900 ./gradlew -q :app:testPlayDebugUnitTest "${args[@]}" > /tmp/dev-jvm-tests.log 2>&1
+timeout 900 ./gradlew -q :app:testKrotriPlayDebugUnitTest "${args[@]}" > /tmp/dev-jvm-tests.log 2>&1
 status=$?
 grep -E '^e: |FAILED|tests completed|BUILD|Exception|expected|Assertion' /tmp/dev-jvm-tests.log | head -40
 echo "gradle exit=$status"

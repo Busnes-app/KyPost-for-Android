@@ -88,7 +88,7 @@ class SettingsActivity : LockedActivity() {
             }
         }
         findViewById<View>(R.id.settingsSupport).setOnClickListener {
-            val supportUrl = supportUrlForFlavor(BuildConfig.FLAVOR)
+            val supportUrl = supportUrlForFlavor(BuildConfig.FLAVOR_channel)
             if (supportUrl == null) {
                 startActivity(Intent().setClassName(this, "$packageName.TipActivity"))
             } else {
