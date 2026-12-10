@@ -17,6 +17,7 @@
 
 [versions]
 agp = "9.5.3"
+# CodeQL java-kotlin currently supports Kotlin < 2.4.30; hold 2.5+ until CodeQL adds support.
 kotlin = "2.4.21"
 coreKtx = "1.18.0"
 activityKtx = "1.13.0"
@@ -71,12 +72,12 @@ securityCrypto = "1.1.0"
 #
 # The 1.2.0-alpha line buys AndroidX Credential Manager interop we do not use. Revisit only if a
 # defect above stops being workable-around, or if a stable 1.2.0 ships.
-biometric = "1.1.0"
+biometric = "1.4.0"
 workRuntime = "2.12.0"
 lifecycleProcess = "2.11.0"
 room = "2.8.5"
-sqlcipher = "4.20.0"
-ksp = "2.3.14"
+sqlcipher = "4.21.0"
+ksp = "2.3.15"
 bouncyCastlePgp = "1.87"
 # GHSA-65r4-943x-97jj (CVE-2026-75140, XmlTreeBuilder memory exhaustion) affects < 1.23.2.
 # 1.23.2 and later parse `</p>` inside <svg> as browsers do. That left QuotedHtmlSanitizer

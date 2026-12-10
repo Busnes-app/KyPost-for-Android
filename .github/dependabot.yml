@@ -22,6 +22,9 @@ updates:
         versions: [">=1.19.0"]
       - dependency-name: "com.squareup.okhttp3:okhttp"
         versions: [">=5.5.0"]
+      # CodeQL java-kotlin extractor currently supports Kotlin < 2.4.30.
+      - dependency-name: "org.jetbrains.kotlin*"
+        versions: [">=2.4.30"]
       # Breaks Run4SanitizerMxssProbeTest; a later release may fix it.
       - dependency-name: "org.jsoup:jsoup"
         versions: ["1.23.2"]
