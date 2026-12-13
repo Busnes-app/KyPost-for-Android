@@ -99,8 +99,7 @@ Owned by someone else, so not claimed here:
 - The mail server, KyPost-Server and anything they negotiate with other mail servers.
 - Android itself: the Conscrypt/BoringSSL TLS stack (for example which TLS 1.2 handshake
   signature algorithms and groups it offers), the system trust store, Keystore and StrongBox.
-- Google Play services: FCM transport, the QR code scanner module, and Play Billing in the
-  `play` build's tip screen.
+- Google Play services for FCM transport in the Play build.
 - The UnifiedPush distributor app and its connector library's RFC 8291 decryption.
 - The Android System WebView, including remote images a user chooses to load into a message
   (sender-chosen hosts, no credentials) and webmail opened in a browser.

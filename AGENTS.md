@@ -18,7 +18,7 @@ Two product flavor dimensions (`brand`: `krotri`/`ky` × `channel`: `play`/`gith
 
 | Variant | Brand | `applicationId` | Push / QR | Ships as |
 | --- | --- | --- | --- | --- |
-| `krotriPlay` | Krotri Mail | `org.kysecurity.mail` | FCM + ML Kit + Play Billing | Play bundle, `bundleKrotriPlayRelease` |
+| `krotriPlay` | Krotri Mail | `org.kysecurity.mail` | FCM + ZXing | Play bundle, `bundleKrotriPlayRelease` |
 | `krotriGithub` | Krotri Mail | `org.kysecurity.mail.github` | UnifiedPush + ZXing (Google-free) | sideload APK, `assembleKrotriGithubRelease` |
 | `krotriFdroid` | Krotri Mail | `org.kysecurity.mail.krotri.fdroid` | UnifiedPush + ZXing (Google-free) | Krotri F-Droid repo APK, `assembleKrotriFdroidRelease` |
 | `kyFdroid` | KyPost | `org.kysecurity.mail.fdroid` | UnifiedPush + ZXing (Google-free) | main F-Droid APK, `assembleKyFdroidRelease` (reproducible build) |

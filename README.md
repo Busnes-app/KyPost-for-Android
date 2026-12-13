@@ -42,7 +42,7 @@ channel/package is a separate install and requires pairing again. See [Channels]
 The Google/Firebase dependency details below apply to the Play (`krotriPlay`) variant only. `krotriGithub`, `krotriFdroid`, and `kyFdroid` omit those libraries; all variants still send pairing credentials to the chosen server.
 
 - The app does not use the Android advertising ID (AAID). No source file calls `AdvertisingIdClient`, and no merged manifest declares `com.google.android.gms.permission.AD_ID`.
-- No advertising or attribution library is in the dependency graph. The resolved Google Play services artifacts are `play-services-base`, `-basement`, `-cloud-messaging`, `-code-scanner`, `-stats`, and `-tasks`. Neither `play-services-ads-identifier` nor `play-services-appset` is present.
+- No advertising or attribution library is in the dependency graph. The resolved Google Play services artifacts are `play-services-base`, `-basement`, `-cloud-messaging`, `-stats`, and `-tasks`. Neither `play-services-ads-identifier` nor `play-services-appset` is present.
 - Firebase Analytics is not included. The build pulls `firebase-messaging`, `firebase-installations`, and their support artifacts. FCM identifies the device with the Firebase installation id, not with an advertising id.
 - The device identifiers the app does hold are the FCM token and the pairing material described in [Push notification pairing](docs/CONNECTIONS.md#push-notification-pairing). Both go only to the paired KyPost relay.
 

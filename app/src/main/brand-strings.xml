@@ -22,9 +22,6 @@
     <string name="settings_contact_sync_off_body">Off. Tap to send this phone\'s contacts to your {kypost} server</string>
     <string name="settings_contact_sync_revoke_message">{kypost} stops syncing this phone\'s contacts with %1$s and removes the {kypost} contacts it added to this phone\'s address book. Contacts already on your server stay there until you delete them.</string>
     <string name="settings_support">Support {kypost}</string>
-    <string name="tip_title">Support {kypost}</string>
-    <string name="tip_intro">If {kypost} helps you, you can leave a one-time tip or subscribe. Tipping is optional and does not unlock any features.</string>
-    <string name="tip_thanks">Thank you for supporting {kypost}!</string>
     <string name="email_link_blocked_scheme">This link uses a scheme {kypost} won\'t open from an email.</string>
     <string name="email_phishing_warning">This message impersonates {kypost}. Links to {kypost} app addresses have been blocked. {kypost} will never ask you to confirm a pairing request by email — never approve one you did not start yourself, on this device.</string>
     <string name="rsvp_mail_reason_off">{kycalendar} is not in use for this mailbox</string>

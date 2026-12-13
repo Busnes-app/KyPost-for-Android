@@ -263,27 +263,24 @@ jobs:
             echo "${variant}: 0 proprietary Google classes (krotriPlay control: $control)"
           done
 
-      # Only krotriPlay scans with ML Kit (in Play Services, needing no CAMERA permission); every
-      # Google-free variant (krotriGithub, krotriFdroid, kyFdroid) scans in-process with ZXing and
-      # must request CAMERA.
-      - name: only non-Play builds ask for CAMERA
+      - name: Verify QR scanning and absence of Play Billing in every release
         run: |
           set -euo pipefail
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
-          test -n "$aapt" || { echo "No aapt2 found." >&2; exit 1; }
-          play_apk=$(find app/build/outputs/apk/krotriPlay/release -name '*.apk' | head -1)
-          test -n "$play_apk" || { echo "No krotriPlay release APK." >&2; exit 1; }
-          if "$aapt" dump permissions "$play_apk" | grep -q 'android.permission.CAMERA'; then
-            echo "The krotriPlay APK requests CAMERA. It scans with ML Kit and must not need it." >&2
-            exit 1
-          fi
-          for variant in krotriGithub krotriFdroid kyFdroid; do
-            apk=$(find "app/build/outputs/apk/$variant/release" -name '*.apk' | head -1)
-            test -n "$apk" || { echo "No $variant release APK." >&2; exit 1; }
-            "$aapt" dump permissions "$apk" | grep -q 'android.permission.CAMERA' || {
-              echo "The $variant APK does not request CAMERA, so its ZXing scanner cannot work." >&2
+          for variant in krotriPlay krotriGithub krotriFdroid kyFdroid; do
+            apk=$(find "app/build/outputs/apk/$variant/release" -name '*.apk' -print -quit)
+            mapping="app/build/outputs/mapping/${variant}Release/mapping.txt"
+            grep -Fq 'com.journeyapps.barcodescanner.' "$mapping"
+            if grep -E '^com\.(google\.mlkit|android\.billingclient)\.' "$mapping"; then
+              echo "Unexpected scanner or billing code in $variant" >&2
               exit 1
-            }
+            fi
+            permissions=$("$aapt" dump permissions "$apk")
+            grep -Fq 'android.permission.CAMERA' <<<"$permissions"
+            if grep -Fq 'com.android.vending.BILLING' <<<"$permissions"; then
+              echo "Unexpected billing permission in $variant" >&2
+              exit 1
+            fi
           done
 
       - name: dependency verification metadata is unchanged

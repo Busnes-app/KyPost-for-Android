@@ -134,7 +134,7 @@ class PushPairingActivity : LockedActivity() {
         btnReconnectServer.setOnClickListener { confirmAndReconnect() }
         btnAccountSignIn.setOnClickListener { openHostedAccountSignIn() }
         btnEnterCode.setOnClickListener { showEnterCodeDialog() }
-        btnScanQr.setOnClickListener { scanQr() }
+        btnScanQr.setOnClickListener { ChannelQrScanner.confirm(this, ::scanQr) }
         btnCancelApproval.setOnClickListener { viewModel.cancelApproval() }
         btnPasswordPairing.setOnClickListener { startActivity(Intent(this, PasswordPairingActivity::class.java)) }
         btnKyIdentitySignOn.setOnClickListener { startActivity(Intent(this, KyIdentitySignOnActivity::class.java)) }

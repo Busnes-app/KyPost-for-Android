@@ -10,8 +10,10 @@ Owns production Android app code and resources.
 
 # Local Contracts
 
-- Portrait hardware is optional in the shared manifest: the GMS scanner's portrait-only delegate
-  must not filter out devices in Google Play.
+- Every QR entry point shows the shared QR camera notice before launching ZXing,
+  including when permission is already granted. Only Continue may open the scanner.
+  Cancel and Back leave the camera closed. Keep manual entry independent of camera access.
+- Camera, autofocus and portrait hardware remain optional across all channels.
 - Fonts are bundled `.ttf` files in `res/font` (Space Grotesk, IBM Plex Mono; Regular only,
   copied from the repo's `fonts/`). Never a downloadable (provider) font: while a GMS font
   query is open, a GMS restart (a module update) makes Android kill our process, composer
@@ -1358,11 +1360,11 @@ baked into `ic_launcher_foreground` so the badge edge disappears and the launche
 charcoal field behind the envelope — a cream background left a ring inside the launcher's
 mask, since the foreground is a 64dp badge on a transparent 108dp canvas. Changing it is
 launcher-only: the two adaptive-icon XMLs are its only referents, and the in-app artwork
-(`applyKyPostTopBar`, `activity_tip.xml`) draws `ic_launcher_foreground` directly. At
+(`applyKyPostTopBar`) draws `ic_launcher_foreground` directly. At
 `minSdk 31` those XMLs in `mipmap-anydpi` resolve ahead of the per-density
 `ic_launcher*.webp`, which still carry the older cream-ringed composite.
 
-The `krotri` brand (`krotriPlay`, `krotriGithub`, `krotriFdroid`) overrides the launcher icons in `app/src/krotri/res/` with the Krotri Mail Heather adaptive/monochrome/mipmap set from the Krotri brand kit (`#5b4482` background), and stores the Play 512 px icon and 1024×500 feature graphic under `store/play/en-US/images/`. That set includes `ic_launcher_foreground.png` at every density (`mipmap-mdpi` to `mipmap-xxxhdpi`), the only densities `app/src/main/res/` defines it at, so in Krotri builds the adaptive icons' `@mipmap/ic_launcher_foreground` resolves to the Krotri foreground and the Ky charcoal badge described above never appears. The in-app artwork that draws `ic_launcher_foreground` directly (`applyKyPostTopBar`, `activity_tip.xml`) shows the Krotri foreground in Krotri builds too. Keep the `app/src/krotri/res/` set complete: a density missing from `app/src/krotri/res/` falls back to the Ky badge on that density.
+The `krotri` brand (`krotriPlay`, `krotriGithub`, `krotriFdroid`) overrides the launcher icons in `app/src/krotri/res/` with the Krotri Mail Heather adaptive/monochrome/mipmap set from the Krotri brand kit (`#5b4482` background), and stores the Play 512 px icon and 1024×500 feature graphic under `store/play/en-US/images/`. That set includes `ic_launcher_foreground.png` at every density (`mipmap-mdpi` to `mipmap-xxxhdpi`), the only densities `app/src/main/res/` defines it at, so in Krotri builds the adaptive icons' `@mipmap/ic_launcher_foreground` resolves to the Krotri foreground and the Ky charcoal badge described above never appears. The in-app artwork that draws `ic_launcher_foreground` directly (`applyKyPostTopBar`) shows the Krotri foreground in Krotri builds too. Keep the `app/src/krotri/res/` set complete: a density missing from `app/src/krotri/res/` falls back to the Ky badge on that density.
 
 ## Spec A reader qualification
 

@@ -55,16 +55,6 @@
     <string name="settings_contact_sync_revoke_title">Stop sending contacts?</string>
     <string name="settings_contact_sync_revoke_positive">Turn off</string>
     <string name="settings_support_body">Leave a tip or subscribe to support development</string>
-    <string name="tip_loading">Loading tip options…</string>
-    <string name="tip_button">Leave a tip %1$s</string>
-    <string name="tip_button_monthly">%1$s monthly</string>
-    <string name="tip_plan_take_five">Take 5</string>
-    <string name="tip_plan_none_the_richer">None the Richer</string>
-    <string name="tip_options_label">Choose a contribution</string>
-    <string name="tip_unavailable">Tips are unavailable right now. Please try again later.</string>
-    <string name="tip_pending">Your tip is pending.</string>
-    <string name="tip_subscription_active">Monthly support is active. Thank you!</string>
-    <string name="tip_subscription_manage">Manage or cancel subscription</string>
     <string name="lock_disabled_open_security">Turn on Require Unlock to Open in Security settings first.</string>
 
     <string name="email_title">Email</string>
@@ -921,4 +911,7 @@
     <string name="demo_try">Try demo</string>
     <string name="demo_exit">Exit demo</string>
     <string name="demo_banner_body">Sample mail and contacts on this device. Nothing is sent or saved.</string>
+    <string name="qr_camera_title">Scan a QR code?</string>
+    <string name="qr_camera_notice">The scanner uses your camera to read QR codes on this device. Camera images are never saved or sent. Only scan codes from sources you trust.</string>
+    <string name="qr_camera_continue">Continue</string>
 </resources>

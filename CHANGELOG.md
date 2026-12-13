@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- All builds now use ZXing for pairing and OpenPGP key scans. Play users will
+  see a camera permission request after confirming the QR notice.
+- The Play build no longer offers tips or subscriptions. Removing the purchase
+  screen does not cancel an existing subscription. Manage it in Google Play
+  under **Payments & subscriptions → Subscriptions**.
+
 - Bundle the Space Grotesk and IBM Plex Mono fonts in the app instead of downloading them
   through Google Play services. While a font download was open, a Play services update could
   make Android close the app, even mid-compose. F-Droid and other devices without

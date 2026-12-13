@@ -263,12 +263,10 @@ scope are in [docs/STRONG-CRYPTO.md](docs/STRONG-CRYPTO.md).
 
 Stated rather than left to be discovered:
 
-- **Pairing QR scanning uses Google Play Services** (`play-services-code-scanner`). The
-  scanner UI and the module that backs it are Google's, downloaded on demand, and the
-  pairing QR passes through them. This is inconsistent with the rest of the app's posture
-  — the manifest carries no `<queries>` block specifically so the app cannot see what else
-  is installed, and the client refuses to trust the relay with its own public key. If you
-  do not want Play Services in that path, pair by entering the URL rather than scanning.
+- **QR scanning** uses ZXing in the app for pairing and OpenPGP key checks.
+  Only Continue opens the scanner after the notice. Images stay on the device.
+  The decoded link can initiate a pairing or key request. Verify the source
+  before scanning. Pairing links can also be entered without the camera.
 - **Push delivery** is either FCM (Google) or UnifiedPush (a distributor you choose), or
   App Pull, which polls your own server and involves neither. UnifiedPush payloads are
   encrypted to this device (RFC 8291), so the distributor learns timing, not content. FCM

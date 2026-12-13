@@ -6,6 +6,13 @@ import android.view.View
 import android.widget.TextView
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withId
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -61,6 +68,17 @@ class PairingApprovalScreenTest {
         pollIntervalSeconds = 3,
         tlsPin = null,
     )
+
+    @Test
+    fun cancellingTheQrNoticeLeavesPairingOpen() {
+        ActivityScenario.launch(PushPairingActivity::class.java).afterSplash().use { scenario ->
+            scenario.onActivity { it.findViewById<View>(R.id.btnScanQr).performClick() }
+            onView(withText(R.string.qr_camera_notice)).check(matches(isDisplayed()))
+            onView(withId(android.R.id.button2)).perform(click())
+            onView(withText(R.string.qr_camera_notice)).check(doesNotExist())
+            onView(withId(R.id.btnScanQr)).check(matches(isDisplayed()))
+        }
+    }
 
     @Test
     fun theCardShowsTheCodeAndCancelReturnsToTheStart() {

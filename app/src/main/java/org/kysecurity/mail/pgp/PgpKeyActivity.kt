@@ -24,6 +24,7 @@ import org.kysecurity.mail.contacts.ContactsListActivity
 import org.kysecurity.mail.contacts.ContactsRuntime
 import org.kysecurity.mail.contacts.toDto
 import org.kysecurity.mail.data.DataRuntime
+import org.kysecurity.mail.push.ChannelQrScanner
 import org.kysecurity.mail.push.PushRuntime
 import org.kysecurity.mail.push.pinnedPairingCallFactory
 import kotlinx.coroutines.CancellationException
@@ -79,7 +80,7 @@ class PgpKeyActivity : LockedActivity() {
     // Registered here and not in onCreateUnlocked: see QrScannerFactory for why the order of
     // these registrations has to be identical on every creation.
     private val qrScanner: org.kysecurity.mail.push.QrScanner =
-        org.kysecurity.mail.push.ChannelQrScanner.create(this)
+        ChannelQrScanner.create(this)
 
     private val pickContactLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -111,7 +112,7 @@ class PgpKeyActivity : LockedActivity() {
         confirmButton = findViewById(R.id.btnConfirmFingerprint)
         scanButton = findViewById(R.id.btnScanPgpQr)
 
-        scanButton.setOnClickListener { scanQr() }
+        scanButton.setOnClickListener { ChannelQrScanner.confirm(this, ::scanQr) }
         confirmButton.setOnClickListener { onFingerprintConfirmed() }
     }
 

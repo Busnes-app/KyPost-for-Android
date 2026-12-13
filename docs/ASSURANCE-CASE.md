@@ -92,7 +92,7 @@ they leave the app.
 
 - **Least privilege.** The device secret authorises push, pull, contact sync and MFA response,
   never webmail sign-in. Contacts from other accounts upload only from accounts the user picks.
-  Only the fdroid build asks for CAMERA, and CI checks that.
+  All builds request CAMERA only after the user continues past the QR notice. CI checks the manifest permission.
   Bring kept contacts records `omitUnusableKey:true` only in its pending replay:
   the relay's validator may omit a refused key while importing that contact.
   Normal writes clear incoming flags; a changed or explicitly confirmed key ends
@@ -160,7 +160,7 @@ The full list, with costs, is in [SECURITY.md](../SECURITY.md). The largest:
   read SEIPD v2. TLS 1.2 handshake signature algorithms are Conscrypt's, not the app's.
 - FCM payloads are readable by the push relay and Google; with Content Preview on, they include
   the sender and subject.
-- The QR scanner on Play and GitHub builds is Google Play Services code.
+- ZXing processes camera frames locally for pairing and PGP key verification.
 - Attachments saved while HLP is off and then moved or shared are beyond the wipe.
 - No test or tool enforces "no secrets in logs". A review of the 48 log calls that interpolate a
   value found names, counts, step names and URIs, not credentials or mail content. Exceptions are

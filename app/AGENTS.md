@@ -117,18 +117,9 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   aliases, `kypost://`, PRODID). New encrypted mail uses `OUTER_PLACEHOLDER_SUBJECT`; anything that
   recognises it calls `isOuterPlaceholderSubject`, which also accepts the pre-rename subject.
 - For user-visible behavior changes, update this file or a closer child AGENTS.md.
-- Settings ends with a Support action (`settings_support`). The `play` channel (`krotriPlay`) opens `TipActivity`, which sells
-  and consumes the Play Console one-time product `1offtips` and subscription product
-  `monthlycoffee`; `krotriGithub`, `krotriFdroid`, and `kyFdroid` open
-  `https://buymeacoffee.com/yoshiofthewire` and must not package Play Billing.
-  `TipActivity` and its manifest declaration therefore belong to the `play` source set only; the
-  Play manifest also carries the GMS Firebase service (`src/gms` compiles into `play` only, while
-  `github` and `fdroid` are Google-free and share `src/fdroid`).
-  One-time purchases are consumed so they can be repeated. Subscriptions are acknowledged,
-  displayed as active instead of being offered again, and link to Google Play for management or
-  cancellation. Never render purchase options until both INAPP and SUBS ownership queries succeed.
-- Settings links to the canonical KyPost privacy policy at
-  `https://busnes.app/privacy.html`, immediately before the final Support action.
+- Play has no Support purchase row or Play Billing SDK. GitHub and F-Droid retain
+  the Support link to `https://buymeacoffee.com/yoshiofthewire`. The privacy link
+  remains available in all builds. Firebase is Play-only.
 - Contact autocomplete (docs/ContactAutocomplete.md): `ComposeActivity`'s TO/CC/BCC fields are
   `RecipientInputView`s backed by `ContactDao.search` (name/email substring match, debounced
   150ms, top 5 shown). The address-book icon on the TO row opens `AddressBookSheet`

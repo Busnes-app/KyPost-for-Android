@@ -312,7 +312,9 @@
             android:importantForAccessibility="no" />
     </LinearLayout>
 
-    <View style="@style/Widget.KyPost.ListRowDivider" />
+    <View
+        android:id="@+id/settingsSupportDivider"
+        style="@style/Widget.KyPost.ListRowDivider" />
 
     <LinearLayout
         android:id="@+id/settingsSupport"

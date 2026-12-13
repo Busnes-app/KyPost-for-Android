@@ -249,20 +249,19 @@ android {
         }
     }
 
-    // Only the Play channel includes Google Play Services / Firebase / ML Kit / Play Billing.
+    // Only the Play channel includes Google Play Services / Firebase.
     // Every non-Play channel (krotriGithub, krotriFdroid, kyFdroid) is Google-free and uses
-    // UnifiedPush + ZXing from src/fdroid.
+    // UnifiedPush from src/fdroid. All builds use ZXing from main.
     sourceSets {
         // Both `java` and `kotlin`: AGP's java.srcDir alone does not reach the Kotlin compiler for
         // a flavor source set, so the sources resolve for javac and are invisible to kotlinc —
         // which shows up as "Unresolved reference 'ChannelPush'" and nothing else.
         getByName("play").java.directories += "src/gms/java"
         getByName("play").kotlin.directories += "src/gms/java"
-        getByName("play").manifest.srcFile("src/play/AndroidManifest.xml")
+        getByName("play").manifest.srcFile("src/gms/AndroidManifest.xml")
 
         getByName("github").java.directories += "src/fdroid/java"
         getByName("github").kotlin.directories += "src/fdroid/java"
-        getByName("github").manifest.srcFile("src/fdroid/AndroidManifest.xml")
     }
 
     signingConfigs {
@@ -662,12 +661,9 @@ androidComponents.onVariants { variant ->
 }
 
 // Google/Firebase dependencies extend ONLY into playImplementation so krotriGithub, krotriFdroid,
-// and kyFdroid provably cannot resolve them. Non-Play channels extend fossImplementation (ZXing).
+// and kyFdroid provably cannot resolve them.
 val gmsImplementation = configurations.create("gmsImplementation")
 configurations.named("playImplementation") { extendsFrom(gmsImplementation) }
-val fossImplementation = configurations.create("fossImplementation")
-configurations.named("githubImplementation") { extendsFrom(fossImplementation) }
-configurations.named("fdroidImplementation") { extendsFrom(fossImplementation) }
 
 // PairingChooserIsLegibleTest reads the manifest and the flavors' strings.xml at run time, and
 // neither is on the unit-test classpath — so Gradle saw no reason to re-run it when they changed
@@ -759,11 +755,8 @@ dependencies {
         // tink and tink-android both ship com.google.crypto.tink.*; never configurations.all.
         exclude(group = "com.google.crypto.tink", module = "tink")
     }
-    gmsImplementation(libs.play.services.code.scanner)
-    "playImplementation"(libs.play.billing)
-    // The non-Play channels' scanner (krotriGithub, krotriFdroid, kyFdroid). Behind the same QrScanner seam.
-    fossImplementation(libs.zxing.android.embedded)
-    // QR *generation* for the "My QR Code" screen — play-services-code-scanner above only scans.
+    // Use the same in-process QR scanner in every build.
+    implementation(libs.zxing.android.embedded)
     implementation(libs.zxing.core)
     implementation(libs.rich.html.editor)
     // Sanitizes sender HTML before it is quoted into the JavaScript-enabled compose WebView.

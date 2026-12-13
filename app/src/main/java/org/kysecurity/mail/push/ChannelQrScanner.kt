@@ -1,16 +1,26 @@
 package org.kysecurity.mail.push
 
 import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AlertDialog
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.kysecurity.mail.R
+import org.kysecurity.mail.security.showSecurely
 
-/** A FOSS scanner for the fdroid channel, which ships no Google code.
- *
- *  zxing-android-embedded supplies the capture activity and asks for CAMERA itself, so the only
- *  thing this app declares is the permission — see src/fdroid/AndroidManifest.xml. */
+/** ZXing requests camera access on launch, after the user confirms the notice. */
 object ChannelQrScanner : QrScannerFactory {
+
+    fun confirm(activity: ComponentActivity, scan: () -> Unit) {
+        AlertDialog.Builder(activity)
+            .setTitle(R.string.qr_camera_title)
+            .setMessage(R.string.qr_camera_notice)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.qr_camera_continue) { _, _ -> scan() }
+            .create()
+            .showSecurely()
+    }
 
     override fun create(activity: ComponentActivity): QrScanner {
         // Registered here, in onCreate, because the framework refuses registerForActivityResult
