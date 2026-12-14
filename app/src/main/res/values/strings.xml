@@ -922,6 +922,7 @@
     <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
     <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
     <string name="book_conflict">Choose which version to keep</string>
+    <string name="book_deleted_groups">Keeping the phone version will leave out groups deleted in webmail.</string>
     <string name="book_versions">Phone\n%1$s\n\nWeb\n%2$s</string>
     <string name="book_deleted">Deleted</string>
     <string name="book_phone">Keep phone version</string>

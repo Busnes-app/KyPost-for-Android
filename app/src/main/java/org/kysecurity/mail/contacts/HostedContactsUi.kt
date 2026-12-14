@@ -17,7 +17,7 @@ import org.kysecurity.mail.security.SecurityRuntime
 /** Only the visible address book can ask the system to release a subkey. */
 internal class HostedContactsUi(private val activity: ContactsListActivity) {
     private var running: Job? = null
-    private var first = true
+    private val freshness = BookFreshness()
 
     fun stop() { running?.cancel() }
 
@@ -34,20 +34,23 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 if (!automatic) HostedSignIn.begin(activity)
                 return@launch
             }
-            if (automatic && !first && db.pendingContactChangeDao().getAllPending().isEmpty()) return@launch
-            first = false
+            if (automatic && freshness.isFresh(record.device, android.os.SystemClock.elapsedRealtime()) &&
+                db.pendingContactChangeDao().getAllPending().isEmpty()) return@launch
             val session = ProcessState.generation()
             fun active() = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
                 ProcessState.isCurrent(session) && !SecurityRuntime.graph(activity).appLockManager.isLockedNow()
             try {
                 check(active())
-                val key = MailVault.authorize(activity, record)?.second ?: return@launch
+                val key = MailVault.open(activity, record) ?: return@launch
                 try {
                     val repo = ContactsRuntime.graph(activity).repository
                     val remote = HostedTransport(pinnedPairingCallFactory(activity), pair.serverUrl)
                     val complete = HostedBookSync(db, repo, graph.repository::pairingForAuthenticatedCall,
                         graph.repository::contactsOwner, remote.origin, remote::book, ::active).run(record, key, ::resolve)
-                    if (complete && !automatic) message(R.string.contacts_sync_success)
+                    if (complete) {
+                        freshness.synced(record.device, android.os.SystemClock.elapsedRealtime())
+                        if (!automatic) message(R.string.contacts_sync_success)
+                    }
                 } finally { key.fill(0) }
             } catch (e: CancellationException) {
                 throw e
@@ -90,9 +93,11 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 .joinToString("\n") { (field, value) -> "$field  " + (if (value is JsonPrimitive) value.content else value.toString()).take(300) }
         }
         fun choose(result: ContactChoice) { if (answer.isActive) answer.resume(result) }
+        val message = activity.getString(R.string.book_versions, summary(versions.phone), summary(versions.web))
+        val notice = if (versions.deletedGroups.isEmpty()) "" else "\n\n" + activity.getString(R.string.book_deleted_groups)
         val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.book_conflict)
-            .setMessage(activity.getString(R.string.book_versions, summary(versions.phone), summary(versions.web)))
+            .setMessage(message + notice)
             .setPositiveButton(R.string.book_phone) { _, _ -> choose(ContactChoice.KEEP_PHONE) }
             .setNegativeButton(R.string.book_web) { _, _ -> choose(ContactChoice.KEEP_WEB) }
             .setNeutralButton(R.string.book_later) { _, _ -> choose(ContactChoice.DECIDE_LATER) }
@@ -102,4 +107,17 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
         dialog.show()
         answer.invokeOnCancellation { activity.runOnUiThread { dialog.dismiss() } }
     }
+}
+
+// Avoid another unlock prompt on short foreground transitions after a successful sync.
+internal class BookFreshness {
+    private var device: String? = null
+    private var completedAt = 0L
+
+    fun synced(device: String, now: Long) {
+        this.device = device
+        completedAt = now
+    }
+
+    fun isFresh(device: String, now: Long) = this.device == device && now - completedAt in 0L until 30_000L
 }

@@ -3,7 +3,9 @@
 Krotri Mail cannot launch until a signed Android build exchanges edits with webmail.
 The implementation extends the [Android keyring design](https://github.com/Busnes-app/KyIdentity-server/blob/3fe6c257bf5f01950a2da61e10fbd1a426ad2aa4/docs/superpowers/specs/2026-12-10-keyring-wave3-native-design.md).
 The Android editor queues changes in Room. Opening or refreshing Contacts starts foreground
-sync after device authentication. Background workers never open hosted books. The server
+sync after device authentication. A return within 30 seconds of a successful sync skips
+the automatic prompt if the same device has no pending changes. Manual refresh bypasses
+the interval. Cancellation and failure never advance the last successful sync. Background workers never open hosted books. The server
 implementation is on the separate native-contact-book branch. Android preserves encrypted
 photo references without downloading or editing photos. Live staging and signed release
 qualification remain outstanding.
@@ -85,7 +87,9 @@ Use `org.kysecurity.mail.github.staging` and verify the signing certificate and 
 - For simultaneous contact edits offer **Keep phone version**, **Keep web version** and
   **Decide later**. Clearly label deletion on either side. Defer publication while unresolved,
   retain both versions and ask again if the reviewed versions change. A choice applies only
-  to that account and edit. Do not duplicate contacts.
+  to that account and edit. If webmail deleted a group, warn that keeping the phone
+  version removes the deleted membership. Keep remaining memberships and ask again
+  if the deleted groups change before the write. Do not duplicate contacts.
 - Qualify real sync on a synthetic hosted reviewer book separately from offline demo.
   Require a round trip with webmail using only test data, including after signing back in.
   Android system contacts stay separate pending per-account consent and qualification.

@@ -13,7 +13,7 @@ class HostedBook(
     val wrapped: ByteArray,
     val revision: Long = -1,
 ) {
-    fun copy(iv: ByteArray = this.iv, wrapped: ByteArray = this.wrapped, revision: Long = this.revision) =
+    fun copy(wrapped: ByteArray = this.wrapped, revision: Long = this.revision) =
         HostedBook(id, subscriber, device, scope, iv, wrapped, revision)
 
     override fun toString() = "HostedBook(redacted)"

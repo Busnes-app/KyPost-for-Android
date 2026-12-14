@@ -16,6 +16,20 @@ import kotlinx.serialization.json.*
 import org.kysecurity.mail.R
 import org.kysecurity.mail.data.HostedBook
 
+// A new provider-generated nonce for each wrap. Stored IVs are only accepted by the opener.
+internal fun newMailWrapCipher(key: SecretKey): Cipher =
+    Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
+
+internal fun newMailOpenCipher(key: SecretKey, iv: ByteArray): Cipher {
+    require(iv.size == 12)
+    return Cipher.getInstance("AES/GCM/NoPadding").apply {
+        init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+    }
+}
+
+internal fun mailKeyBinding(subscriber: String, device: String, scope: String) =
+    buildJsonArray { add(subscriber); add(device); add(scope) }.toString().encodeToByteArray()
+
 internal object MailVault {
     private const val alias = "mail.hosted.subkey.v1"
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -33,6 +47,7 @@ internal object MailVault {
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true)
             .setUserAuthenticationRequired(true)
             .setUnlockedDeviceRequired(true)
             .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
@@ -40,11 +55,27 @@ internal object MailVault {
         return KeyGenerator.getInstance("AES", "AndroidKeyStore").apply { init(spec) }.generateKey()
     }
 
-    suspend fun authorize(activity: FragmentActivity, record: HostedBook, incoming: ByteArray? = null): Pair<ByteArray, ByteArray>? {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        if (incoming != null) cipher.init(Cipher.ENCRYPT_MODE, key(true))
-        else cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, record.iv))
-        val unlocked = suspendCancellableCoroutine<Cipher?> { pending ->
+    suspend fun wrap(
+        activity: FragmentActivity,
+        subscriber: String,
+        device: String,
+        scope: String,
+        secret: ByteArray,
+    ): HostedBook? {
+        val cipher = authorize(activity, newMailWrapCipher(key(true))) ?: return null
+        cipher.updateAAD(mailKeyBinding(subscriber, device, scope))
+        return HostedBook(subscriber = subscriber, device = device, scope = scope,
+            iv = cipher.iv, wrapped = cipher.doFinal(secret))
+    }
+
+    suspend fun open(activity: FragmentActivity, record: HostedBook): ByteArray? {
+        val cipher = authorize(activity, newMailOpenCipher(key(false), record.iv)) ?: return null
+        cipher.updateAAD(mailKeyBinding(record.subscriber, record.device, record.scope))
+        return cipher.doFinal(record.wrapped)
+    }
+
+    private suspend fun authorize(activity: FragmentActivity, cipher: Cipher): Cipher? =
+        suspendCancellableCoroutine { pending ->
             val prompt = BiometricPrompt(activity, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     if (pending.isActive) pending.resume(result.cryptoObject?.cipher)
@@ -57,10 +88,7 @@ internal object MailVault {
             prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(activity.getString(R.string.book_unlock))
                 .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
                 .build(), BiometricPrompt.CryptoObject(cipher))
-        } ?: return null
-        unlocked.updateAAD(buildJsonArray { add(record.subscriber); add(record.device); add(record.scope) }.toString().toByteArray())
-        return unlocked.iv to unlocked.doFinal(incoming ?: record.wrapped)
-    }
+        }
 }
 
 internal fun HostedBook.coordinates(): MailScope {

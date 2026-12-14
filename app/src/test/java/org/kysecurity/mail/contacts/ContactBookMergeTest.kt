@@ -60,6 +60,31 @@ class ContactBookMergeTest {
         assertEquals(setOf("b"), result.contactIds)
     }
 
+    @Test fun keepingPhoneRetainsOnlySurvivingMemberships() {
+        val groups = group + """,{"id":"other","name":"Other"}"""
+        val base = book("""{"uid":"a","fn":"Old","groupIDs":["g","other"]}""", groups)
+        val phone = book("""{"uid":"a","fn":"Phone","groupIDs":["g","other"]}""", groups)
+        val remaining = """{"id":"other","name":"Other"}"""
+        val web = book("""{"uid":"a","fn":"Web","groupIDs":["other"]}""", remaining)
+        val conflict = assertIs<ContactBookMerge.Conflict>(mergeContactBook(base, phone, web))
+        val versions = conflict.versions.getValue("a")
+        assertEquals(setOf("g"), versions.deletedGroups)
+        val decision = mapOf(versions to ContactChoice.KEEP_PHONE)
+        val result = assertIs<ContactBookMerge.Ready>(mergeContactBook(base, phone, web, decision))
+        assertEquals(web.decodeToString().replace("Web", "Phone"), result.plaintext.decodeToString())
+        val restored = book("""{"uid":"a","fn":"Web","groupIDs":["other"]}""", groups)
+        assertIs<ContactBookMerge.Conflict>(mergeContactBook(base, phone, restored, decision))
+    }
+
+    @Test fun onlySuccessfulSyncOfTheSameDeviceCanSkipABriefReturn() {
+        val freshness = BookFreshness()
+        assertEquals(false, freshness.isFresh("a", 1))
+        freshness.synced("a", 100)
+        assertEquals(true, freshness.isFresh("a", 30_099))
+        assertEquals(false, freshness.isFresh("b", 101))
+        assertEquals(false, freshness.isFresh("a", 30_100))
+    }
+
     @Test fun invalidBooksCannotBecomeEmptyWrites() {
         for (bad in listOf(book("$alice,$alice"), book("{}"), book("", "$group,$group"), byteArrayOf(-1))) {
             assertFails { mergeContactBook(book(""), book(""), bad) }

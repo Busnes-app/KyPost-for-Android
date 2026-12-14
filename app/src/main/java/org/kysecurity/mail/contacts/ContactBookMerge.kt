@@ -11,7 +11,12 @@ import kotlinx.serialization.json.jsonPrimitive
 internal enum class ContactChoice { KEEP_PHONE, KEEP_WEB, DECIDE_LATER }
 
 /** In-memory choices belong to a single foreground account session. Null means deleted. */
-internal data class ContactVersions(val baseline: JsonObject?, val phone: JsonObject?, val web: JsonObject?) {
+internal data class ContactVersions(
+    val baseline: JsonObject?,
+    val phone: JsonObject?,
+    val web: JsonObject?,
+    val deletedGroups: Set<String> = emptySet(),
+) {
     override fun toString() = "ContactVersions(redacted)"
 }
 
@@ -58,22 +63,30 @@ internal fun mergeContactBook(
     val groups = mutableSetOf<String>()
     val versions = mutableMapOf<String, ContactVersions>()
 
-    fun rebase(collection: String, key: String, conflicts: MutableSet<String>): Map<String, JsonObject> {
+    fun rebase(collection: String, key: String, conflicts: MutableSet<String>, deletedGroups: Set<String> = emptySet()): Map<String, JsonObject> {
         val base = before.records(collection, key)
         val changes = edited.records(collection, key)
         val result = web.records(collection, key).toMutableMap()
         for (id in base.keys + changes.keys) {
             val next = changes[id]
             if (next == base[id] || next == result[id]) continue
-            if (result[id] != base[id]) {
+            // A phone edit cannot recreate a group removed in webmail. Include those
+            // deletions in the choice so a later group change invalidates the decision.
+            val memberships = if (collection == "rows") next?.get("groupIDs")?.jsonArray.orEmpty() else emptyList()
+            val removed = memberships.map { it.jsonPrimitive.recordId() }.intersect(deletedGroups)
+            if (result[id] != base[id] || removed.isNotEmpty()) {
                 if (collection == "groups") {
                     conflicts.add(id)
                     continue
                 }
-                val reviewed = ContactVersions(base[id], next, result[id])
+                val reviewed = ContactVersions(base[id], next, result[id], removed)
                 when (choices[reviewed] ?: ContactChoice.DECIDE_LATER) {
                     ContactChoice.KEEP_WEB -> continue
-                    ContactChoice.KEEP_PHONE -> Unit
+                    ContactChoice.KEEP_PHONE -> if (removed.isNotEmpty()) {
+                        val kept = memberships.filterNot { it.jsonPrimitive.content in removed }
+                        result[id] = JsonObject(requireNotNull(next) + ("groupIDs" to JsonArray(kept)))
+                        continue
+                    }
                     ContactChoice.DECIDE_LATER -> {
                         versions[id] = reviewed
                         conflicts.add(id)
@@ -86,8 +99,9 @@ internal fun mergeContactBook(
         return result
     }
 
-    val rows = rebase("rows", "uid", contacts)
     val memberships = rebase("groups", "id", groups)
+    val deletedGroups = before.records("groups", "id").keys - web.records("groups", "id").keys
+    val rows = rebase("rows", "uid", contacts, deletedGroups)
     // A group deletion can overlap a new membership on a different row.
     for ((uid, row) in rows) {
         for (value in row["groupIDs"]?.jsonArray.orEmpty()) {

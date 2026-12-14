@@ -19,7 +19,6 @@ import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
 import org.kysecurity.mail.contacts.ContactsListActivity
 import org.kysecurity.mail.data.DataRuntime
-import org.kysecurity.mail.data.HostedBook
 import org.kysecurity.mail.push.*
 import org.kysecurity.mail.security.LockedActivity
 import org.kysecurity.mail.signon.KyIdentitySignOnClient
@@ -132,12 +131,12 @@ class HostedCallbackActivity : LockedActivity() {
             val pair = PairingData(exchanged.string("subscriberId"), flow.origin,
                 flow.origin + "/api/notifications/native/register", "native-oidc",
                 exchanged.string("deviceId"), exchanged.string("deviceSecret"), System.currentTimeMillis())
-            val row = HostedBook(subscriber = pair.subscriberId, device = requireNotNull(pair.deviceId),
-                scope = scope.encode(), iv = byteArrayOf(), wrapped = byteArrayOf())
             val db = DataRuntime.graph(this).database
             val owner = ReconnectExpectation(pair.subscriberId, pair.serverUrl)
             check(!repo.replacesAnotherAccount(pair) && repo.contactsOwner()?.let { it == owner } != false)
-            val (iv, wrapped) = requireNotNull(MailVault.authorize(this, row, secret))
+            val row = requireNotNull(MailVault.wrap(
+                this, pair.subscriberId, requireNotNull(pair.deviceId), scope.encode(), secret,
+            ))
             graph.syncCoordinator.withRegistrationsHeld {
                 check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.replacesAnotherAccount(pair))
                 val credentials = repo.currentCredentialState()
@@ -157,7 +156,7 @@ class HostedCallbackActivity : LockedActivity() {
                 repo.setContactsOwner(owner)
                 db.withTransaction {
                     check(ProcessState.isCurrent(flow.session) && !isLocked())
-                    dao.save(row.copy(iv = iv, wrapped = wrapped, revision = old?.revision ?: -1))
+                    dao.save(row.copy(revision = old?.revision ?: -1))
                 }
             }
         } finally { secret.fill(0) }

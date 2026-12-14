@@ -989,10 +989,15 @@ Owns production Android app code and resources.
   Recheck at Room writes. Unknown origins cannot authorize mirroring or mutation. Leave the offline sample database independent.
   Only `HostedSignIn` may install the scoped Mail subkey after verified App Link sign-in.
   `HostedBookSync` runs from the foreground Contacts screen after a system unlock.
+  Suppress automatic refresh only within 30 seconds of a successful sync on the same
+  device with no pending edits. Manual refresh always bypasses this freshness window.
+  Use a fresh Keystore-generated GCM IV per wrap. Only decryption accepts a stored IV.
   Room v19 stores the complete snapshot in chunks alongside the edit outbox. Keep the
   authenticated baseline until the new snapshot and exact acknowledged edits commit together.
   Webmail alone migrates readable books. Defer conflicting writes until the user chooses
-  the phone or web version. `ContactBookCrypto` implements the web envelope and address tags. It must
+  the phone or web version. Warn before excluding web-deleted groups from a retained
+  phone version. A change in the affected groups invalidates the choice.
+  `ContactBookCrypto` implements the web envelope and address tags. It must
   receive the verified foreground keyring scope, never a scope inferred from the book response.
 - Self-hosted contact sync (`contacts/` package) mirrors `push/`'s repository+coordinator+singleton-graph shape:
   `ContactSyncClient` (OkHttp, device-id/secret auth) pulls/pushes `/api/contacts/sync`,
