@@ -2,8 +2,9 @@
 
 Krotri Mail cannot launch until a signed Android build exchanges edits with webmail.
 This proposal extends the [Android keyring design](https://github.com/Busnes-app/KyIdentity-server/blob/3fe6c257bf5f01950a2da61e10fbd1a426ad2aa4/docs/superpowers/specs/2026-12-10-keyring-wave3-native-design.md).
-The Android work implements the envelope primitive, index tags and known-host legacy
-route refusal. The server implementation is on the separate native-contact-book branch.
+Android implements the envelope primitive, index tags, known-host legacy route refusal
+and three-way merging of authenticated JSON snapshots. The merge routine requires complete
+local records and does not yet run from the editor or sync worker. The server implementation is on the separate native-contact-book branch.
 End-to-end Android sync and staging qualification are incomplete.
 
 ## Delivery order

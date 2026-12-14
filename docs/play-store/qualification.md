@@ -4,6 +4,11 @@ Use synthetic mailboxes, messages and contacts on dedicated devices. Record the 
 
 **Launch blocked pending encrypted contact sync.** Android must use the same encrypted address book as hosted webmail. A successful self-hosted sync, local address book or offline demo does not qualify.
 
+For staging sign-in, verify that `https://mail.staging.krotri.app/.well-known/assetlinks.json`
+returns HTTP 200 without redirects and binds the installed staging package to its test signing
+certificate. Verify Android reports the domain as verified, then complete the browser callback.
+Test Play, GitHub and Krotri F-Droid separately. Never register a test certificate in production.
+
 ## Before uploading
 
 1. Confirm the candidate is `krotriPlayRelease`, package `org.kysecurity.mail`, version 0.6.1.2 (36). Check that 36 exceeds every prior Play upload, including drafts. Confirm the previous Play signing certificate and Firebase client registration.
