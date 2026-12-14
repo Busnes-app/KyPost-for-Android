@@ -318,7 +318,7 @@ class PushPairingActivity : LockedActivity() {
             applyStatusText(this, syncErrorText, StatusTone.DANGER)
         }
 
-        transportText.text = getString(R.string.push_pairing_transport, transportLabel(state.transport))
+        transportText.text = getString(R.string.push_pairing_transport, transportLabel(state.transport, firebaseAvailable))
 
         latestSenderText.text =
             getString(R.string.push_pairing_latest_sender, state.latestPayload?.let { PushPayloadParser.title(it) } ?: none)
@@ -683,9 +683,9 @@ private fun maskTail(value: String, keepLast: Int): String {
 }
 
 // Mirrors the badge labels on the web Notifications page; null means never synced yet.
-private fun transportLabel(transport: PushTransport?): String = when (transport) {
+private fun transportLabel(transport: PushTransport?, firebaseAvailable: Boolean): String = when (transport) {
     PushTransport.UNIFIED_PUSH -> "UnifiedPush"
     PushTransport.APNS -> "APNs"
     PushTransport.FCM -> "Firebase"
-    null -> "Firebase (default)"
+    null -> if (firebaseAvailable) "Firebase (default)" else "UnifiedPush"
 }
