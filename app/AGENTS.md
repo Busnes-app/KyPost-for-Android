@@ -118,8 +118,9 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   recognises it calls `isOuterPlaceholderSubject`, which also accepts the pre-rename subject.
 - For user-visible behavior changes, update this file or a closer child AGENTS.md.
 - Play has no Support purchase row or Play Billing SDK. GitHub and F-Droid retain
-  the Support link to `https://buymeacoffee.com/yoshiofthewire`. The privacy link
-  remains available in all builds. Firebase is Play-only.
+  the Support link to `https://buymeacoffee.com/yoshiofthewire`. Firebase is Play-only.
+- Settings links to the brand's privacy policy in all builds (`BuildConfig.PRIVACY_URL`:
+  `https://krotri.com/privacy.html` on Krotri builds, `https://busnes.app/privacy.html` on Ky builds).
 - Contact autocomplete (docs/ContactAutocomplete.md): `ComposeActivity`'s TO/CC/BCC fields are
   `RecipientInputView`s backed by `ContactDao.search` (name/email substring match, debounced
   150ms, top 5 shown). The address-book icon on the TO row opens `AddressBookSheet`

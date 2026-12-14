@@ -82,7 +82,7 @@ class SettingsActivity : LockedActivity() {
         }
         findViewById<View>(R.id.settingsPrivacy).setOnClickListener {
             runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.settings_privacy_url))))
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.PRIVACY_URL)))
             }.onFailure {
                 Toast.makeText(this, R.string.email_link_no_handler, Toast.LENGTH_SHORT).show()
             }
