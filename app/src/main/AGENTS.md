@@ -981,7 +981,7 @@ Owns production Android app code and resources.
 - Keyword refresh is best-effort every 90 seconds while inbox UI is foregrounded (both connection modes).
 - Background keyword staleness is accepted; app catches up on next foreground refresh.
 - A refused Room write rolls back the entire import. Only report success, mirror or schedule sync after the edit commits.
-- Rebase complete authenticated JSON snapshots with `mergeContactBook`. Preserve unknown fields, block conflicts and dangling group memberships, and never publish a partial merge.
+- Rebase complete authenticated JSON snapshots with `mergeContactBook`. Preserve unknown fields, block conflicts and dangling group memberships, and never publish a partial merge. Offer Keep phone version, Keep web version and Decide later for concurrent contact edits. Scope decisions to the exact versions reviewed in the current account.
 - Hosted contacts require the encrypted web book. Reject legacy contact, dedupe and group traffic
   to production, staging and demo Mail hosts regardless of build brand. Do not acknowledge pending
   edits on refusal. Stop before adoption, retained-contact decisions, device mirroring, changes

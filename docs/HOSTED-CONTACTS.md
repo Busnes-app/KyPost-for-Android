@@ -24,8 +24,9 @@ End-to-end Android sync and staging qualification are incomplete.
 
 - Classify the account before network sync. Production and staging Mail origins always require
   the hosted keyring, including on Ky builds. The demo origin cannot use legacy sync either.
-  The offline demo keeps its sample contacts in memory without accessing a keyring. Review
-  accounts show contacts as unavailable and never request a real keyring unlock.
+  The offline demo keeps its sample contacts in memory without accessing a keyring. Hosted reviewers must synchronize an isolated synthetic encrypted book with webmail.
+  A review code alone cannot grant access to a book. Provision a dedicated reviewer identity
+  and its own keyring, with no production contacts or cross-account key access.
   For other origins, persist the verified hosted classification with the account. Never downgrade
   on network failure or key loss. Keep the existing single-tenant protocol for self-hosted servers.
 - Use the suite native OIDC exchange with verified App Links and the existing Mail client ID.
@@ -74,11 +75,15 @@ End-to-end Android sync and staging qualification are incomplete.
 - Hold system contacts behind separate per-account consent. Do not copy the book into the
   system provider implicitly. Honor unpair, revocation, wipe and hostile-location restrictions.
 
-## Product choices still open
+## Conflicts and review access
 
-- Decide which same-record conflict actions to offer. Never silently discard either version.
-- A sample book for Play review and any opt-in Android system contacts integration require
-  separate qualification. Neither can substitute for real web-to-Android encrypted sync.
+- For simultaneous contact edits offer **Keep phone version**, **Keep web version** and
+  **Decide later**. Clearly label deletion on either side. Defer publication while unresolved,
+  retain both versions and ask again if the reviewed versions change. A choice applies only
+  to that account and edit. Do not duplicate contacts.
+- Qualify real sync on a synthetic hosted reviewer book separately from offline demo.
+  Require a round trip with webmail using only test data, including after signing back in.
+  Android system contacts stay separate pending per-account consent and qualification.
 
 ## Evidence required
 

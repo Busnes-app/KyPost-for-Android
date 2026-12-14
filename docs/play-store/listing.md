@@ -53,9 +53,10 @@ Choose restricted access. Supply a dedicated review code privately in Play Conso
 
 1. On a fresh install, tap **Enter pairing code**. Paste the supplied KR- code into **Pairing link or code** and tap **Continue**.
 2. Check that the confirmation shows **mail.demo.krotri.app**. Tap **Pair**. Follow any device approval prompts and open the sample inbox. Stop if another host appears.
-3. For offline review on an unpaired installation, tap **Try demo**. Open a message, explore the folders and start a draft. Nothing is delivered. Choose **Settings → Exit demo** to return to sign-in.
+3. For the hosted contacts test, use the private review instructions to open the same synthetic account in webmail and Mail. Change a sample name on the phone and verify it in webmail. Change it back in webmail and verify it on the phone.
+4. For offline review on an unpaired installation, tap **Try demo**. Open a message, explore the folders and start a draft. Nothing is delivered. Choose **Settings → Exit demo** to return to sign-in.
 
-Test both paths on the signed candidate. The demo cannot establish live mail or push delivery.
+Before submission, provision the encrypted reviewer book and verify the private sign-in instructions and both directions of sync on the signed candidate. The demo cannot establish live mail or push delivery.
 
 ## Release notes and artwork
 

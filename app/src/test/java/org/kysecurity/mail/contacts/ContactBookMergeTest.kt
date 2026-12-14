@@ -34,6 +34,25 @@ class ContactBookMergeTest {
         assertIs<ContactBookMerge.Conflict>(mergeContactBook(book(alice), book(""), book(updated)))
     }
 
+    @Test fun decisionsApplyOnlyToTheReviewedVersionsIncludingDeletion() {
+        val web = alice.replace("Zoë", "Web")
+        for ((phone, remote) in listOf(updated to web, "" to web, updated to "")) {
+            val base = book(alice)
+            val local = book(phone)
+            val latest = book(remote)
+            val pending = assertIs<ContactBookMerge.Conflict>(mergeContactBook(base, local, latest))
+            val reviewed = pending.versions.getValue("a")
+            fun choose(choice: ContactChoice, server: ByteArray = latest) =
+                mergeContactBook(base, local, server, mapOf(reviewed to choice))
+            assertIs<ContactBookMerge.Conflict>(choose(ContactChoice.DECIDE_LATER))
+            for ((action, expected) in listOf(ContactChoice.KEEP_PHONE to local, ContactChoice.KEEP_WEB to latest)) {
+                val ready = assertIs<ContactBookMerge.Ready>(choose(action))
+                assertEquals(Json.parseToJsonElement(expected.decodeToString()), Json.parseToJsonElement(ready.plaintext.decodeToString()))
+                assertIs<ContactBookMerge.Conflict>(choose(action, book(alice.replace("Zoë", "Later"))))
+            }
+        }
+    }
+
     @Test fun groupDeletionCannotOrphanNewMembership() {
         val member = """{"uid":"b","groupIDs":["g"]}"""
         val result = assertIs<ContactBookMerge.Conflict>(mergeContactBook(book(""), book("", ""), book(member)))

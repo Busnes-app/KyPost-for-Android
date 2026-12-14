@@ -8,11 +8,22 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+internal enum class ContactChoice { KEEP_PHONE, KEEP_WEB, DECIDE_LATER }
+
+/** In-memory choices belong to a single foreground account session. Null means deleted. */
+internal data class ContactVersions(val baseline: JsonObject?, val phone: JsonObject?, val web: JsonObject?) {
+    override fun toString() = "ContactVersions(redacted)"
+}
+
 /** Only authenticated, decrypted snapshots enter this layer. Keep full web records, including
  * fields older clients cannot edit. A conflict has no publishable bytes. */
 internal sealed interface ContactBookMerge {
     class Ready(val plaintext: ByteArray) : ContactBookMerge
-    class Conflict(val contactIds: Set<String>, val groupIds: Set<String>) : ContactBookMerge
+    class Conflict(
+        val contactIds: Set<String>,
+        val groupIds: Set<String>,
+        val versions: Map<String, ContactVersions>,
+    ) : ContactBookMerge
 }
 
 private fun JsonPrimitive.recordId(): String {
@@ -33,13 +44,19 @@ private fun JsonObject.records(collection: String, key: String): Map<String, Jso
 
 /** Rebase a complete local snapshot on the latest web revision. An identical remote result
  * also covers an acknowledged write whose response was lost. Never guess at same-row edits. */
-internal fun mergeContactBook(baseline: ByteArray, local: ByteArray, latest: ByteArray): ContactBookMerge {
+internal fun mergeContactBook(
+    baseline: ByteArray,
+    local: ByteArray,
+    latest: ByteArray,
+    choices: Map<ContactVersions, ContactChoice> = emptyMap(),
+): ContactBookMerge {
     fun decode(bytes: ByteArray) = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
     val before = decode(baseline)
     val edited = decode(local)
     val web = decode(latest)
     val contacts = mutableSetOf<String>()
     val groups = mutableSetOf<String>()
+    val versions = mutableMapOf<String, ContactVersions>()
 
     fun rebase(collection: String, key: String, conflicts: MutableSet<String>): Map<String, JsonObject> {
         val base = before.records(collection, key)
@@ -48,9 +65,23 @@ internal fun mergeContactBook(baseline: ByteArray, local: ByteArray, latest: Byt
         for (id in base.keys + changes.keys) {
             val next = changes[id]
             if (next == base[id] || next == result[id]) continue
-            if (result[id] != base[id]) conflicts.add(id)
-            else if (next == null) result.remove(id)
-            else result[id] = next
+            if (result[id] != base[id]) {
+                if (collection == "groups") {
+                    conflicts.add(id)
+                    continue
+                }
+                val reviewed = ContactVersions(base[id], next, result[id])
+                when (choices[reviewed] ?: ContactChoice.DECIDE_LATER) {
+                    ContactChoice.KEEP_WEB -> continue
+                    ContactChoice.KEEP_PHONE -> Unit
+                    ContactChoice.DECIDE_LATER -> {
+                        versions[id] = reviewed
+                        conflicts.add(id)
+                        continue
+                    }
+                }
+            }
+            if (next == null) result.remove(id) else result[id] = next
         }
         return result
     }
@@ -67,7 +98,7 @@ internal fun mergeContactBook(baseline: ByteArray, local: ByteArray, latest: Byt
             }
         }
     }
-    if (contacts.isNotEmpty() || groups.isNotEmpty()) return ContactBookMerge.Conflict(contacts, groups)
+    if (contacts.isNotEmpty() || groups.isNotEmpty()) return ContactBookMerge.Conflict(contacts, groups, versions)
     require(rows.size <= 10_000)
     val merged = JsonObject(web + mapOf("rows" to JsonArray(rows.values.toList()), "groups" to JsonArray(memberships.values.toList())))
     return ContactBookMerge.Ready(merged.toString().encodeToByteArray())

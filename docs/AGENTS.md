@@ -7,7 +7,7 @@ Own the product's user manual and documentation workflow.
 ## Ownership
 - `HOSTED-CONTACTS.md` owns the proposed Android encrypted address-book integration and its release evidence.
 
-- `play-store/` owns Krotri Mail listing copy, reviewer access, Data safety draft and the signed-build qualification checklist. Keep reviewer credentials out of these files.
+- `play-store/` owns Krotri Mail listing copy, reviewer access, Data safety draft and the signed-build qualification checklist with synthetic reviewer vCards. Keep reviewer credentials out of these files.
 
 - `src/` owns manual chapters; existing reference documents and plans retain their own scope.
 - Root README owns the product entry point; CONTRIBUTING.md and SECURITY.md own their policies.
@@ -26,6 +26,7 @@ Own the product's user manual and documentation workflow.
 
 ## Verification
 
+- `bun scripts/check-reviewer-contacts.mjs /path/to/KyPost-Server` verifies the synthetic review book using webmail encryption and in-memory transport.
 - `mdbook build docs`
 - `python3 docs/check-links.py`
 

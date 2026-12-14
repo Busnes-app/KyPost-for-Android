@@ -1,0 +1,23 @@
+BEGIN:VCARD
+VERSION:4.0
+FN:Zoë Example
+N:Example;Zoë;;;
+EMAIL:zoe@example.invalid
+CATEGORIES:Review
+NOTE:Change this note on the phone.
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+FN:Ren Sample
+N:Sample;Ren;;;
+EMAIL:ren@example.invalid
+CATEGORIES:Review
+NOTE:Change this note in webmail.
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+FN:Jun Test
+N:Test;Jun;;;
+EMAIL:jun@example.invalid
+NOTE:Use this contact to try conflicting edits.
+END:VCARD
