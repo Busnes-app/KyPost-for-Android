@@ -2,8 +2,9 @@
 
 [Product overview](../README.md) · [Security](../SECURITY.md) · [Development](DEVELOPMENT.md)
 
-A KyPost GitHub release carries three APKs, each with a `.sha256` checksum. `kypost-vX.Y.Z.apk` is
+A KyPost GitHub release carries four APKs, each with a `.sha256` checksum. `kypost-vX.Y.Z.apk` is
 the Google-free `krotriGithub` variant (`org.kysecurity.mail.github`), built for ARM phones only.
+`kypost-ky-github-vX.Y.Z.apk` is the self-hosted `kyGithub` variant (`org.kysecurity.mail.ky.github`), also ARM-only.
 `krotri-fdroid-vX.Y.Z.apk` is the Google-free `krotriFdroid` variant (`org.kysecurity.mail.krotri.fdroid`)
 for Krotri's own F-Droid repo. `kypost-fdroid-vX.Y.Z.apk` is the Google-free `kyFdroid` variant
 (`org.kysecurity.mail.fdroid`), published for main F-Droid's reproducible-build check, described
@@ -91,7 +92,7 @@ if the result verifies. An unsigned `assembleKyFdroidRelease` built in F-Droid's
 `META-INF/version-control-info.textproto`. That file differed only because the second build ran in
 a git worktree, where the plugin cannot read the commit.
 
-The `krotriGithub` APK (`-PkypostArmOnlyApk`) and `krotriFdroid` APK are also Google-free (no
+The `krotriGithub` and `kyGithub` APKs (`-PkypostArmOnlyApk`) and `krotriFdroid` APK are also Google-free (no
 `google-services.json`), though the release key is still needed to reproduce their signatures and
 an entry-by-entry comparison requires matching JDK, Android SDK, and `-PkypostArmOnlyApk` flags.
 

@@ -219,6 +219,7 @@ android {
     //   krotriPlay   -> org.kysecurity.mail (published Play listing; never change)
     //   krotriGithub -> org.kysecurity.mail.github (GitHub releases, Google-free)
     //   krotriFdroid -> org.kysecurity.mail.krotri.fdroid (our own F-Droid repo, Google-free; set in onVariants)
+    //   kyGithub     -> org.kysecurity.mail.ky.github (self-hosted GitHub APK)
     //   kyFdroid     -> org.kysecurity.mail.fdroid (main F-Droid repo, Google-free)
     flavorDimensions += listOf("brand", "channel")
     productFlavors {
@@ -250,7 +251,7 @@ android {
     }
 
     // Only the Play channel includes Google Play Services / Firebase.
-    // Every non-Play channel (krotriGithub, krotriFdroid, kyFdroid) is Google-free and uses
+    // Every non-Play channel (krotriGithub, krotriFdroid, kyGithub, kyFdroid) is Google-free and uses
     // UnifiedPush from src/fdroid. All builds use ZXing from main.
     sourceSets {
         // Both `java` and `kotlin`: AGP's java.srcDir alone does not reach the Kotlin compiler for
@@ -279,7 +280,7 @@ android {
     lint {
         abortOnError = true
         // Every fatal check targets production code, manifests, and layouts; skipping test sources
-        // avoids six redundant lintAnalyze*Test tasks across the three flavors in CI.
+        // avoids redundant lintAnalyze*Test tasks across variants in CI.
         ignoreTestSources = true
         fatal += listOf(
             // A fatal entry naming a check lint cannot resolve is a warning about itself, not a
@@ -396,17 +397,17 @@ android {
 
 }
 
-// Only krotriPlay, krotriGithub, krotriFdroid, and kyFdroid are valid; Ky ships only on F-Droid.
+// Play is exclusive to Krotri. Both brands ship on GitHub and F-Droid.
 androidComponents.beforeVariants { variantBuilder ->
     val brand = variantBuilder.productFlavors.firstOrNull { it.first == "brand" }?.second
     val channel = variantBuilder.productFlavors.firstOrNull { it.first == "channel" }?.second
-    if (brand == "ky" && channel != "fdroid") {
+    if (brand == "ky" && channel == "play") {
         variantBuilder.enable = false
     }
 }
 
 // The google-services plugin is applied to the whole module, but its work is per variant, and
-// every non-Play variant (krotriGithub, krotriFdroid, kyFdroid) must be Google-free: app/google-services.json
+// every non-Play variant (krotriGithub, krotriFdroid, kyGithub, kyFdroid) must be Google-free: app/google-services.json
 // is gitignored, and only krotriPlay carries Firebase. Disabled per non-Play variant rather than
 // dropped from the plugins block so krotriPlay still fails loudly on a missing google-services.json.
 val expectedGoogleServicesTaskNames = mutableListOf<String>()
@@ -462,7 +463,7 @@ androidComponents.onVariants { variant ->
         // build script, which the configuration cache cannot serialize.
         // kyFdroid is exempt: main F-Droid builds it from source with no key, then checks the unsigned
         // APK against release.yml's signed one, so refusing there failed F-Droid's build. The secrets
-        // check above still runs for it. krotriPlay, krotriGithub, and krotriFdroid are signed by us.
+        // check above still runs for it. krotriPlay, krotriGithub, kyGithub, and krotriFdroid are signed by us.
         val signingMaterialPresent = signingMaterial != null || variant.flavorName == "kyFdroid"
         doFirst {
             if (!signingMaterialPresent) {
@@ -554,6 +555,11 @@ androidComponents.onVariants { variant ->
     // repo (krotriFdroid) a distinct applicationId so the two F-Droid repos never collide.
     if (brand == "krotri" && channel == "fdroid") {
         variant.applicationId.set("org.kysecurity.mail.krotri.fdroid")
+    }
+
+    // Preserve the existing .github install and update path for Krotri.
+    if (brand == "ky" && channel == "github") {
+        variant.applicationId.set("org.kysecurity.mail.ky.github")
     }
 
     // Derived, not a literal per flavor: a hand-typed literal can drift from applicationId
@@ -661,7 +667,7 @@ androidComponents.onVariants { variant ->
 }
 
 // Google/Firebase dependencies extend ONLY into playImplementation so krotriGithub, krotriFdroid,
-// and kyFdroid provably cannot resolve them.
+// kyGithub and kyFdroid provably cannot resolve them.
 val gmsImplementation = configurations.create("gmsImplementation")
 configurations.named("playImplementation") { extendsFrom(gmsImplementation) }
 

@@ -7,7 +7,7 @@ KyPost is an Android email client for a self-hosted KyPost server. Read and send
 organize keyword-based inbox tabs, exchange PGP keys and synchronize contacts in both
 directions. Pairing creates per-device credentials; the phone does not need the mailbox’s
 IMAP/SMTP password. The Play build (`krotriPlay`) receives FCM notifications; every non-Play
-variant (`krotriGithub`, `krotriFdroid`, `kyFdroid`) is Google-free and uses UnifiedPush or pull.
+variant (`krotriGithub`, `krotriFdroid`, `kyGithub`, `kyFdroid`) is Google-free and uses UnifiedPush or pull.
 
 ## Install and pair
 
@@ -16,7 +16,7 @@ Install and configure [KyPost Server](https://github.com/Busnes-app/KyPost-Serve
 including the user’s IMAP/SMTP mailbox (or a separately qualified native mailbox). This
 client does not connect directly to an email provider.
 
-1. Use a signed APK from an actually published [GitHub release](https://github.com/Busnes-app/KyPost-for-Android/releases), or your approved Play listing. The GitHub v0.4.2 release is still a draft as of 2026-10-20; a draft is not a public download. F-Droid publication is pending. For local evaluation, use the debug build in [Development](docs/DEVELOPMENT.md#build-and-test).
+1. Use a signed APK from an actually published [GitHub release](https://github.com/Busnes-app/KyPost-for-Android/releases), or your approved Play listing. Choose `kypost-ky-github-v….apk` for self-hosted KyPost or `kypost-v….apk` for Krotri Mail. F-Droid publication is pending. For local evaluation, use the debug build in [Development](docs/DEVELOPMENT.md#build-and-test).
 2. In KyPost’s web security/device settings, create a new pairing QR/link for your everyday account. Open it in the intended KyPost channel on the phone and confirm the displayed server.
 3. Grant notification permission if wanted, then verify inbox access and a controlled send/reply. A scanned QR is not a successful pairing until registration returns success.
 4. Device sign-on through KyAuth currently supports the pinned **Play** package only. GitHub and F-Droid variants hide/refuse it; use QR/link pairing there.
@@ -39,7 +39,7 @@ channel/package is a separate install and requires pairing again. See [Channels]
 
 ## Privacy and data collection
 
-The Google/Firebase dependency details below apply to the Play (`krotriPlay`) variant only. `krotriGithub`, `krotriFdroid`, and `kyFdroid` omit those libraries; all variants still send pairing credentials to the chosen server.
+The Google/Firebase dependency details below apply to the Play (`krotriPlay`) variant only. `krotriGithub`, `krotriFdroid`, `kyGithub`, and `kyFdroid` omit those libraries; all variants still send pairing credentials to the chosen server.
 
 - The app does not use the Android advertising ID (AAID). No source file calls `AdvertisingIdClient`, and no merged manifest declares `com.google.android.gms.permission.AD_ID`.
 - No advertising or attribution library is in the dependency graph. The resolved Google Play services artifacts are `play-services-base`, `-basement`, `-cloud-messaging`, `-stats`, and `-tasks`. Neither `play-services-ads-identifier` nor `play-services-appset` is present.

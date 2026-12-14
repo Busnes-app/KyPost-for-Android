@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Self-hosted KyPost now has a separate GitHub APK. It installs alongside Krotri Mail and requires its own pairing.
 - All builds now use ZXing for pairing and OpenPGP key scans. Play users will
   see a camera permission request after confirming the QR notice.
 - The Play build no longer offers tips or subscriptions. Removing the purchase

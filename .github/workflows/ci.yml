@@ -95,13 +95,15 @@ jobs:
             checkExportedComponentsKrotriPlayDebug \
             checkExportedComponentsKrotriGithubDebug \
             checkExportedComponentsKrotriFdroidDebug \
+            checkExportedComponentsKyGithubDebug \
             checkExportedComponentsKyFdroidDebug \
             :app:resolveInstrumentedDependencies \
             testKrotriPlayDebugUnitTest \
             testKrotriGithubDebugUnitTest \
             testKrotriFdroidDebugUnitTest \
+            testKyGithubDebugUnitTest \
             testKyFdroidDebugUnitTest \
-            lint lintKrotriGithubDebug lintKrotriFdroidDebug lintKyFdroidDebug
+            lint lintKrotriGithubDebug lintKrotriFdroidDebug lintKyGithubDebug lintKyFdroidDebug
 
       # The other half of the rule above, expressed as a check rather than a comment: if
       # anything in this job regenerated the metadata, the file is dirty and the job fails.
@@ -207,7 +209,7 @@ jobs:
       # purpose. 30% is a regression tripwire with real headroom, not a target. If a legitimate
       # change pushes it over, raise it deliberately and say in the commit which rule did it.
       #
-      # All three flavors now. The note here used to say playRelease alone was enough because the
+      # Check every variant. The note here used to say playRelease alone was enough because the
       # flavors were byte-identical apart from applicationId, and to widen this "once the fdroid
       # flavor drops the Firebase dependency — at that point its R8 input differs from play's and
       # this check stops covering it". That point is now: fdroid has its own source set and its
@@ -215,7 +217,7 @@ jobs:
       - name: R8 actually obfuscated the app
         run: |
           set -euo pipefail
-          for variant in krotriPlay krotriGithub krotriFdroid kyFdroid; do
+          for variant in krotriPlay krotriGithub krotriFdroid kyGithub kyFdroid; do
             mapping=app/build/outputs/mapping/${variant}Release/mapping.txt
             test -f "$mapping" || { echo "No $mapping — is minification still enabled?" >&2; exit 1; }
             total=$(grep -cE '^org\.kysecurity\.mail\.[^ ]* ->' "$mapping")
@@ -224,7 +226,7 @@ jobs:
             test "$total" -gt 0
             test $((kept * 100 / total)) -lt 30
           done
-          for forbidden in kyPlay kyGithub; do
+          for forbidden in kyPlay; do
             if [ -e "app/build/outputs/mapping/${forbidden}Release" ] || [ -e "app/build/outputs/apk/${forbidden}" ]; then
               echo "Forbidden variant ${forbidden} was produced." >&2
               exit 1
@@ -234,7 +236,7 @@ jobs:
       # Asserted against each release build's own R8 mapping, not the build file — the build file
       # is where a mistake would live, so it cannot also be the evidence.
       #
-      # Only krotriPlay may carry proprietary Google code. krotriGithub, krotriFdroid, and kyFdroid
+      # Only krotriPlay may carry proprietary Google code. krotriGithub, krotriFdroid, kyGithub and kyFdroid
       # must all have 0 proprietary Google classes; krotriPlay acts as the positive control.
       # Scoped to firebase/gms/mlkit rather than all of com.google on purpose: com.google.zxing
       # and com.google.gson are Apache-2 and ship in every variant.
@@ -251,7 +253,7 @@ jobs:
             echo "The krotriPlay build has none either — this check is not reading what it thinks." >&2
             exit 1
           fi
-          for variant in krotriGithub krotriFdroid kyFdroid; do
+          for variant in krotriGithub krotriFdroid kyGithub kyFdroid; do
             mapping="app/build/outputs/mapping/${variant}Release/mapping.txt"
             test -f "$mapping" || { echo "No $mapping — is minification still enabled?" >&2; exit 1; }
             found=$(google_classes "$mapping")
@@ -267,7 +269,7 @@ jobs:
         run: |
           set -euo pipefail
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
-          for variant in krotriPlay krotriGithub krotriFdroid kyFdroid; do
+          for variant in krotriPlay krotriGithub krotriFdroid kyGithub kyFdroid; do
             apk=$(find "app/build/outputs/apk/$variant/release" -name '*.apk' -print -quit)
             mapping="app/build/outputs/mapping/${variant}Release/mapping.txt"
             grep -Fq 'com.journeyapps.barcodescanner.' "$mapping"
