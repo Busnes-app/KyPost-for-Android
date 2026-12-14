@@ -10,6 +10,17 @@ The floor is NIST's minimum through 2030 (SP 800-57 Part 1, SP 800-131A): 112-bi
 keys, 2048-bit RSA/DH, 224-bit elliptic curves, and a 224-bit hash wherever collision
 resistance matters (signatures).
 
+## Hosted contact interoperability
+
+`contacts/ContactBookCrypto.kt` implements the web book format for interoperability testing.
+It is not yet connected to the device keyring or sync. Each snapshot uses AES-256-GCM with a
+random 96-bit nonce and 128-bit tag. HKDF-SHA256 derives the key from the 32-byte Mail subkey,
+with 32 zero salt bytes and the NUL-separated web context (application domain, organization,
+subject, revision-specific purpose and key version) as both info and authenticated data.
+A separate HKDF context derives the HMAC-SHA256 email index key. Equal normalized addresses
+produce equal tags within the same scope and key version. Tags are visible to the server.
+`ContactBookCryptoTest` checks WebCrypto output and account, revision and framing rejection.
+
 ## Defaults
 
 Nothing below needs configuring. Every row is what the app produces or accepts out of the box.

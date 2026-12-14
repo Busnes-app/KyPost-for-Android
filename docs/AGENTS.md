@@ -5,6 +5,7 @@
 Own the product's user manual and documentation workflow.
 
 ## Ownership
+- `HOSTED-CONTACTS.md` owns the proposed Android encrypted address-book integration and its release evidence.
 
 - `play-store/` owns Krotri Mail listing copy, reviewer access, Data safety draft and the signed-build qualification checklist. Keep reviewer credentials out of these files.
 

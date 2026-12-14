@@ -90,8 +90,9 @@ they leave the app.
 
 ## Secure design principles applied
 
-- **Least privilege.** The device secret authorises push, pull, contact sync and MFA response,
+- **Least privilege.** The device secret authorises push, pull, self-hosted contact sync and MFA response,
   never webmail sign-in. Contacts from other accounts upload only from accounts the user picks.
+  Known hosted Mail origins refuse the legacy contact and group clients locally. Encrypted hosted sync remains a launch requirement.
   All builds request CAMERA only after the user continues past the QR notice. CI checks the manifest permission.
   Bring kept contacts records `omitUnusableKey:true` only in its pending replay:
   the relay's validator may omit a refused key while importing that contact.

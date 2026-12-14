@@ -980,7 +980,11 @@ Owns production Android app code and resources.
   launcher badge.
 - Keyword refresh is best-effort every 90 seconds while inbox UI is foregrounded (both connection modes).
 - Background keyword staleness is accepted; app catches up on next foreground refresh.
-- Contact sync (`contacts/` package) mirrors `push/`'s repository+coordinator+singleton-graph shape:
+- Hosted contacts require the encrypted web book. Reject legacy contact, dedupe and group traffic
+  to production, staging and demo Mail hosts regardless of build brand. Do not acknowledge pending
+  edits on refusal. `ContactBookCrypto` implements the web envelope and address tags only. It must
+  receive the verified foreground keyring scope, never a scope inferred from the book response.
+- Self-hosted contact sync (`contacts/` package) mirrors `push/`'s repository+coordinator+singleton-graph shape:
   `ContactSyncClient` (OkHttp, device-id/secret auth) pulls/pushes `/api/contacts/sync`,
   `ContactSyncRepository` applies the delta into Room, and `ContactCursorStore` persists a
   per-subscriber cursor in Room alongside the contact outbox so acknowledgement is atomic.
