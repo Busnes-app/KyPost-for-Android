@@ -90,6 +90,8 @@ CodeQL builds all debug flavors without the build cache so extraction sees compi
 
 ## Release publication
 
+- Krotri Mail Play art and version-code notes live in `store/play/en-US/`. Use the Rookery crow in a tree beside the Mail branding. Keep KyPost F-Droid metadata separate.
+
 - `release.yml` attaches verified assets to an existing release, preserving notes and draft
   status. It creates a draft only when no release exists; asset collisions fail without overwriting.
 - `python3 scripts/test-release-publication.py` exercises existing/new releases and collision
