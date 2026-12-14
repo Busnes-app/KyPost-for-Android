@@ -5,11 +5,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.verify.domain.DomainVerificationManager
 import android.content.pm.verify.domain.DomainVerificationUserState
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
 import java.security.MessageDigest
@@ -50,7 +50,7 @@ internal object HostedSignIn {
     fun begin(activity: LockedActivity) {
         val origin = if (BuildConfig.APPLICATION_ID.endsWith(".staging")) "https://mail.staging.krotri.app" else BuildConfig.HOSTED_SERVER
         if (origin.isEmpty()) return
-        val domain = Uri.parse(origin).host ?: return
+        val domain = origin.toUri().host ?: return
         val state = activity.getSystemService(DomainVerificationManager::class.java)
             .getDomainVerificationUserState(activity.packageName)
         if (state?.isLinkHandlingAllowed != true || state.hostToStateMap[domain] != DomainVerificationUserState.DOMAIN_STATE_VERIFIED) {
@@ -75,7 +75,7 @@ internal object HostedSignIn {
                 pending = flow
                 handler.removeCallbacks(expiry)
                 handler.postDelayed(expiry, 18 * 60_000L)
-                val tab = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(target)
+                val tab = Intent(Intent.ACTION_VIEW, url.toUri()).setPackage(target)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY)
                     .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
                 activity.startActivity(tab)
