@@ -521,13 +521,15 @@ class ContactEditActivity : LockedActivity() {
 
         lifecycleScope.launch {
             val graph = ContactsRuntime.graph(this@ContactEditActivity)
-            if (!graph.allowLegacyEdit()) return@launch
-            if (existingUid.isBlank()) {
-                graph.repository.queueCreate(dto, session = openedSession)
-            } else {
-                // The user's own edit, behind the app lock, is not the third-party rebind this catches.
-                graph.repository.queueUpdate(dto, identityChanged = false, session = openedSession)
+            val saved = graph.commitLegacyEdit {
+                if (existingUid.isBlank()) {
+                    graph.repository.queueCreate(dto, session = openedSession)
+                } else {
+                    // The user's own edit, behind the app lock, is not the third-party rebind this catches.
+                    graph.repository.queueUpdate(dto, identityChanged = false, session = openedSession)
+                }
             }
+            if (!saved) return@launch
             graph.coordinator.syncNowAsync()
             DeviceContactsRuntime.graph(this@ContactEditActivity).coordinator.syncNowAsync()
             Toast.makeText(this@ContactEditActivity, R.string.contacts_saved, Toast.LENGTH_SHORT).show()
@@ -551,12 +553,12 @@ class ContactEditActivity : LockedActivity() {
             return
         }
         lifecycleScope.launch {
-            if (!ContactsRuntime.graph(this@ContactEditActivity).allowLegacyEdit()) return@launch
-            val deviceGraph = DeviceContactsRuntime.graph(this@ContactEditActivity)
-            deviceGraph.repository.deleteDeviceRawContact(existingUid)
-
             val graph = ContactsRuntime.graph(this@ContactEditActivity)
-            graph.repository.queueDelete(existingUid, existingRev, session = openedSession)
+            val removed = graph.commitLegacyEdit {
+                graph.repository.queueDelete(existingUid, existingRev, session = openedSession)
+            }
+            if (!removed || !org.kysecurity.mail.ProcessState.isCurrent(openedSession)) return@launch
+            DeviceContactsRuntime.graph(this@ContactEditActivity).repository.deleteDeviceRawContact(existingUid)
             graph.coordinator.syncNowAsync()
             finish()
         }

@@ -26,6 +26,17 @@ class ContactsGraph(context: Context) {
     /** Never report a local-only change as saved to a hosted account. */
     internal suspend fun allowLegacyEdit(): Boolean {
         if (!repository.requiresEncryptedBook()) return true
+        return explainRefusal()
+    }
+
+    internal suspend fun commitLegacyEdit(write: suspend () -> Unit): Boolean = try {
+        write()
+        true
+    } catch (_: ContactWriteRefused) {
+        explainRefusal()
+    }
+
+    private fun explainRefusal(): Boolean {
         android.widget.Toast.makeText(
             appContext, org.kysecurity.mail.R.string.contacts_encrypted_book_pending, android.widget.Toast.LENGTH_LONG,
         ).show()

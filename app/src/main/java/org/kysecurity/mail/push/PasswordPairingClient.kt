@@ -212,7 +212,7 @@ class PasswordPairingClient(
     private suspend fun get(url: HttpUrl) = call(Request.Builder().url(url).get().build())
 
     private suspend fun call(request: Request): Result<Pair<Int, String>> = withContext(Dispatchers.IO) {
-        callFactory.executeSync(request) { response -> response.code to response.body?.string().orEmpty() }
+        callFactory.executeSync(request) { response -> response.code to response.body.string() }
     }
 
     private fun unreachable(e: Throwable) = PairingParseResult.Error(e.message ?: "Could not reach the server")

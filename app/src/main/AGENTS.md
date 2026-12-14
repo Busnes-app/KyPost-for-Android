@@ -980,6 +980,7 @@ Owns production Android app code and resources.
   launcher badge.
 - Keyword refresh is best-effort every 90 seconds while inbox UI is foregrounded (both connection modes).
 - Background keyword staleness is accepted; app catches up on next foreground refresh.
+- A refused Room write rolls back the entire import. Only report success, mirror or schedule sync after the edit commits.
 - Hosted contacts require the encrypted web book. Reject legacy contact, dedupe and group traffic
   to production, staging and demo Mail hosts regardless of build brand. Do not acknowledge pending
   edits on refusal. Stop before adoption, retained-contact decisions, device mirroring, changes

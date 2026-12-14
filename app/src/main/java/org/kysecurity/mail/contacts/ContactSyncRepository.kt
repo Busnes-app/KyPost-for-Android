@@ -38,6 +38,9 @@ sealed class ContactDedupeOutcome {
     data class Retry(val message: String) : ContactDedupeOutcome()
 }
 
+/** Raised inside the Room transaction so callers cannot commit a partial import or a phantom link. */
+internal class ContactWriteRefused : IllegalStateException("Contact account unavailable")
+
 class ContactSyncRepository(
     private val db: AppDatabase,
     private val client: ContactSyncClient,
@@ -297,7 +300,7 @@ class ContactSyncRepository(
         val localUid = UUID.randomUUID().toString()
         val localCopy = contact.copy(uid = localUid, omitUnusableKey = false)
         db.withTransaction {
-            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) return@withTransaction
+            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) throw ContactWriteRefused()
             db.contactDao().upsertAll(listOf(localCopy.toEntity(verifiedInPerson = verifiedInPerson)))
             if (verifiedInPerson) recordVerifiedKey(localCopy)
             recordRevocations(localCopy)
@@ -316,10 +319,13 @@ class ContactSyncRepository(
 
     /** All or nothing, and only into an empty outbox: until the push is batched, a larger push
      *  could pass the server's 500-change cap and wedge the outbox. False means it was not empty. */
-    suspend fun queueImport(contacts: List<ContactDto>): Boolean = db.withTransaction {
-        if (requiresEncryptedBook() || db.pendingContactChangeDao().getAllPending().isNotEmpty()) return@withTransaction false
-        contacts.forEach { queueCreate(it) }
-        true
+    suspend fun queueImport(contacts: List<ContactDto>): Boolean {
+        val session = ProcessState.generation()
+        return db.withTransaction {
+            if (db.pendingContactChangeDao().getAllPending().isNotEmpty()) return@withTransaction false
+            contacts.forEach { queueCreate(it, session = session) }
+            true
+        }
     }
 
     /** [verifiedInPerson] is set only by the PGP QR flow, after an out-of-band comparison. It is
@@ -332,7 +338,7 @@ class ContactSyncRepository(
         session: Long? = null,
     ) {
         db.withTransaction {
-            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) return@withTransaction
+            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) throw ContactWriteRefused()
             val previous = db.contactDao().getByUid(contact.uid)
             db.contactDao().upsertAll(listOf(contact.toEntity(previous, verifiedInPerson, identityChanged)))
             if (verifiedInPerson) recordVerifiedKey(contact)
@@ -352,7 +358,7 @@ class ContactSyncRepository(
 
     suspend fun queueDelete(uid: String, rev: Long, session: Long? = null) {
         db.withTransaction {
-            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) return@withTransaction
+            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) throw ContactWriteRefused()
             db.contactDao().deleteByUids(listOf(uid))
             enqueueCoalesced(
                 PendingContactChangeEntity(
