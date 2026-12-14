@@ -283,6 +283,15 @@
             </com.google.android.material.chip.ChipGroup>
 
             <TextView
+                android:id="@+id/pushPairingNeedsDistributor"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/push_pairing_needs_distributor"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/push_pairing_encryption_hint"
