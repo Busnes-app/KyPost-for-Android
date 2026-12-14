@@ -12,7 +12,7 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
 
 - Per-device `deviceId`/`deviceSecret` pairing (`X-Kypost-Device-Id`/`X-Kypost-Device-Secret`
   headers, `PairingAuthHeaders.kt`) is the single auth mechanism for every backend call the app
-  makes: native push pull, contact sync (`/api/contacts/sync`), groups (`/api/groups`), PGP QR
+  makes: native push pull, self-hosted contacts (`/api/contacts/sync`), encrypted Krotri contacts (`/api/native/contact-book`), groups (`/api/groups`), PGP QR
   token mint (`/api/pgp/qr/token`), PGP bootstrap (`/api/pgp/bootstrap`), recipient key lookup
   (`/api/pgp/recipients/check`, and `/api/pgp/recipients/resolve` for client-side encrypted send
   only), mail relay (`/api/inbox`, `/api/inbox/folders`,
@@ -23,7 +23,7 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   persist whatever it receives unconditionally, overwriting any prior value, since every
   successful register invalidates the previous secret. A paired device's later resyncs use
   `POST /api/notifications/native/refresh`, which is authenticated by that secret and mints none.
-  No bearer tokens, no cookies, no separate mobile login. (Replaces the earlier account-wide `sub`/`hash` shared-secret scheme, which the
+  Hosted OIDC bootstrap uses its short-lived bearer token only for the keyring binding. Never pass it to contact routes. (Replaces the earlier account-wide `sub`/`hash` shared-secret scheme, which the
   backend removed entirely — no dual-auth fallback.)
 - The relay's TLS certificate is pinned TOFU over **the leaf certificate, and nothing else**, and
   the pin is refreshed on every successful registration. `app/src/main/AGENTS.md` is the authority

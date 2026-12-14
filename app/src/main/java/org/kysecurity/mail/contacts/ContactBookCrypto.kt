@@ -72,7 +72,7 @@ internal class ContactBookCrypto(private val org: String, private val subject: S
             mac.init(SecretKeySpec(key, "HmacSHA256"))
             buildList {
                 for (email in emails) {
-                    val address = email.trim { it == '\uFEFF' || (it.isWhitespace() && it !in '\u001C'..'\u001F') }.lowercase()
+                    val address = normalizedAddress(email)
                     if (address.isEmpty()) continue
                     require(size < 100_000)
                     add(Base64.getEncoder().encodeToString(mac.doFinal(address.toByteArray())))
@@ -86,3 +86,5 @@ internal class ContactBookCrypto(private val org: String, private val subject: S
         val random = SecureRandom()
     }
 }
+
+internal fun normalizedAddress(email: String) = email.trim { it == '\uFEFF' || (it.isWhitespace() && it !in '\u001C'..'\u001F') }.lowercase()

@@ -445,7 +445,7 @@
     <string name="contacts_empty">No contacts yet. Pair this device and tap + to add one.</string>
     <string name="contacts_add">Add contact</string>
     <string name="contacts_refresh">Sync now</string>
-    <string name="contacts_encrypted_book_pending">Open webmail to edit your encrypted address book. Sync is unavailable in this build.</string>
+    <string name="contacts_encrypted_book_pending">Refresh Contacts and unlock your encrypted address book before editing.</string>
     <string name="contacts_sync_success">Contacts synced</string>
     <string name="contacts_sync_awaiting_choice">Not synced: choose whether to bring the contacts on this phone into this account first.</string>
     <plurals name="kept_contacts_title">
@@ -915,4 +915,17 @@
     <string name="qr_camera_title">Scan a QR code?</string>
     <string name="qr_camera_notice">The scanner uses your camera to read QR codes on this device. Camera images are never saved or sent. Only scan codes from sources you trust.</string>
     <string name="qr_camera_continue">Continue</string>
+    <string name="book_unlock">Unlock encrypted contacts</string>
+    <string name="book_link_required">Mail needs a verified sign-in link. Enable Open supported links for Mail and try again.</string>
+    <string name="book_browser">Install a supported version of Chrome or Firefox to sign in.</string>
+    <string name="book_signin_failed">Could not unlock this account. Check the account and device lock, then sign in again.</string>
+    <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
+    <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
+    <string name="book_conflict">Choose which version to keep</string>
+    <string name="book_versions">Phone\n%1$s\n\nWeb\n%2$s</string>
+    <string name="book_deleted">Deleted</string>
+    <string name="book_phone">Keep phone version</string>
+    <string name="book_web">Keep web version</string>
+    <string name="book_later">Decide later</string>
+    <string name="book_pending">Saved on this phone. Refresh Contacts to sync.</string>
 </resources>

@@ -228,7 +228,14 @@ class ContactsListActivity : LockedActivity() {
         if (accountSetup && redirectedToUnlock) PendingAccountSetup.markInterrupted(setupToken)
     }
 
+    private val encryptedContacts by lazy { HostedContactsUi(this) }
+
     override fun onStartUnlocked() {
+        if (!pickMode && !accountSetup) lifecycleScope.launch {
+            if (ContactsRuntime.graph(this@ContactsListActivity).repository.requiresEncryptedBook()) {
+                encryptedContacts.refresh(automatic = true)
+            }
+        }
         // Observer only lives while the Contacts UI is visible — registering it globally caused
         // sync feedback loops. syncNowAsync() no-ops internally when device sync is disabled.
         val graph = DeviceContactsRuntime.graph(this)
@@ -248,6 +255,7 @@ class ContactsListActivity : LockedActivity() {
     }
 
     override fun onStop() {
+        encryptedContacts.stop()
         super.onStop()
         if (redirectedToUnlock) return
         DeviceContactsRuntime.graph(this).observer.unregister()
@@ -467,7 +475,12 @@ class ContactsListActivity : LockedActivity() {
     // outcome back, matching the error table in Mobile_Contact_Sync.md.
     private fun syncAndReport() {
         lifecycleScope.launch {
-            val outcome = ContactsRuntime.graph(this@ContactsListActivity).repository.sync()
+            val repo = ContactsRuntime.graph(this@ContactsListActivity).repository
+            if (repo.requiresEncryptedBook()) {
+                encryptedContacts.refresh(automatic = false)
+                return@launch
+            }
+            val outcome = repo.sync()
             Toast.makeText(this@ContactsListActivity, syncOutcomeText(outcome), Toast.LENGTH_SHORT).show()
         }
     }

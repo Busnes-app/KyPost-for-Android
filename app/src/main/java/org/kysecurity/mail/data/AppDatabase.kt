@@ -8,6 +8,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
+        HostedBook::class,
+        BookChunk::class,
         EmailEntity::class,
         FolderEntity::class,
         ContactEntity::class,
@@ -19,11 +21,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecipientPinEntity::class,
         ImportedDeviceContactEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
+    abstract fun hostedBookDao(): HostedBookDao
     abstract fun emailDao(): EmailDao
     abstract fun folderDao(): FolderDao
     abstract fun contactDao(): ContactDao
@@ -239,6 +242,13 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `imported_device_contacts` (`sourceKey` TEXT NOT NULL, PRIMARY KEY(`sourceKey`))",
                 )
+            }
+        }
+
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS hosted_book (id INTEGER NOT NULL PRIMARY KEY, subscriber TEXT NOT NULL, device TEXT NOT NULL, scope TEXT NOT NULL, iv BLOB NOT NULL, wrapped BLOB NOT NULL, revision INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS hosted_snapshot (position INTEGER NOT NULL PRIMARY KEY, bytes BLOB NOT NULL)")
             }
         }
     }

@@ -292,6 +292,18 @@ class ContactSyncRepository(
         }
     }
 
+    /** System mirroring has no foreground session and can never enqueue hosted changes. */
+    private suspend fun requireEditor(session: Long?) {
+        if (session != null && !ProcessState.isCurrent(session)) throw ContactWriteRefused()
+        if (!requiresEncryptedBook()) return
+        if (session == null) throw ContactWriteRefused()
+        val pair = pairingProvider() ?: throw ContactWriteRefused()
+        val record = db.hostedBookDao().read() ?: throw ContactWriteRefused()
+        if (record.revision < 0 || record.wrapped.isEmpty() || pair.deviceId != record.device || pair.subscriberId != record.subscriber ||
+            ownerStore?.contactsOwner() != pair.contactsAccount() || !pair.requiresEncryptedBook() ||
+            !ProcessState.isCurrent(session)) throw ContactWriteRefused()
+    }
+
     /** The local uid is permanent: the server stores an unknown uid as a create, so a replayed
      *  push lands on the same contact. [verifiedInPerson] as for [queueUpdate]. [session], when
      *  given, is the editor's: a write from an ended session changes nothing, checked inside the
@@ -300,7 +312,7 @@ class ContactSyncRepository(
         val localUid = UUID.randomUUID().toString()
         val localCopy = contact.copy(uid = localUid, omitUnusableKey = false)
         db.withTransaction {
-            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) throw ContactWriteRefused()
+            requireEditor(session)
             db.contactDao().upsertAll(listOf(localCopy.toEntity(verifiedInPerson = verifiedInPerson)))
             if (verifiedInPerson) recordVerifiedKey(localCopy)
             recordRevocations(localCopy)
@@ -338,7 +350,7 @@ class ContactSyncRepository(
         session: Long? = null,
     ) {
         db.withTransaction {
-            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) throw ContactWriteRefused()
+            requireEditor(session)
             val previous = db.contactDao().getByUid(contact.uid)
             db.contactDao().upsertAll(listOf(contact.toEntity(previous, verifiedInPerson, identityChanged)))
             if (verifiedInPerson) recordVerifiedKey(contact)
@@ -358,7 +370,7 @@ class ContactSyncRepository(
 
     suspend fun queueDelete(uid: String, rev: Long, session: Long? = null) {
         db.withTransaction {
-            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) throw ContactWriteRefused()
+            requireEditor(session)
             db.contactDao().deleteByUids(listOf(uid))
             enqueueCoalesced(
                 PendingContactChangeEntity(
@@ -386,7 +398,7 @@ class ContactSyncRepository(
     }
 
     /** Folds a verifiable revocation in [synced]'s key into each pin for its addresses. */
-    private suspend fun recordRevocations(synced: ContactDto) {
+    internal suspend fun recordRevocations(synced: ContactDto) {
         val key = synced.pgpKey?.takeIf { it.isNotBlank() } ?: return
         val dao = db.recipientPinDao()
         val revoked = synced.emails.map { it.value.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()

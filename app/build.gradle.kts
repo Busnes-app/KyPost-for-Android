@@ -562,6 +562,19 @@ androidComponents.onVariants { variant ->
         variant.applicationId.set("org.kysecurity.mail.ky.github")
     }
 
+    if (brand == "krotri") {
+        val staging = variant.buildType == "debug" && providers.gradleProperty("mailStaging").orNull == "true"
+        variant.manifestPlaceholders.put("mailCallbackHost", if (staging) "mail.staging.krotri.app" else "mail.krotri.app")
+        if (staging) {
+            val suffix = when (channel) {
+                "fdroid" -> ".krotri.fdroid"
+                "github" -> ".github"
+                else -> ""
+            }
+            variant.applicationId.set("org.kysecurity.mail$suffix.staging")
+        }
+    }
+
     // Derived, not a literal per flavor: a hand-typed literal can drift from applicationId
     // without the build noticing, and DeviceContactAccount.ACCOUNT_TYPE computes exactly this
     // string from BuildConfig.APPLICATION_ID at runtime. See the resValue comment in defaultConfig.
@@ -580,7 +593,9 @@ androidComponents.onVariants { variant ->
     val mergedManifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
     // Resolved here, at configuration time, into a plain Set the task action captures — the
     // action must not reference `variant` or it cannot be serialized to the configuration cache.
-    val allowed = allowedExportedComponents +
+    // The callback consumes only a live, state-matched handoff and checks the full binding.
+    val callbacks = if (brand == "krotri") setOf("org.kysecurity.mail.hosted.HostedCallbackActivity") else emptySet()
+    val allowed = allowedExportedComponents + callbacks +
         if (channel == "play") gmsExportedComponents else emptySet()
     val gate = tasks.register("checkExportedComponents${variant.name.replaceFirstChar { it.uppercase() }}") {
         description = "Fails if the merged manifest exports a component outside the allowlist."

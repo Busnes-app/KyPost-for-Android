@@ -12,8 +12,11 @@ resistance matters (signatures).
 
 ## Hosted contact interoperability
 
-`contacts/ContactBookCrypto.kt` implements the web book format for interoperability testing.
-It is not yet connected to the device keyring or sync. Each snapshot uses AES-256-GCM with a
+The native OIDC flow uses S256 PKCE and a one-time X-Wing HPKE handoff with HKDF-SHA256
+and AES-256-GCM. The handoff transcript binds the issuer, account, client, key generation,
+version, code, redirect, public key and nonce. Android Keystore wraps the scoped subkey
+with AES-GCM and requires strong biometric or device credential authorization per operation.
+In `contacts/ContactBookCrypto.kt` each snapshot uses AES-256-GCM with a
 random 96-bit nonce and 128-bit tag. HKDF-SHA256 derives the key from the 32-byte Mail subkey,
 with 32 zero salt bytes and the NUL-separated web context (application domain, organization,
 subject, revision-specific purpose and key version) as both info and authenticated data.

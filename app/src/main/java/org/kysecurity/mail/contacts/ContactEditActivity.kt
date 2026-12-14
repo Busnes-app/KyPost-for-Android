@@ -530,9 +530,12 @@ class ContactEditActivity : LockedActivity() {
                 }
             }
             if (!saved) return@launch
-            graph.coordinator.syncNowAsync()
-            DeviceContactsRuntime.graph(this@ContactEditActivity).coordinator.syncNowAsync()
-            Toast.makeText(this@ContactEditActivity, R.string.contacts_saved, Toast.LENGTH_SHORT).show()
+            val hosted = graph.repository.requiresEncryptedBook()
+            if (!hosted) {
+                graph.coordinator.syncNowAsync()
+                DeviceContactsRuntime.graph(this@ContactEditActivity).coordinator.syncNowAsync()
+            }
+            Toast.makeText(this@ContactEditActivity, if (hosted) R.string.book_pending else R.string.contacts_saved, Toast.LENGTH_SHORT).show()
             finish()
         }
     }
@@ -558,8 +561,10 @@ class ContactEditActivity : LockedActivity() {
                 graph.repository.queueDelete(existingUid, existingRev, session = openedSession)
             }
             if (!removed || !org.kysecurity.mail.ProcessState.isCurrent(openedSession)) return@launch
-            DeviceContactsRuntime.graph(this@ContactEditActivity).repository.deleteDeviceRawContact(existingUid)
-            graph.coordinator.syncNowAsync()
+            if (!graph.repository.requiresEncryptedBook()) {
+                DeviceContactsRuntime.graph(this@ContactEditActivity).repository.deleteDeviceRawContact(existingUid)
+                graph.coordinator.syncNowAsync()
+            }
             finish()
         }
     }

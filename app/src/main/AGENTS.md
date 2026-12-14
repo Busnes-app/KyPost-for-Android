@@ -986,7 +986,13 @@ Owns production Android app code and resources.
   to production, staging and demo Mail hosts regardless of build brand. Do not acknowledge pending
   edits on refusal. Stop before adoption, retained-contact decisions, device mirroring, changes
   to local contacts and group refresh. Use the non-secret stored origin even when locked.
-  Recheck at Room writes. Unknown origins cannot authorize mirroring or mutation. Leave the offline sample database independent. `ContactBookCrypto` implements the web envelope and address tags only. It must
+  Recheck at Room writes. Unknown origins cannot authorize mirroring or mutation. Leave the offline sample database independent.
+  Only `HostedSignIn` may install the scoped Mail subkey after verified App Link sign-in.
+  `HostedBookSync` runs from the foreground Contacts screen after a system unlock.
+  Room v19 stores the complete snapshot in chunks alongside the edit outbox. Keep the
+  authenticated baseline until the new snapshot and exact acknowledged edits commit together.
+  Webmail alone migrates readable books. Defer conflicting writes until the user chooses
+  the phone or web version. `ContactBookCrypto` implements the web envelope and address tags. It must
   receive the verified foreground keyring scope, never a scope inferred from the book response.
 - Self-hosted contact sync (`contacts/` package) mirrors `push/`'s repository+coordinator+singleton-graph shape:
   `ContactSyncClient` (OkHttp, device-id/secret auth) pulls/pushes `/api/contacts/sync`,
