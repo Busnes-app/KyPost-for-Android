@@ -57,6 +57,14 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 } finally { key.fill(0) }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: MailKeyLost) {
+                // The wrapped book key can never open again; ask for the sign-in that rewraps it.
+                if (ProcessState.isCurrent(session)) {
+                    MailVault.forget()
+                    dao.save(record.copy(wrapped = byteArrayOf()))
+                    activity.showBookSignIn(true)
+                }
+                message(R.string.contacts_book_sign_in_needed)
             } catch (e: BookResponse) {
                 when {
                     e.status == 409 && e.reason == "web_migration_required" -> message(R.string.book_migrate)

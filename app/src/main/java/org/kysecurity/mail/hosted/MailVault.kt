@@ -1,6 +1,7 @@
 package org.kysecurity.mail.hosted
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import androidx.biometric.BiometricManager.Authenticators
 import androidx.biometric.BiometricPrompt
@@ -30,6 +31,10 @@ internal fun newMailOpenCipher(key: SecretKey, iv: ByteArray): Cipher {
 internal fun mailKeyBinding(subscriber: String, device: String, scope: String) =
     buildJsonArray { add(subscriber); add(device); add(scope) }.toString().encodeToByteArray()
 
+/** The device key is gone or Android invalidated it (a new fingerprint does that); only a fresh
+ *  sign-in, which wraps the book key again, recovers. */
+internal class MailKeyLost : Exception()
+
 internal object MailVault {
     private const val alias = "mail.hosted.subkey.v1"
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -43,7 +48,7 @@ internal object MailVault {
 
     private fun key(create: Boolean): SecretKey {
         (store().getKey(alias, null) as? SecretKey)?.let { return it }
-        check(create)
+        if (!create) throw MailKeyLost()
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -62,14 +67,22 @@ internal object MailVault {
         scope: String,
         secret: ByteArray,
     ): HostedBook? {
-        val cipher = authorize(activity, newMailWrapCipher(key(true))) ?: return null
+        // A key invalidated since the last sign-in can never wrap again: replace it.
+        val fresh = try { newMailWrapCipher(key(true)) } catch (_: KeyPermanentlyInvalidatedException) {
+            forget()
+            newMailWrapCipher(key(true))
+        }
+        val cipher = authorize(activity, fresh) ?: return null
         cipher.updateAAD(mailKeyBinding(subscriber, device, scope))
         return HostedBook(subscriber = subscriber, device = device, scope = scope,
             iv = cipher.iv, wrapped = cipher.doFinal(secret))
     }
 
     suspend fun open(activity: FragmentActivity, record: HostedBook): ByteArray? {
-        val cipher = authorize(activity, newMailOpenCipher(key(false), record.iv)) ?: return null
+        val opening = try { newMailOpenCipher(key(false), record.iv) } catch (_: KeyPermanentlyInvalidatedException) {
+            throw MailKeyLost()
+        }
+        val cipher = authorize(activity, opening) ?: return null
         cipher.updateAAD(mailKeyBinding(record.subscriber, record.device, record.scope))
         return cipher.doFinal(record.wrapped)
     }
