@@ -229,6 +229,15 @@ class ContactsListActivity : LockedActivity() {
     }
 
     private val encryptedContacts by lazy { HostedContactsUi(this) }
+    private var lastSyncStatus: ContactSyncStatus = ContactSyncStatus.Idle
+    private var bookSignInNeeded = false
+
+    /** No address book key on this device: sync can only start after a Krotri Account sign-in. */
+    internal fun showBookSignIn(needed: Boolean) {
+        if (bookSignInNeeded == needed) return
+        bookSignInNeeded = needed
+        renderSyncStatus(lastSyncStatus)
+    }
 
     override fun onStartUnlocked() {
         if (!pickMode && !accountSetup) lifecycleScope.launch {
@@ -495,6 +504,15 @@ class ContactsListActivity : LockedActivity() {
     }
 
     private fun renderSyncStatus(status: ContactSyncStatus) {
+        lastSyncStatus = status
+        if (bookSignInNeeded) {
+            // Retry runs syncAndReport, which starts the sign-in that delivers the key.
+            syncBanner.visibility = View.VISIBLE
+            syncRetry.visibility = View.VISIBLE
+            applyStatusText(this, syncStatusText, StatusTone.WARNING)
+            syncStatusText.setText(R.string.contacts_book_sign_in_needed)
+            return
+        }
         syncBanner.visibility = if (status == ContactSyncStatus.Idle) View.GONE else View.VISIBLE
         syncRetry.visibility = if (status is ContactSyncStatus.Stuck) View.VISIBLE else View.GONE
         applyStatusText(this, syncStatusText, if (status is ContactSyncStatus.Stuck) StatusTone.WARNING else StatusTone.NEUTRAL)

@@ -31,9 +31,12 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
             val record = dao.read()
             if (record == null || record.device != pair.deviceId || record.subscriber != pair.subscriberId ||
                 record.wrapped.isEmpty()) {
+                // A QR-paired phone never received the key; say so rather than fail silently.
+                activity.showBookSignIn(true)
                 if (!automatic) HostedSignIn.begin(activity)
                 return@launch
             }
+            activity.showBookSignIn(false)
             if (automatic && freshness.isFresh(record.device, android.os.SystemClock.elapsedRealtime()) &&
                 db.pendingContactChangeDao().getAllPending().isEmpty()) return@launch
             val session = ProcessState.generation()
@@ -73,7 +76,13 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                                 }
                             }
                         }
-                        message(R.string.contacts_sync_unauthorized)
+                        // Only a lost pairing needs re-pairing; a refused key needs a fresh sign-in.
+                        if (e.reason == "device_revoked" || e.reason == "session_expired") {
+                            message(R.string.contacts_sync_unauthorized)
+                        } else {
+                            activity.showBookSignIn(true)
+                            message(R.string.contacts_book_sign_in_needed)
+                        }
                     }
                     else -> message(R.string.book_failed)
                 }

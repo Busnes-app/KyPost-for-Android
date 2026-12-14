@@ -60,7 +60,12 @@ sealed class MailOutcome<out T> {
 fun MailOutcome<*>.userFacingMessage(): String? = when (this) {
     is MailOutcome.Success -> null
     is MailOutcome.NotConfigured -> "Set up your mail account on the web app first"
-    is MailOutcome.Unauthorized -> "Device pairing expired or invalid — re-pair this device in Settings"
+    // SESSION_ENDED is local: pairing or unlocking changed mid-request; the pairing itself is fine.
+    is MailOutcome.Unauthorized -> if (message == SESSION_ENDED) {
+        "Interrupted because this device's session changed — try again"
+    } else {
+        "Device pairing expired or invalid — re-pair this device in Settings"
+    }
     is MailOutcome.ServiceUnavailable -> "Mail relay is unavailable: $message"
     is MailOutcome.UpstreamFailure -> "Couldn't reach the mail server: $message"
     is MailOutcome.BadRequest -> message
