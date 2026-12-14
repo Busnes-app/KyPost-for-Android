@@ -74,8 +74,10 @@ internal object HostedSignIn {
                 pending = flow
                 handler.removeCallbacks(expiry)
                 handler.postDelayed(expiry, 18 * 60_000L)
+                // No FLAG_ACTIVITY_NO_HISTORY: it closes the tab when the user leaves to approve the
+                // sign-in in Auth, which killed every push-approved sign-in.
                 val tab = Intent(Intent.ACTION_VIEW, url.toUri()).setPackage(target)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
                 activity.startActivity(tab)
             } catch (e: CancellationException) {
