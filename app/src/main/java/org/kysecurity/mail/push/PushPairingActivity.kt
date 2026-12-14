@@ -73,6 +73,7 @@ class PushPairingActivity : LockedActivity() {
     private lateinit var btnTryDemo: Button
     private lateinit var chipUseUnifiedPush: Chip
     private lateinit var chipUseFirebase: Chip
+    private lateinit var needsDistributorText: TextView
 
     private lateinit var statusText: TextView
     private lateinit var serverUrlText: TextView
@@ -96,6 +97,8 @@ class PushPairingActivity : LockedActivity() {
     private val reviewLoginTaps = ReviewLoginTaps()
     private var reviewLoginArmed = false
     private var renderedUnifiedPush = false
+    // Re-read on resume: Play services can be installed, disabled or updated while we are away.
+    private var firebaseAvailable = false
 
     private val dateFormat: DateFormat = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
 
@@ -176,6 +179,8 @@ class PushPairingActivity : LockedActivity() {
         super.onResume()
         if (redirectedToUnlock) return
         applyThemeToActivity(this)
+        firebaseAvailable = ChannelPush.firebaseAvailable(this)
+        render(viewModel.uiState.value)
         applyKyPostTopBar(this, getString(R.string.menu_pairing))
         // One filled button per group: Krotri unpaired highlights Krotri Account sign-in; Ky and
         // paired screens highlight Scan QR. Other ways in and maintenance actions stay secondary.
@@ -253,6 +258,7 @@ class PushPairingActivity : LockedActivity() {
         btnReconnectServer = findViewById(R.id.btnReconnectServer)
         chipUseUnifiedPush = findViewById(R.id.chipUseUnifiedPush)
         chipUseFirebase = findViewById(R.id.chipUseFirebase)
+        needsDistributorText = findViewById(R.id.pushPairingNeedsDistributor)
         approvalPanel = findViewById(R.id.pushPairingApprovalPanel)
         approvalCodeText = findViewById(R.id.pushPairingApprovalCode)
         approvalServerText = findViewById(R.id.pushPairingApprovalServer)
@@ -312,7 +318,7 @@ class PushPairingActivity : LockedActivity() {
             applyStatusText(this, syncErrorText, StatusTone.DANGER)
         }
 
-        transportText.text = getString(R.string.push_pairing_transport, transportLabel(state.transport))
+        transportText.text = getString(R.string.push_pairing_transport, transportLabel(state.transport, firebaseAvailable))
 
         latestSenderText.text =
             getString(R.string.push_pairing_latest_sender, state.latestPayload?.let { PushPayloadParser.title(it) } ?: none)
@@ -334,26 +340,32 @@ class PushPairingActivity : LockedActivity() {
             applyPrimaryButtonTheme(this, btnScanQr)
         }
         val isUnifiedPush = state.transport == PushTransport.UNIFIED_PUSH
+        val choice = pushChoice(state)
         val busy = state.isWorking || ReviewExchangeState.inFlight.value
+        val pairable = !busy && choice.canPair
         btnResyncToken.isEnabled = !busy
         btnUnpairDevice.isEnabled = !busy
         // Only meaningful once something is stored to reset.
         btnReconnectServer.isEnabled = !busy && paired
-        btnAccountSignIn.isEnabled = !busy
-        btnEnterCode.isEnabled = !busy
-        btnScanQr.isEnabled = !busy
-        btnPasswordPairing.isEnabled = !busy
-        btnKyIdentitySignOn.isEnabled = !busy
+        btnAccountSignIn.isEnabled = pairable
+        btnEnterCode.isEnabled = pairable
+        btnScanQr.isEnabled = pairable
+        btnPasswordPairing.isEnabled = pairable
+        btnKyIdentitySignOn.isEnabled = pairable
         btnTryDemo.isEnabled = !busy
-        chipUseUnifiedPush.isChecked = isUnifiedPush
-        chipUseFirebase.isChecked = !isUnifiedPush
+        needsDistributorText.visibility = if (choice.canPair) View.GONE else View.VISIBLE
+        val showsUnifiedPush = choice.showsUnifiedPush(isUnifiedPush)
+        chipUseUnifiedPush.isChecked = showsUnifiedPush
+        chipUseFirebase.isChecked = !showsUnifiedPush
         // Not gated on pairing: the fdroid build cannot pair until a distributor has an endpoint.
         chipUseUnifiedPush.isEnabled = !state.isWorking && !isUnifiedPush
         // Before the first pairing there is nothing to switch, so on Play the chip counts taps
         // toward the review login instead; see ReviewLoginTaps.
         reviewLoginArmed = ReviewLoginTaps.armed(BuildConfig.FLAVOR_channel, state.everPaired)
         renderedUnifiedPush = isUnifiedPush
-        chipUseFirebase.isEnabled = !state.isWorking && ((paired && isUnifiedPush) || reviewLoginArmed)
+        // Greyed out whenever Firebase cannot deliver here: choosing it could only fail.
+        chipUseFirebase.isEnabled =
+            firebaseAvailable && !state.isWorking && ((paired && isUnifiedPush) || reviewLoginArmed)
 
         val message = state.localMessage
         if (!message.isNullOrBlank()) {
@@ -361,6 +373,8 @@ class PushPairingActivity : LockedActivity() {
             viewModel.consumeLocalMessage()
         }
     }
+
+    private fun pushChoice(state: PushHomeUiState) = PushChoice(firebaseAvailable, state.unifiedPushReady)
 
     private fun onReviewLoginTap() {
         // The chip group selected this chip on the way in, but nothing switched: put it back.
@@ -446,6 +460,11 @@ class PushPairingActivity : LockedActivity() {
             .setTitle(R.string.pairing_confirm_title)
             .setMessage(getString(messageRes, shownHost))
             .setPositiveButton(R.string.pairing_confirm_positive) { _, _ ->
+                // Deep links and sign-in returns skip the disabled buttons, so refuse here too.
+                if (!pushChoice(viewModel.uiState.value).canPair) {
+                    Toast.makeText(this, R.string.push_pairing_needs_distributor, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
                 DemoMode.exit(this)
                 viewModel.applyPairing(pairing)
             }
@@ -664,9 +683,9 @@ private fun maskTail(value: String, keepLast: Int): String {
 }
 
 // Mirrors the badge labels on the web Notifications page; null means never synced yet.
-private fun transportLabel(transport: PushTransport?): String = when (transport) {
+private fun transportLabel(transport: PushTransport?, firebaseAvailable: Boolean): String = when (transport) {
     PushTransport.UNIFIED_PUSH -> "UnifiedPush"
     PushTransport.APNS -> "APNs"
     PushTransport.FCM -> "Firebase"
-    null -> "Firebase (default)"
+    null -> if (firebaseAvailable) "Firebase (default)" else "UnifiedPush"
 }

@@ -50,6 +50,7 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
             history = repo.history,
             deliveryMode = repo.deliveryMode,
             transport = repo.transport,
+            unifiedPushReady = repo.unifiedPushCredential() != null,
             everPaired = everPaired,
             isWorking = working,
             localMessage = local,
@@ -349,6 +350,8 @@ data class PushHomeUiState(
     val history: List<PushPayload> = emptyList(),
     val deliveryMode: DeliveryMode = DeliveryMode.PUSH,
     val transport: PushTransport? = null,
+    /** A distributor has handed this app an endpoint, paired or not. */
+    val unifiedPushReady: Boolean = false,
     // True until the store answers, so the review login cannot be reached on a paired install.
     val everPaired: Boolean = true,
     val isWorking: Boolean = false,

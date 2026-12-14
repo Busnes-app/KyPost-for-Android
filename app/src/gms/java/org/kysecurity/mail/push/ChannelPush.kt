@@ -1,13 +1,15 @@
 package org.kysecurity.mail.push
 
 import android.content.Context
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.installations.FirebaseInstallations
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.tasks.await
 
-/** Firebase Cloud Messaging, for the `play` and `github` channels.
+/** Firebase Cloud Messaging, for the `play` channel.
  *
- *  Compiled only into those two — see the `src/gms/java` srcDir wiring in `app/build.gradle.kts`.
+ *  Compiled only into play — see the `src/gms/java` srcDir wiring in `app/build.gradle.kts`.
  *  The fdroid flavor gets `src/fdroid`'s implementation of the same name instead. */
 object ChannelPush : ChannelPushTransport {
 
@@ -34,4 +36,7 @@ object ChannelPush : ChannelPushTransport {
 
     /** Firebase is always available on these builds, so a UnifiedPush failure has somewhere to go. */
     override val canReplaceUnifiedPush: Boolean = true
+
+    override fun firebaseAvailable(context: Context): Boolean =
+        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
 }

@@ -30,4 +30,6 @@ object ChannelPush : ChannelPushTransport {
     /** Nothing to fall back to. A build with no Firebase that "reverts to Firebase" on a
      *  UnifiedPush failure ends up paired, registered and permanently silent. */
     override val canReplaceUnifiedPush: Boolean = false
+
+    override fun firebaseAvailable(context: Context): Boolean = false
 }
