@@ -4,10 +4,10 @@ import android.content.Context
 
 /** The push transport a distribution channel ships with.
  *
- *  `play` and `github` carry Firebase. `fdroid` carries none, because F-Droid refuses proprietary
- *  dependencies — a flavor that merely disables FCM at runtime still ships the library and is
- *  still refused. Exactly one `ChannelPush` is on the compile path per flavor: `src/gms`, shared
- *  by play and github, or `src/fdroid`.
+ *  Only `play` carries Firebase. `github` and `fdroid` carry none: F-Droid refuses proprietary
+ *  dependencies, and a flavor that merely disables FCM at runtime still ships the library and is
+ *  still refused. Exactly one `ChannelPush` is on the compile path per flavor: `src/gms` for play,
+ *  or `src/fdroid`, shared by github and fdroid.
  *
  *  Everything that names `com.google.*` lives behind this interface. Nothing in `src/main` may
  *  import it, which is what makes the fdroid APK verifiably Google-free rather than
@@ -37,4 +37,8 @@ interface ChannelPushTransport {
      *  device paired, registered, and permanently silent — which is worse than reporting the
      *  failure, because nothing about it is visible until mail stops arriving. */
     val canReplaceUnifiedPush: Boolean
+
+    /** Whether Firebase can deliver push on this phone right now: always false without the
+     *  library, and false on a Play build whose phone has no working Google Play services. */
+    fun firebaseAvailable(context: Context): Boolean
 }

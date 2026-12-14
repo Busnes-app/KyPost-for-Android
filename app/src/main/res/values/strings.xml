@@ -422,6 +422,10 @@
     <string name="push_pairing_scan_qr">Scan QR code</string>
     <string name="push_pairing_use_unifiedpush">Use UnifiedPush</string>
     <string name="push_pairing_use_firebase">Use Firebase</string>
+    <string name="push_auto_error_title">Notifications can\'t be set up</string>
+    <string name="push_auto_no_distributor">This phone can\'t receive notifications through Google, so this app needs a separate notifications app to work. Install ntfy from F-Droid or GitHub, then come back to this screen.</string>
+    <string name="push_auto_not_chosen">Your notifications app didn\'t finish setting up. Open this screen again to retry, or tap Use UnifiedPush.</string>
+    <string name="push_pairing_needs_distributor">This phone can\'t use Firebase. Install a UnifiedPush app such as ntfy, then tap Use UnifiedPush before pairing.</string>
     <string name="pairing_confirm_title">Pair this device?</string>
     <string name="pairing_other_server_needs_unpair">This device is paired with %1$s. To pair with %2$s instead, tap Unpair device on the Push notifications screen first, then open this link again.</string>
     <string name="pairing_confirm_message">This link wants to pair this device with:\n\n%1$s\n\nOnly continue if you trust the source of this link.</string>
