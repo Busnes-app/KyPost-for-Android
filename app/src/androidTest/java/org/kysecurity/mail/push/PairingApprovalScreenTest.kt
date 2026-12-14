@@ -18,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,6 +49,18 @@ class PairingApprovalScreenTest {
                 Manifest.permission.POST_NOTIFICATIONS,
             )
         }
+        // A Google-free build pairs only over UnifiedPush; without an endpoint the screen disables
+        // pairing and opens the "no push app" popup. Stand in for a phone with one installed.
+        if (!ChannelPush.firebaseAvailable(instrumentation.targetContext)) setUnifiedPushEndpoint("https://push.example/up/test")
+    }
+
+    @After
+    fun clearUnifiedPushEndpoint() {
+        if (!ChannelPush.firebaseAvailable(instrumentation.targetContext)) setUnifiedPushEndpoint(null)
+    }
+
+    private fun setUnifiedPushEndpoint(endpoint: String?) = kotlinx.coroutines.runBlocking {
+        PushRuntime.graph(instrumentation.targetContext).repository.updateUnifiedPushRegistration(endpoint, null, null)
     }
 
     private fun pending() = NativeRegistrationResult.Pending(
