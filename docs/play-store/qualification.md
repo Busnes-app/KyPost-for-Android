@@ -2,11 +2,13 @@
 
 Use synthetic mailboxes, messages and contacts on dedicated devices. Record the tested commit, version, Android version, device, signing certificate fingerprint, server build and outcome. Omit personal information, tokens, pairing links, private keys and review codes from evidence.
 
+**Launch blocked pending encrypted contact sync.** Android must use the same encrypted address book as hosted webmail. A successful self-hosted sync, local address book or offline demo does not qualify.
+
 ## Before uploading
 
 1. Confirm the candidate is `krotriPlayRelease`, package `org.kysecurity.mail`, version 0.6.1.2 (36). Check that 36 exceeds every prior Play upload, including drafts. Confirm the previous Play signing certificate and Firebase client registration.
 2. Run the repository CI and release checks. Inspect the signed bundle and permissions. Confirm the normal build blocks screenshots on protected screens. The gallery uses a separate debug build with screenshot capture explicitly enabled.
-3. Review [listing copy and app access](listing.md) and [Data safety](data-safety.md). Resolve the Android contact-sync scope, encrypted notification payloads and deletion URL with the policy owner. Verify billing settings for existing subscribers. Copy the release notes into Play Console.
+3. Review [listing copy and app access](listing.md) and [Data safety](data-safety.md). Verify encrypted address-book interoperability, notification payloads and the deletion URL with the policy owner. Verify billing settings for existing subscribers. Copy the release notes into Play Console.
 4. Use the approved release process. A tag can create release assets and trigger an internal Play upload. Check the internal track directly. Confirm reviewer access and the checks below before production promotion.
 
 ## On an internal-track phone
@@ -20,7 +22,7 @@ Use synthetic mailboxes, messages and contacts on dedicated devices. Record the 
 | Scheduled delivery | With an enrolled key, schedule a message, verify it appears in Scheduled, cancel it and check non-delivery. Schedule another and confirm exactly one delivery. |
 | OpenPGP | Exchange public keys, verify fingerprints, sign, encrypt and decrypt with test recipients. Check missing-key and unenrolled-device behavior. Confirm a plain external message is distinguishable from encrypted mail. |
 | Notifications | Test permission granted and denied, background delivery and locked-screen previews. Verify encrypted alerts omit message text and subject. Test polling where supported. |
-| Contacts | Check the hosted account’s supported address book. Test refusal, consent, selected contact import, revocation and retained-contact prompts where available. Verify the encrypted web address book stays separate. |
+| Contacts | Create, edit and delete in both directions with webmail. Verify groups, photos, unknown fields and key fingerprints survive. Race two edits, retry offline changes, lock, change accounts and revoke the device. Confirm no plaintext fallback and no transfer to Android system contacts without separate consent. Repeat legacy sync on a self-hosted test account. |
 | Removal | Revoke the phone, check access stops and verify the mailbox is intact on another device. Test local unpair and confirm the documented contact choices. |
 
 Use approved test push delivery. Keep production relays disabled on disposable servers. The screenshot gallery and offline demo do not establish delivery or signed-build readiness.
