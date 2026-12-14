@@ -181,6 +181,7 @@ class PushPairingActivity : LockedActivity() {
         applyThemeToActivity(this)
         firebaseAvailable = ChannelPush.firebaseAvailable(this)
         render(viewModel.uiState.value)
+        viewModel.autoRegisterUnifiedPush(this, firebaseAvailable, ::showPushAppError)
         applyKyPostTopBar(this, getString(R.string.menu_pairing))
         // One filled button per group: Krotri unpaired highlights Krotri Account sign-in; Ky and
         // paired screens highlight Scan QR. Other ways in and maintenance actions stay secondary.
@@ -375,6 +376,18 @@ class PushPairingActivity : LockedActivity() {
     }
 
     private fun pushChoice(state: PushHomeUiState) = PushChoice(firebaseAvailable, state.unifiedPushReady)
+
+    /** Must be dismissed: without a push app this phone cannot pair at all. */
+    private fun showPushAppError(message: String) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.push_auto_error_title)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .setCancelable(false)
+            .create()
+            .showSecurely()
+    }
 
     private fun onReviewLoginTap() {
         // The chip group selected this chip on the way in, but nothing switched: put it back.

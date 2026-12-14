@@ -9,6 +9,9 @@ data class PushChoice(val firebaseAvailable: Boolean, val unifiedPushReady: Bool
     /** Pairing registers a push credential; with neither transport it can only fail. */
     val canPair: Boolean get() = firebaseAvailable || unifiedPushReady
 
+    /** Without Firebase the only way to pair is UnifiedPush, so the screen starts it unasked. */
+    val autoRegistersUnifiedPush: Boolean get() = !firebaseAvailable && !unifiedPushReady
+
     /** UnifiedPush is shown selected when it is registered, and whenever Firebase cannot be. */
     fun showsUnifiedPush(registeredUnifiedPush: Boolean): Boolean = registeredUnifiedPush || !firebaseAvailable
 }
