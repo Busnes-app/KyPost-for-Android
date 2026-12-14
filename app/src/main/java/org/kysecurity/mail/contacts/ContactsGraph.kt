@@ -19,6 +19,7 @@ class ContactsGraph(context: Context) {
         cursorStore = ContactCursorStore(appContext, database),
         pairingProvider = { PushRuntime.graph(appContext).repository.pairingForAuthenticatedCall() },
         ownerStore = PushRuntime.graph(appContext).repository,
+        storedServerUrl = { PushRuntime.graph(appContext).repository.pairedServerUrl() },
     )
     val coordinator = ContactSyncCoordinator(repository)
 

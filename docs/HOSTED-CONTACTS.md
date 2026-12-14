@@ -2,7 +2,9 @@
 
 Krotri Mail cannot launch until a signed Android build exchanges edits with webmail.
 This proposal extends the [Android keyring design](https://github.com/Busnes-app/KyIdentity-server/blob/3fe6c257bf5f01950a2da61e10fbd1a426ad2aa4/docs/superpowers/specs/2026-12-10-keyring-wave3-native-design.md).
-Only the envelope primitive, index tags and known-host legacy route refusal are implemented here.
+The Android work implements the envelope primitive, index tags and known-host legacy
+route refusal. The server implementation is on the separate native-contact-book branch.
+End-to-end Android sync and staging qualification are incomplete.
 
 ## Delivery order
 
@@ -29,15 +31,16 @@ Only the envelope primitive, index tags and known-host legacy route refusal are 
   Use a foreground biometric or device credential operation to unlock the scoped Mail subkey.
   Bind it to issuer, client, organization, subject, keyring generation and key version.
   Legacy pairing, account credentials and the limited setup token cannot unlock the book.
-- Proposed server change: add native GET and PUT under `/api/native/contact-book` and native
+- The server supports native GET and PUT under `/api/native/contact-book` and native
   encrypted photo read, stage and discard operations, only in hosted mode. Reuse Mail's live
   device checks and write metering. Require a current native OIDC member device bound to its
   current subject and organization. Reject mixed credentials, setup tokens, legacy devices,
   administrators, export-only, expired and revoked accounts. Keep the cookie routes and their
   same-origin, CSRF and confirmation checks unchanged. Never expose plaintext migration rows,
   old photo paths, or the web key-confirmation endpoint to devices.
-- Use the web snapshot contract and store. Refuse a legacy book with pending rows, groups or
-  photos and direct the member to migrate in webmail. Do this on both read and write, atomically
+- Use the web snapshot contract and store. For a legacy book with contacts or groups, require one-time
+  migration including referenced photos in webmail. Treat 409 `web_migration_required`
+  as a prompt to use webmail, never an empty snapshot. New and encrypted accounts sync directly. Do this on both read and write, atomically
   with the revision check on write. Distinguish a new empty book from failed reads.
 
 - Preserve the web limits across both clients, sharing two active reads per member and four
@@ -69,6 +72,12 @@ Only the envelope primitive, index tags and known-host legacy route refusal are 
   Commit the new revision, rows, groups and exact acknowledged edits together. Keep newer edits.
 - Hold system contacts behind separate per-account consent. Do not copy the book into the
   system provider implicitly. Honor unpair, revocation, wipe and hostile-location restrictions.
+
+## Product choices still open
+
+- Decide which same-record conflict actions to offer. Never silently discard either version.
+- A sample book for Play review and any opt-in Android system contacts integration require
+  separate qualification. Neither can substitute for real web-to-Android encrypted sync.
 
 ## Evidence required
 

@@ -82,6 +82,25 @@ class ContactFullResyncTest {
     }
 
     @Test
+    fun lockedHostedOriginAndChangeBeforeCommitBlockLegacyWrites() = runBlocking {
+        var origin: String? = TEST_PAIRING.serverUrl
+        val repo = ContactSyncRepository(db, ContactSyncClient(callFactory = server), cursorStore,
+            storedServerUrl = { origin }) { null }
+        assertTrue(!repo.requiresEncryptedBook())
+        val original = db.contactDao().getAll()
+        for (host in listOf("https://mail.krotri.app", null, "invalid")) {
+            origin = host
+            assertTrue(repo.requiresEncryptedBook())
+            repo.queueCreate(ContactDto(fn = "Other"))
+            repo.queueUpdate(ContactDto(uid = "gone", fn = "Changed"), identityChanged = false)
+            repo.queueDelete("gone", 3)
+            assertTrue(!repo.queueImport(listOf(ContactDto(fn = "Imported"))))
+            assertEquals(original, db.contactDao().getAll())
+            assertEquals(0, repo.unsyncedChangeCount())
+        }
+    }
+
+    @Test
     fun tooOldPull_removesContactsTheSnapshotLacks() = runBlocking {
         assertTrue(repository.sync() is ContactSyncOutcome.Success)
 

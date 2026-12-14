@@ -45,6 +45,8 @@ class ContactSyncRepository(
     /** Null only in tests that predate the account check: production always passes PushRepository.
      *  Before [pairingProvider], so callers passing that as a trailing lambda still bind it. */
     private val ownerStore: ContactsOwnerStore? = null,
+    // Independent of the app-lock credential. Tests without a store use their pairing fixture.
+    private val storedServerUrl: (() -> String?)? = null,
     private val pairingProvider: suspend () -> PairingData?,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -84,7 +86,12 @@ class ContactSyncRepository(
     private fun PairingData.requiresEncryptedBook() =
         org.kysecurity.mail.push.pairingUrl(serverUrl)?.requiresEncryptedBook() == true
 
-    internal suspend fun requiresEncryptedBook() = pairingProvider()?.requiresEncryptedBook() == true
+    internal suspend fun requiresEncryptedBook(): Boolean {
+        val read = storedServerUrl ?: return pairingProvider()?.requiresEncryptedBook() == true
+        if (org.kysecurity.mail.demo.DemoMode.isActive()) return false
+        val origin = read() ?: return true
+        return org.kysecurity.mail.push.pairingUrl(origin)?.requiresEncryptedBook() != false
+    }
 
     private suspend fun syncLocked(session: Long): ContactSyncOutcome = run {
         if (org.kysecurity.mail.demo.DemoMode.isActive()) return@run ContactSyncOutcome.Success
@@ -290,7 +297,7 @@ class ContactSyncRepository(
         val localUid = UUID.randomUUID().toString()
         val localCopy = contact.copy(uid = localUid, omitUnusableKey = false)
         db.withTransaction {
-            if (session != null && !ProcessState.isCurrent(session)) return@withTransaction
+            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) return@withTransaction
             db.contactDao().upsertAll(listOf(localCopy.toEntity(verifiedInPerson = verifiedInPerson)))
             if (verifiedInPerson) recordVerifiedKey(localCopy)
             recordRevocations(localCopy)
@@ -310,7 +317,7 @@ class ContactSyncRepository(
     /** All or nothing, and only into an empty outbox: until the push is batched, a larger push
      *  could pass the server's 500-change cap and wedge the outbox. False means it was not empty. */
     suspend fun queueImport(contacts: List<ContactDto>): Boolean = db.withTransaction {
-        if (db.pendingContactChangeDao().getAllPending().isNotEmpty()) return@withTransaction false
+        if (requiresEncryptedBook() || db.pendingContactChangeDao().getAllPending().isNotEmpty()) return@withTransaction false
         contacts.forEach { queueCreate(it) }
         true
     }
@@ -325,7 +332,7 @@ class ContactSyncRepository(
         session: Long? = null,
     ) {
         db.withTransaction {
-            if (session != null && !ProcessState.isCurrent(session)) return@withTransaction
+            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) return@withTransaction
             val previous = db.contactDao().getByUid(contact.uid)
             db.contactDao().upsertAll(listOf(contact.toEntity(previous, verifiedInPerson, identityChanged)))
             if (verifiedInPerson) recordVerifiedKey(contact)
@@ -345,7 +352,7 @@ class ContactSyncRepository(
 
     suspend fun queueDelete(uid: String, rev: Long, session: Long? = null) {
         db.withTransaction {
-            if (session != null && !ProcessState.isCurrent(session)) return@withTransaction
+            if ((session != null && !ProcessState.isCurrent(session)) || requiresEncryptedBook()) return@withTransaction
             db.contactDao().deleteByUids(listOf(uid))
             enqueueCoalesced(
                 PendingContactChangeEntity(

@@ -37,6 +37,7 @@ import org.kysecurity.mail.security.showSecurely
 
 /** Saves via `queueUpdate` + `syncNowAsync()`; this app never calls per-contact REST endpoints. */
 class PgpKeyActivity : LockedActivity() {
+    private val openedSession = org.kysecurity.mail.ProcessState.generation()
 
     private lateinit var qrImage: ImageView
     private lateinit var qrExpiresText: TextView
@@ -374,8 +375,8 @@ class PgpKeyActivity : LockedActivity() {
         lifecycleScope.launch {
             val graph = ContactsRuntime.graph(this@PgpKeyActivity)
             // A pin only when the key matched the scanned code; the addresses were shown before this point.
-            if (!graph.allowLegacyEdit()) return@launch
-            graph.repository.queueCreate(dto, verifiedInPerson = verified)
+            if (!org.kysecurity.mail.ProcessState.isCurrent(openedSession) || !graph.allowLegacyEdit()) return@launch
+            graph.repository.queueCreate(dto, verifiedInPerson = verified, session = openedSession)
             graph.coordinator.syncNowAsync()
 
             Toast.makeText(this@PgpKeyActivity, R.string.pgp_qr_scan_saved_new, Toast.LENGTH_SHORT).show()
@@ -401,8 +402,8 @@ class PgpKeyActivity : LockedActivity() {
 
             val graph = ContactsRuntime.graph(this@PgpKeyActivity)
             // Verified rotation only when the key matched the scanned code.
-            if (!graph.allowLegacyEdit()) return@launch
-            graph.repository.queueUpdate(dto, identityChanged = false, verifiedInPerson = verified)
+            if (!org.kysecurity.mail.ProcessState.isCurrent(openedSession) || !graph.allowLegacyEdit()) return@launch
+            graph.repository.queueUpdate(dto, identityChanged = false, verifiedInPerson = verified, session = openedSession)
             graph.coordinator.syncNowAsync()
 
             Toast.makeText(this@PgpKeyActivity, R.string.pgp_qr_scan_saved, Toast.LENGTH_SHORT).show()

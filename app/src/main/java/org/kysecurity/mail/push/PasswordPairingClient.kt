@@ -114,9 +114,16 @@ internal fun deriveAuthSecret(password: String, salt: String, iterations: Int): 
     } finally {
         spec.clearPassword()
     }
-    val secret = hkdfSha256(stretch, ByteArray(32), "kypost/auth/v1".toByteArray(), 32)
-    stretch.fill(0)
-    return secret.joinToString("") { "%02x".format(it) }
+    val secret = try {
+        hkdfSha256(stretch, ByteArray(32), "kypost/auth/v1".toByteArray(), 32)
+    } finally {
+        stretch.fill(0)
+    }
+    return try {
+        secret.joinToString("") { "%02x".format(it) }
+    } finally {
+        secret.fill(0)
+    }
 }
 
 /** HKDF-SHA256 (RFC 5869), extract-then-expand. Built from [Mac] rather than pulled in as a
@@ -148,6 +155,7 @@ internal fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length
         }
         return out
     } finally {
+        if (written != length) out.fill(0)
         prk.fill(0)
         previous.fill(0)
     }
