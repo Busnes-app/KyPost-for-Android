@@ -33,4 +33,15 @@ class PushChoiceTest {
         assertFalse(choice.showsUnifiedPush(registeredUnifiedPush = false))
         assertTrue(choice.showsUnifiedPush(registeredUnifiedPush = true))
     }
+
+    @Test
+    fun withoutFirebaseOrEndpointUnifiedPushStartsByItself() {
+        assertTrue(PushChoice(firebaseAvailable = false, unifiedPushReady = false).autoRegistersUnifiedPush)
+    }
+
+    @Test
+    fun noAutomaticRegistrationWhenFirebaseWorksOrAnEndpointExists() {
+        assertFalse(PushChoice(firebaseAvailable = true, unifiedPushReady = false).autoRegistersUnifiedPush)
+        assertFalse(PushChoice(firebaseAvailable = false, unifiedPushReady = true).autoRegistersUnifiedPush)
+    }
 }

@@ -11,6 +11,10 @@ import org.kysecurity.mail.security.showSecurely
 object UnifiedPushRegistrar {
     private const val DEFAULT_INSTANCE = "default"
 
+    /** Whether any UnifiedPush distributor app is installed. */
+    fun distributorInstalled(context: Context): Boolean =
+        UnifiedPush.resolveDefaultDistributor(context) != ResolvedDistributor.NoneAvailable
+
     /** [onResult] reports selection only; the endpoint arrives later via onNewEndpoint. */
     fun beginRegistration(activity: Activity, onResult: (success: Boolean, error: String?) -> Unit) {
         when (UnifiedPush.resolveDefaultDistributor(activity)) {

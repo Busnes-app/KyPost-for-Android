@@ -216,6 +216,33 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // Per view model, so a rotation does not start a second registration.
+    private var autoRegistrationStarted = false
+
+    /** Registers with the phone's UnifiedPush app without a tap when Firebase can't deliver.
+     *  [onFailure] gets plain-English text for a popup; it runs while no endpoint can come. */
+    fun autoRegisterUnifiedPush(activity: Activity, firebaseAvailable: Boolean, onFailure: (String) -> Unit) {
+        if (autoRegistrationStarted) return
+        scope.launch {
+            val ready = graph.repository.state.first().unifiedPushCredential() != null
+            if (!PushChoice(firebaseAvailable, ready).autoRegistersUnifiedPush || autoRegistrationStarted) return@launch
+            if (!UnifiedPushRegistrar.distributorInstalled(activity)) {
+                // Not marked started: returning after installing one retries.
+                onFailure(activity.getString(org.kysecurity.mail.R.string.push_auto_no_distributor))
+                return@launch
+            }
+            autoRegistrationStarted = true
+            isWorking.value = true
+            UnifiedPushRegistrar.beginRegistration(activity) { success, _ ->
+                isWorking.value = false
+                if (!success) {
+                    autoRegistrationStarted = false
+                    onFailure(activity.getString(org.kysecurity.mail.R.string.push_auto_not_chosen))
+                }
+            }
+        }
+    }
+
     /** Starts the flow only; the endpoint arrives via KyPostUnifiedPushService.onNewEndpoint. */
     fun switchToUnifiedPush(activity: Activity) {
         isWorking.value = true
