@@ -5,6 +5,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.kysecurity.mail.data.AppDatabase
 import org.kysecurity.mail.data.ContactEntity
+import org.kysecurity.mail.data.GroupEntity
+import org.kysecurity.mail.push.ReconnectExpectation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -49,6 +51,35 @@ class ContactFullResyncTest {
     fun tearDown() = db.close()
 
     private suspend fun localUids() = db.contactDao().observeAll().first().map { it.uid }.toSet()
+
+    @Test
+    fun hostedRefusalPreservesRetainedContactsAndPendingChanges() = runBlocking {
+        val hosted = TEST_PAIRING.copy(serverUrl = "https://mail.krotri.app")
+        val account = ReconnectExpectation(hosted.subscriberId, hosted.serverUrl)
+        val owner = object : ContactsOwnerStore {
+            override fun contactsOwner() = ReconnectExpectation("previous", TEST_PAIRING.serverUrl)
+            override fun setContactsOwner(owner: ReconnectExpectation?) = error("Unexpected adoption")
+        }
+        val repo = ContactSyncRepository(db, ContactSyncClient(callFactory = server), cursorStore, owner) { hosted }
+        val groups = GroupSyncRepository(db, GroupsSyncClient(callFactory = server)) { hosted }
+        val group = GroupEntity("g", "Kept", 2)
+        db.groupDao().upsertAll(listOf(group))
+        repository.queueCreate(ContactDto(fn = "Pending", groupIDs = listOf("g"), photoRef = "old.png"))
+        val before = db.contactDao().getAll()
+        val outbox = db.pendingContactChangeDao().getAllPending()
+        assertTrue(outbox.isNotEmpty())
+        assertTrue(repo.keptContactsQuestion() == null)
+        assertTrue(!repo.bringKeptContacts(account))
+        assertTrue(!repo.removeKeptContacts(account))
+        assertTrue(repo.destination() == null)
+        assertTrue(repo.sync() is ContactSyncOutcome.ServiceUnavailable)
+        assertTrue(groups.sync() is GroupSyncOutcome.ServiceUnavailable)
+        assertTrue(server.requests.isEmpty())
+        assertEquals(before, db.contactDao().getAll())
+        assertEquals(outbox, db.pendingContactChangeDao().getAllPending())
+        assertEquals(5L, cursorStore.cursor(hosted.subscriberId))
+        assertEquals(listOf(group), db.groupDao().getAll())
+    }
 
     @Test
     fun tooOldPull_removesContactsTheSnapshotLacks() = runBlocking {

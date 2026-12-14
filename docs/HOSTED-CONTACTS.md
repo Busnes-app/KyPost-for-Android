@@ -4,10 +4,25 @@ Krotri Mail cannot launch until a signed Android build exchanges edits with webm
 This proposal extends the [Android keyring design](https://github.com/Busnes-app/KyIdentity-server/blob/3fe6c257bf5f01950a2da61e10fbd1a426ad2aa4/docs/superpowers/specs/2026-12-10-keyring-wave3-native-design.md).
 Only the envelope primitive, index tags and known-host legacy route refusal are implemented here.
 
+## Delivery order
+
+1. Verify Wave 3 prerequisites 0a (canonical handoff vectors), 0b (identity tap to continue),
+   0c (staging App Links and trusted browser certificates), and 3a (native Mail exchange).
+   Pass production redirect registration only after staging verification.
+2. KyPost-Server adds encrypted device routes. A persisted grant must identify a native OIDC
+   exchange with delivered keyring, bound to this device credential and account. SSO metadata
+   alone also appears on other pairings. Never carry this grant across push-token reassignment.
+3. Android completes Wave 3 step 3b, including the authentication-bound key cache, bootstrap,
+   staging build, verified browser and callback. A successful pairing is insufficient evidence.
+4. Android adds a lossless book store, sync and conflict UI. Run signed interoperability tests
+   against the new server routes before enabling the feature. Both contact steps extend Wave 3.
+
 ## Access
 
 - Classify the account before network sync. Production and staging Mail origins always require
   the hosted keyring, including on Ky builds. The demo origin cannot use legacy sync either.
+  The offline demo keeps its sample contacts in memory without accessing a keyring. Review
+  accounts show contacts as unavailable and never request a real keyring unlock.
   For other origins, persist the verified hosted classification with the account. Never downgrade
   on network failure or key loss. Keep the existing single-tenant protocol for self-hosted servers.
 - Use the suite native OIDC exchange with verified App Links and the existing Mail client ID.
@@ -25,6 +40,10 @@ Only the envelope primitive, index tags and known-host legacy route refusal are 
   photos and direct the member to migrate in webmail. Do this on both read and write, atomically
   with the revision check on write. Distinguish a new empty book from failed reads.
 
+- Preserve the web limits across both clients, sharing two active reads per member and four
+  total, 429 with Retry-After, no gzip for snapshots, photo staging and storage quotas,
+  orphan protection, bounded discard and revision conflicts. Apply the same input limits on PUT.
+
 ## Sync
 
 - Follow [webmail's format](https://github.com/Busnes-app/KyPost-Server/blob/4712c471047cb9668e93b1d13e9456c97569e12c/frontend/src/lib/contactBook.ts).
@@ -35,6 +54,11 @@ Only the envelope primitive, index tags and known-host legacy route refusal are 
   strict UTF-8 JSON. Reject rollback below the last locally committed revision. Preserve unknown
   fields, groups, both certificate generations and photo references. Do not import a verification
   flag into local trust. Changing addresses or keys must clear stale verification as in webmail.
+- Migrate Room atomically and idempotently. Preserve complete JSON records alongside typed
+  UI fields. Never reconstruct the book from the legacy ContactDto. Carry stable UIDs,
+  merge metadata, source and verification fields, v6 keys and pending edit IDs. Attach edits
+  only to a verified matching account. Preserve unowned edits for explicit reconciliation.
+  Do not drop a legacy outbox entry before the corresponding encrypted write is acknowledged.
 - Keep per-edit baseline and local edit identities in the encrypted database. Rebase disjoint
   edits onto the latest book. Surface concurrent changes to the same row for user resolution,
   including delete versus edit. Never replace unreadable content with a blank book.
@@ -47,6 +71,15 @@ Only the envelope primitive, index tags and known-host legacy route refusal are 
   system provider implicitly. Honor unpair, revocation, wipe and hostile-location restrictions.
 
 ## Evidence required
+
+Use the Wave 3 lifecycle tests with 14-day idle expiry, a 30-day hard cap and 100-day
+revocation tombstones. Confirmed revocation or unlink wipes the key, credentials and local
+data. Other origin 401 responses wipe the subkey but preserve unsynced stores unless the
+server explicitly reports session expiry. Expiry and transient failures retain stores and
+wrapped keys for reauthentication or retry. Test setup tokens, legacy devices, mixed
+credentials, administrators, export-only identities, mismatched org and subject, expired
+and revoked devices and unclassified 401 responses. Exercise interrupted migration, retries,
+edits queued before first unlock, and demo isolation.
 
 Run cross-client fixtures for both directions, including Unicode, photos, groups, verification
 flags, unsupported fields and concurrent edits. Test device authorization and migration refusal

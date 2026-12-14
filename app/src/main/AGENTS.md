@@ -982,7 +982,8 @@ Owns production Android app code and resources.
 - Background keyword staleness is accepted; app catches up on next foreground refresh.
 - Hosted contacts require the encrypted web book. Reject legacy contact, dedupe and group traffic
   to production, staging and demo Mail hosts regardless of build brand. Do not acknowledge pending
-  edits on refusal. `ContactBookCrypto` implements the web envelope and address tags only. It must
+  edits on refusal. Stop before adoption, retained-contact decisions, device mirroring, changes
+  to local contacts and group refresh. Leave the offline sample database independent. `ContactBookCrypto` implements the web envelope and address tags only. It must
   receive the verified foreground keyring scope, never a scope inferred from the book response.
 - Self-hosted contact sync (`contacts/` package) mirrors `push/`'s repository+coordinator+singleton-graph shape:
   `ContactSyncClient` (OkHttp, device-id/secret auth) pulls/pushes `/api/contacts/sync`,

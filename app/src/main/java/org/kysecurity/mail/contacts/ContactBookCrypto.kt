@@ -72,7 +72,7 @@ internal class ContactBookCrypto(private val org: String, private val subject: S
             mac.init(SecretKeySpec(key, "HmacSHA256"))
             buildList {
                 for (email in emails) {
-                    val address = email.trim { it.isWhitespace() || it == '\uFEFF' }.lowercase()
+                    val address = email.trim { it == '\uFEFF' || (it.isWhitespace() && it !in '\u001C'..'\u001F') }.lowercase()
                     if (address.isEmpty()) continue
                     require(size < 100_000)
                     add(Base64.getEncoder().encodeToString(mac.doFinal(address.toByteArray())))

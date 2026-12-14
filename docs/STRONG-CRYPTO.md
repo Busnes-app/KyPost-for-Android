@@ -20,6 +20,8 @@ subject, revision-specific purpose and key version) as both info and authenticat
 A separate HKDF context derives the HMAC-SHA256 email index key. Equal normalized addresses
 produce equal tags within the same scope and key version. Tags are visible to the server.
 `ContactBookCryptoTest` checks WebCrypto output and account, revision and framing rejection.
+Run `node scripts/check-contact-book-web.mjs /path/to/KyPost-Server` with Node 22+ and a
+server checkout containing commit 4712c471 to open the Android fixture in webmail.
 
 ## Defaults
 

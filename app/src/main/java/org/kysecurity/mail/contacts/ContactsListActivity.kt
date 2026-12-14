@@ -550,6 +550,7 @@ class ContactsListActivity : LockedActivity() {
             .setPositiveButton(R.string.contacts_vcard_import_positive) { _, _ ->
                 lifecycleScope.launch {
                     val graph = ContactsRuntime.graph(this@ContactsListActivity)
+                    if (!graph.allowLegacyEdit()) return@launch
                     if (!graph.repository.queueImport(result.contacts)) {
                         Toast.makeText(this@ContactsListActivity, R.string.contacts_vcard_import_outbox_busy, Toast.LENGTH_LONG).show()
                         return@launch

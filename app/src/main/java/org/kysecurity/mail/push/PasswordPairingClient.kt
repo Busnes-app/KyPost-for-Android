@@ -133,18 +133,24 @@ internal fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length
     var previous = ByteArray(0)
     var written = 0
     var counter = 1
-    while (written < length) {
-        mac.init(SecretKeySpec(prk, "HmacSHA256"))
-        mac.update(previous)
-        mac.update(info)
-        mac.update(counter.toByte())
-        previous = mac.doFinal()
-        val take = minOf(previous.size, length - written)
-        previous.copyInto(out, written, 0, take)
-        written += take
-        counter++
+    try {
+        while (written < length) {
+            mac.init(SecretKeySpec(prk, "HmacSHA256"))
+            mac.update(previous)
+            mac.update(info)
+            mac.update(counter.toByte())
+            previous.fill(0)
+            previous = mac.doFinal()
+            val take = minOf(previous.size, length - written)
+            previous.copyInto(out, written, 0, take)
+            written += take
+            counter++
+        }
+        return out
+    } finally {
+        prk.fill(0)
+        previous.fill(0)
     }
-    return out
 }
 
 class PasswordPairingClient(

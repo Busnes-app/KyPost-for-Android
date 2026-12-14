@@ -17,7 +17,7 @@ private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 
 // Hosted Mail accepts encrypted books only. Apply this to Ky installs paired by URL too.
 internal fun HttpUrl.requiresEncryptedBook(): Boolean = when (host.trimEnd('.')) {
-    "mail.krotri.app", "mail.staging.krotri.app", "mail.demo.krotri.app" -> true
+    "mail.krotri.app", "mail.staging.krotri.app", "staging.krotri.app", "mail.demo.krotri.app" -> true
     else -> false
 }
 

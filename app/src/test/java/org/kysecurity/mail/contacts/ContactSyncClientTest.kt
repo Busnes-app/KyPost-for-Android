@@ -69,7 +69,7 @@ class ContactSyncClientTest {
         val factory = FakeCallFactory { error("Unexpected legacy contact request") }
         val contacts = ContactSyncClient(callFactory = factory)
         val groups = GroupsSyncClient(callFactory = factory)
-        for (host in listOf("mail.krotri.app", "MAIL.KROTRI.APP.", "mail.staging.krotri.app", "mail.demo.krotri.app")) {
+        for (host in listOf("mail.krotri.app", "MAIL.KROTRI.APP.", "mail.staging.krotri.app", "staging.krotri.app", "mail.demo.krotri.app")) {
             val url = "https://$host"
             assertTrue(contacts.pull(url, "id", "secret", 0) is ContactSyncResult.ServiceUnavailable)
             assertTrue(contacts.push(url, "id", "secret", 0, listOf(ContactDto(uid = "local"))) is ContactSyncResult.ServiceUnavailable)

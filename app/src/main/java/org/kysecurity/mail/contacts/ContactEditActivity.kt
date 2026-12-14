@@ -521,6 +521,7 @@ class ContactEditActivity : LockedActivity() {
 
         lifecycleScope.launch {
             val graph = ContactsRuntime.graph(this@ContactEditActivity)
+            if (!graph.allowLegacyEdit()) return@launch
             if (existingUid.isBlank()) {
                 graph.repository.queueCreate(dto, session = openedSession)
             } else {
@@ -550,6 +551,7 @@ class ContactEditActivity : LockedActivity() {
             return
         }
         lifecycleScope.launch {
+            if (!ContactsRuntime.graph(this@ContactEditActivity).allowLegacyEdit()) return@launch
             val deviceGraph = DeviceContactsRuntime.graph(this@ContactEditActivity)
             deviceGraph.repository.deleteDeviceRawContact(existingUid)
 

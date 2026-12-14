@@ -19,6 +19,10 @@ class ContactBookCryptoTest {
 
     @Test fun opensWebmailAndMatchesWebCryptoIndex() {
         assertContentEquals(plain, book.open(key, 7, web))
+        assertEquals(
+            listOf("2OizFt10XG2pZ8r4GPHXk8cZ0Ork6UibLiaWE72ONpA=", "GwEeLiVkgsG/gr8Xuw4mKjr9EiPvMwBFbs6PUOodCLE="),
+            book.addressTags(key, sequenceOf("\uFEFFİSÄ@EXAMPLE.ORG\u00a0", "\u001cTest@EXAMPLE.ORG")),
+        )
         val tag = "XGUrELXBDpLLTrTacsvX29jV3j0uCvLtL5psm0EEfg0="
         assertEquals(listOf(tag, tag), book.addressTags(key, sequenceOf(" Test@Example.Org ", "", "test@example.org")))
     }

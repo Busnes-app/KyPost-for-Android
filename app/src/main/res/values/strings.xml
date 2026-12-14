@@ -445,6 +445,7 @@
     <string name="contacts_empty">No contacts yet. Pair this device and tap + to add one.</string>
     <string name="contacts_add">Add contact</string>
     <string name="contacts_refresh">Sync now</string>
+    <string name="contacts_encrypted_book_pending">Open webmail to edit your encrypted address book. Sync is unavailable in this build.</string>
     <string name="contacts_sync_success">Contacts synced</string>
     <string name="contacts_sync_awaiting_choice">Not synced: choose whether to bring the contacts on this phone into this account first.</string>
     <plurals name="kept_contacts_title">

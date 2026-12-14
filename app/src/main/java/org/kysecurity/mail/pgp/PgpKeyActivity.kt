@@ -374,6 +374,7 @@ class PgpKeyActivity : LockedActivity() {
         lifecycleScope.launch {
             val graph = ContactsRuntime.graph(this@PgpKeyActivity)
             // A pin only when the key matched the scanned code; the addresses were shown before this point.
+            if (!graph.allowLegacyEdit()) return@launch
             graph.repository.queueCreate(dto, verifiedInPerson = verified)
             graph.coordinator.syncNowAsync()
 
@@ -400,6 +401,7 @@ class PgpKeyActivity : LockedActivity() {
 
             val graph = ContactsRuntime.graph(this@PgpKeyActivity)
             // Verified rotation only when the key matched the scanned code.
+            if (!graph.allowLegacyEdit()) return@launch
             graph.repository.queueUpdate(dto, identityChanged = false, verifiedInPerson = verified)
             graph.coordinator.syncNowAsync()
 

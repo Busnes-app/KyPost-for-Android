@@ -80,12 +80,19 @@ class ContactSyncRepository(
         if (!ProcessState.isCurrent(session)) throw SessionEnded()
     }
 
+    // A hosted pairing must never adopt, discard or requeue a previous account's rows.
+    private fun PairingData.requiresEncryptedBook() =
+        org.kysecurity.mail.push.pairingUrl(serverUrl)?.requiresEncryptedBook() == true
+
+    internal suspend fun requiresEncryptedBook() = pairingProvider()?.requiresEncryptedBook() == true
+
     private suspend fun syncLocked(session: Long): ContactSyncOutcome = run {
         if (org.kysecurity.mail.demo.DemoMode.isActive()) return@run ContactSyncOutcome.Success
         val pairing = pairingProvider() ?: return@run ContactSyncOutcome.NotPaired
         val deviceId = pairing.deviceId
         val deviceSecret = pairing.deviceSecret
         if (deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return@run ContactSyncOutcome.NotPaired
+        if (pairing.requiresEncryptedBook()) return@run ContactSyncOutcome.ServiceUnavailable("Encrypted address book required")
         if (accountCheck(pairing) == ContactsAccountCheck.ASK) return@run ContactSyncOutcome.AwaitingAccountChoice
         val pendingChanges = db.pendingContactChangeDao().getAllPending()
         val startCursor = cursorStore.cursor(pairing.subscriberId)
@@ -185,7 +192,7 @@ class ContactSyncRepository(
      *  must still match. */
     suspend fun keptContactsQuestion(): KeptContactsQuestion? = syncMutex.withLock {
         val pairing = pairingProvider() ?: return@withLock null
-        if (accountCheck(pairing) != ContactsAccountCheck.ASK) return@withLock null
+        if (pairing.requiresEncryptedBook() || accountCheck(pairing) != ContactsAccountCheck.ASK) return@withLock null
         KeptContactsQuestion(db.contactDao().allUids().size, pairing.contactsAccount())
     }
 
@@ -231,7 +238,7 @@ class ContactSyncRepository(
             val pairing = pairingProvider() ?: return@withLock false
             val store = ownerStore ?: return@withLock false
             // The answer was given for the account the question named, and only while it is still open.
-            if (pairing.contactsAccount() != account || accountCheck(pairing) != ContactsAccountCheck.ASK) {
+            if (pairing.requiresEncryptedBook() || pairing.contactsAccount() != account || accountCheck(pairing) != ContactsAccountCheck.ASK) {
                 return@withLock false
             }
             val applied = db.withTransaction {
@@ -260,6 +267,7 @@ class ContactSyncRepository(
     /** Where this device's contact changes go: the relay's canonical origin and the account on
      *  it. Null when unpaired or the relay URL would be refused. */
     suspend fun destination(): String? = pairingProvider()?.let { pairing ->
+        if (pairing.requiresEncryptedBook()) return@let null
         relayOrigin(pairing.serverUrl)?.let { "$it\n${pairing.subscriberId}" }
     }
 
