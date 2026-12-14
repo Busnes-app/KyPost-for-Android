@@ -238,6 +238,8 @@ class PushRepository(
             db.recipientPinDao().clearAll()
             db.groupLinkDao().clearAll()
             db.deviceContactLinkDao().deleteAll()
+            db.hostedBookDao().forget()
+            db.hostedBookDao().clearSnapshot()
             db.contactSyncStateDao().clearAll()
             return
         }
@@ -253,6 +255,8 @@ class PushRepository(
             db.deviceContactLinkDao().deleteAll()
             db.importedDeviceContactDao().clearAll()
             // The contact-sync cursor lives here now; without this a re-pair resumes from the old cursor.
+            db.hostedBookDao().forget()
+            db.hostedBookDao().clearSnapshot()
             db.contactSyncStateDao().clearAll()
         } else {
             // No graph in this process does NOT mean no data: the encrypted file is still on
@@ -342,6 +346,7 @@ class PushRepository(
             step("datastore/$name") { org.kysecurity.mail.clearAndDelete(context, name, store) }
         }
         // Every process-static holder at once via the registry, not by name — enumeration missed one.
+        step("hostedMailKey") { org.kysecurity.mail.hosted.MailVault.forget(); true }
         step("enrollment") { org.kysecurity.mail.pgp.EnrollmentTeardown.destroy(context).isEmpty() }
         // The teardown above asks the worker to tell the server "not enrolled". With the pairing
         // gone there is no device row to correct, and the marker must not speak for the next one.

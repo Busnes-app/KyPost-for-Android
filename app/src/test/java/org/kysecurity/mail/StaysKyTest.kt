@@ -21,6 +21,7 @@ class StaysKyTest {
             "krotriPlay" to "org.kysecurity.mail",
             "krotriGithub" to "org.kysecurity.mail.github",
             "krotriFdroid" to "org.kysecurity.mail.krotri.fdroid",
+            "kyGithub" to "org.kysecurity.mail.ky.github",
             "kyFdroid" to "org.kysecurity.mail.fdroid",
         ).getValue(BuildConfig.FLAVOR)
         assertEquals(expectedId, BuildConfig.APPLICATION_ID)

@@ -61,6 +61,14 @@ sys.exit(3)
         self.assertEqual([call[:2] for call in calls],
                          [["release", "view"], ["release", "upload"]])
 
+        assets = [Path(arg).name for arg in calls[-1][3:]]
+        expected = [
+            f"{prefix}-v0.6.1.apk{suffix}"
+            for prefix in ("kypost", "kypost-ky-github", "krotri-fdroid", "kypost-fdroid")
+            for suffix in ("", ".sha256")
+        ]
+        self.assertCountEqual(assets, expected + ["kypost-v0.6.1.intoto.jsonl"])
+
     def test_new_release_keeps_publication_mode(self):
         result, calls = self.run_publication(False)
         self.assertEqual(result.returncode, 0, result.stderr)

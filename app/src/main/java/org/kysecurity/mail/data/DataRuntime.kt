@@ -34,6 +34,7 @@ class DataGraph(context: Context) : org.kysecurity.mail.ClosableGraph {
                 AppDatabase.MIGRATION_15_16,
                 AppDatabase.MIGRATION_16_17,
                 AppDatabase.MIGRATION_17_18,
+                AppDatabase.MIGRATION_18_19,
             )
             .build()
     }

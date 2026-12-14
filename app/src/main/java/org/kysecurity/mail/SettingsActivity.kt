@@ -87,11 +87,13 @@ class SettingsActivity : LockedActivity() {
                 Toast.makeText(this, R.string.email_link_no_handler, Toast.LENGTH_SHORT).show()
             }
         }
-        findViewById<View>(R.id.settingsSupport).setOnClickListener {
-            val supportUrl = supportUrlForFlavor(BuildConfig.FLAVOR_channel)
-            if (supportUrl == null) {
-                startActivity(Intent().setClassName(this, "$packageName.TipActivity"))
-            } else {
+        val supportRow = findViewById<View>(R.id.settingsSupport)
+        val supportUrl = supportUrlForFlavor(BuildConfig.FLAVOR_channel)
+        if (supportUrl == null) {
+            supportRow.visibility = View.GONE
+            findViewById<View>(R.id.settingsSupportDivider).visibility = View.GONE
+        } else {
+            supportRow.setOnClickListener {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(supportUrl)))
             }
         }

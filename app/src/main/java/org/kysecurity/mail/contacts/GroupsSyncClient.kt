@@ -24,12 +24,13 @@ class GroupsSyncClient(
 ) {
     suspend fun pull(serverUrl: String, deviceId: String, deviceSecret: String): GroupsSyncResult {
         val base = groupsUrl(serverUrl) ?: return GroupsSyncResult.BadRequest("Server URL is not valid")
+        if (base.requiresEncryptedBook()) return GroupsSyncResult.ServiceUnavailable("Encrypted address book required")
         val request = Request.Builder().url(base).get()
             .pairingAuthHeaders(deviceId, deviceSecret)
             .build()
 
         val result = withContext(Dispatchers.IO) {
-            callFactory.executeSync(request) { response -> response.code to response.body?.string().orEmpty() }
+            callFactory.executeSync(request) { response -> response.code to response.body.string() }
         }
         val (code, rawBody) = result.getOrNull()
             ?: return GroupsSyncResult.Retryable(result.exceptionOrNull()?.message ?: "Groups sync failed: network error")

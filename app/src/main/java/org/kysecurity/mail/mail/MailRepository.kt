@@ -519,7 +519,7 @@ class PendingMailActions : ProcessScopedState {
     }
 }
 
-private const val SESSION_ENDED = "The session this action began in has ended"
+internal const val SESSION_ENDED = "The session this action began in has ended"
 
 /** The relay refuses `/api/inbox/actions` with more ids than this (server `maxInboxActionIDs`). */
 const val MAX_ACTION_IDS = 500

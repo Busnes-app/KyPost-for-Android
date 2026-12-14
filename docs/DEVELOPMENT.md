@@ -12,7 +12,7 @@ Firebase is required for the `krotriPlay` build variant only:
 2. Download `google-services.json` with the matching client entry and place it at `app/google-services.json` (gitignored).
 3. Enable FCM and configure the paired backend’s native push delivery.
 
-Every non-Play variant (`krotriGithub`, `krotriFdroid`, `kyFdroid`) contains no Google/Firebase
+Every non-Play variant (`krotriGithub`, `krotriFdroid`, `kyGithub`, `kyFdroid`) contains no Google/Firebase
 code and disables its Google Services processing tasks. They need neither a Firebase app entry nor
 `google-services.json`; they use UnifiedPush or pull. On `krotriPlay`, a missing matching client
 fails `processKrotriPlay*GoogleServices` rather than silently disabling push.
@@ -62,7 +62,7 @@ and live provider receipt remain separate checks.
 ### Release builds
 
 Use variant-specific tasks: `bundleKrotriPlayRelease`, `assembleKrotriGithubRelease`,
-`assembleKrotriFdroidRelease`, or `assembleKyFdroidRelease`. Release packaging **fails without
+`assembleKrotriFdroidRelease`, `assembleKyGithubRelease`, or `assembleKyFdroidRelease`. Release packaging **fails without
 signing material** by design, except `kyFdroid`: main F-Droid builds that variant from source and
 signs the unsigned APK itself.
 Keep only the keystore path and alias in a gitignored `keystore.properties`:
@@ -84,13 +84,14 @@ for future updates. Debug keys and CI’s throwaway signer are not distribution 
 
 ### Channels
 
-Four valid `brand` × `channel` variants ship as separate apps on your device:
+Five valid `brand` × `channel` variants ship as separate apps on your device:
 
 | Variant | Brand | Channel | Package | Signed by |
 | --- | --- | --- | --- | --- |
 | `krotriPlay` | Krotri Mail | Google Play | `org.kysecurity.mail` | Google, under Play App Signing |
 | `krotriGithub` | Krotri Mail | GitHub Releases (Google-free) | `org.kysecurity.mail.github` | our upload key |
 | `krotriFdroid` | Krotri Mail | Krotri F-Droid repo (Google-free) | `org.kysecurity.mail.krotri.fdroid` | our upload key |
+| `kyGithub` | KyPost | GitHub Releases (Google-free) | `org.kysecurity.mail.ky.github` | our upload key |
 | `kyFdroid` | KyPost | Main F-Droid repo (Google-free) | `org.kysecurity.mail.fdroid` | our upload key: F-Droid rebuilds from source and publishes our APK only if its rebuild matches |
 
 Android identifies an app by its package **and** its signature, so a build from one

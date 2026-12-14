@@ -12,7 +12,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Per-brand branding comes from the vendored ky-ui configs (`brand/`): Krotri ships on Play,
- *  GitHub, and our own F-Droid repo; Ky ships only in the main F-Droid repo. Never type display names as literals. */
+ *  GitHub, and our own F-Droid repo; Ky ships on GitHub and in the main F-Droid repo. Never type display names as literals. */
 class BrandTest {
 
     private val isKrotri = BuildConfig.FLAVOR_brand == "krotri"
@@ -43,14 +43,14 @@ class BrandTest {
     @Test
     fun buildConfigCarriesTheChannelBrandProfile() {
         assertTrue(
-            BuildConfig.FLAVOR in setOf("krotriPlay", "krotriGithub", "krotriFdroid", "kyFdroid"),
+            BuildConfig.FLAVOR in setOf("krotriPlay", "krotriGithub", "krotriFdroid", "kyGithub", "kyFdroid"),
             "unexpected flavor combination: ${BuildConfig.FLAVOR}",
         )
         assertEquals(BuildConfig.FLAVOR_brand, BuildConfig.BRAND_PROFILE)
         if (isKrotri) {
             assertTrue(BuildConfig.FLAVOR_channel in setOf("play", "github", "fdroid"))
         } else {
-            assertEquals("fdroid", BuildConfig.FLAVOR_channel)
+            assertTrue(BuildConfig.FLAVOR_channel in setOf("github", "fdroid"))
         }
         assertEquals(if (isKrotri) "krotri" else "ky", BuildConfig.BRAND_PROFILE)
         assertEquals(native(activeBuild, "kypost", "name"), BuildConfig.BRAND_NAME)

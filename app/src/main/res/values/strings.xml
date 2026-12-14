@@ -54,16 +54,6 @@
     <string name="settings_contact_sync_revoke_title">Stop sending contacts?</string>
     <string name="settings_contact_sync_revoke_positive">Turn off</string>
     <string name="settings_support_body">Leave a tip or subscribe to support development</string>
-    <string name="tip_loading">Loading tip options…</string>
-    <string name="tip_button">Leave a tip %1$s</string>
-    <string name="tip_button_monthly">%1$s monthly</string>
-    <string name="tip_plan_take_five">Take 5</string>
-    <string name="tip_plan_none_the_richer">None the Richer</string>
-    <string name="tip_options_label">Choose a contribution</string>
-    <string name="tip_unavailable">Tips are unavailable right now. Please try again later.</string>
-    <string name="tip_pending">Your tip is pending.</string>
-    <string name="tip_subscription_active">Monthly support is active. Thank you!</string>
-    <string name="tip_subscription_manage">Manage or cancel subscription</string>
     <string name="lock_disabled_open_security">Turn on Require Unlock to Open in Security settings first.</string>
 
     <string name="email_title">Email</string>
@@ -431,6 +421,9 @@
     <string name="push_pairing_scan_qr">Scan QR code</string>
     <string name="push_pairing_use_unifiedpush">Use UnifiedPush</string>
     <string name="push_pairing_use_firebase">Use Firebase</string>
+    <string name="push_auto_error_title">Notifications can\'t be set up</string>
+    <string name="push_auto_no_distributor">This phone can\'t receive notifications through Google, so this app needs a separate notifications app to work. Install ntfy from F-Droid or GitHub, then come back to this screen.</string>
+    <string name="push_auto_not_chosen">Your notifications app didn\'t finish setting up. Open this screen again to retry, or tap Use UnifiedPush.</string>
     <string name="push_pairing_needs_distributor">This phone can\'t use Firebase. Install a UnifiedPush app such as ntfy, then tap Use UnifiedPush before pairing.</string>
     <string name="pairing_confirm_title">Pair this device?</string>
     <string name="pairing_other_server_needs_unpair">This device is paired with %1$s. To pair with %2$s instead, tap Unpair device on the Push notifications screen first, then open this link again.</string>
@@ -455,6 +448,7 @@
     <string name="contacts_empty">No contacts yet. Pair this device and tap + to add one.</string>
     <string name="contacts_add">Add contact</string>
     <string name="contacts_refresh">Sync now</string>
+    <string name="contacts_encrypted_book_pending">Refresh Contacts and unlock your encrypted address book before editing.</string>
     <string name="contacts_sync_success">Contacts synced</string>
     <string name="contacts_sync_awaiting_choice">Not synced: choose whether to bring the contacts on this phone into this account first.</string>
     <plurals name="kept_contacts_title">
@@ -921,4 +915,21 @@
     <string name="demo_try">Try demo</string>
     <string name="demo_exit">Exit demo</string>
     <string name="demo_banner_body">Sample mail and contacts on this device. Nothing is sent or saved.</string>
+    <string name="qr_camera_title">Scan a QR code?</string>
+    <string name="qr_camera_notice">The scanner uses your camera to read QR codes on this device. Camera images are never saved or sent. Only scan codes from sources you trust.</string>
+    <string name="qr_camera_continue">Continue</string>
+    <string name="book_unlock">Unlock encrypted contacts</string>
+    <string name="book_link_required">Mail needs a verified sign-in link. Enable Open supported links for Mail and try again.</string>
+    <string name="book_browser">Install a supported version of Chrome or Firefox to sign in.</string>
+    <string name="book_signin_failed">Could not unlock this account. Check the account and device lock, then sign in again.</string>
+    <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
+    <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
+    <string name="book_conflict">Choose which version to keep</string>
+    <string name="book_deleted_groups">Keeping the phone version will leave out groups deleted in webmail.</string>
+    <string name="book_versions">Phone\n%1$s\n\nWeb\n%2$s</string>
+    <string name="book_deleted">Deleted</string>
+    <string name="book_phone">Keep phone version</string>
+    <string name="book_web">Keep web version</string>
+    <string name="book_later">Decide later</string>
+    <string name="book_pending">Saved on this phone. Refresh Contacts to sync.</string>
 </resources>

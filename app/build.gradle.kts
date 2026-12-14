@@ -219,6 +219,7 @@ android {
     //   krotriPlay   -> org.kysecurity.mail (published Play listing; never change)
     //   krotriGithub -> org.kysecurity.mail.github (GitHub releases, Google-free)
     //   krotriFdroid -> org.kysecurity.mail.krotri.fdroid (our own F-Droid repo, Google-free; set in onVariants)
+    //   kyGithub     -> org.kysecurity.mail.ky.github (self-hosted GitHub APK)
     //   kyFdroid     -> org.kysecurity.mail.fdroid (main F-Droid repo, Google-free)
     flavorDimensions += listOf("brand", "channel")
     productFlavors {
@@ -249,20 +250,19 @@ android {
         }
     }
 
-    // Only the Play channel includes Google Play Services / Firebase / ML Kit / Play Billing.
-    // Every non-Play channel (krotriGithub, krotriFdroid, kyFdroid) is Google-free and uses
-    // UnifiedPush + ZXing from src/fdroid.
+    // Only the Play channel includes Google Play Services / Firebase.
+    // Every non-Play channel (krotriGithub, krotriFdroid, kyGithub, kyFdroid) is Google-free and uses
+    // UnifiedPush from src/fdroid. All builds use ZXing from main.
     sourceSets {
         // Both `java` and `kotlin`: AGP's java.srcDir alone does not reach the Kotlin compiler for
         // a flavor source set, so the sources resolve for javac and are invisible to kotlinc —
         // which shows up as "Unresolved reference 'ChannelPush'" and nothing else.
         getByName("play").java.directories += "src/gms/java"
         getByName("play").kotlin.directories += "src/gms/java"
-        getByName("play").manifest.srcFile("src/play/AndroidManifest.xml")
+        getByName("play").manifest.srcFile("src/gms/AndroidManifest.xml")
 
         getByName("github").java.directories += "src/fdroid/java"
         getByName("github").kotlin.directories += "src/fdroid/java"
-        getByName("github").manifest.srcFile("src/fdroid/AndroidManifest.xml")
     }
 
     signingConfigs {
@@ -280,7 +280,7 @@ android {
     lint {
         abortOnError = true
         // Every fatal check targets production code, manifests, and layouts; skipping test sources
-        // avoids six redundant lintAnalyze*Test tasks across the three flavors in CI.
+        // avoids redundant lintAnalyze*Test tasks across variants in CI.
         ignoreTestSources = true
         fatal += listOf(
             // A fatal entry naming a check lint cannot resolve is a warning about itself, not a
@@ -397,17 +397,17 @@ android {
 
 }
 
-// Only krotriPlay, krotriGithub, krotriFdroid, and kyFdroid are valid; Ky ships only on F-Droid.
+// Play is exclusive to Krotri. Both brands ship on GitHub and F-Droid.
 androidComponents.beforeVariants { variantBuilder ->
     val brand = variantBuilder.productFlavors.firstOrNull { it.first == "brand" }?.second
     val channel = variantBuilder.productFlavors.firstOrNull { it.first == "channel" }?.second
-    if (brand == "ky" && channel != "fdroid") {
+    if (brand == "ky" && channel == "play") {
         variantBuilder.enable = false
     }
 }
 
 // The google-services plugin is applied to the whole module, but its work is per variant, and
-// every non-Play variant (krotriGithub, krotriFdroid, kyFdroid) must be Google-free: app/google-services.json
+// every non-Play variant (krotriGithub, krotriFdroid, kyGithub, kyFdroid) must be Google-free: app/google-services.json
 // is gitignored, and only krotriPlay carries Firebase. Disabled per non-Play variant rather than
 // dropped from the plugins block so krotriPlay still fails loudly on a missing google-services.json.
 val expectedGoogleServicesTaskNames = mutableListOf<String>()
@@ -463,7 +463,7 @@ androidComponents.onVariants { variant ->
         // build script, which the configuration cache cannot serialize.
         // kyFdroid is exempt: main F-Droid builds it from source with no key, then checks the unsigned
         // APK against release.yml's signed one, so refusing there failed F-Droid's build. The secrets
-        // check above still runs for it. krotriPlay, krotriGithub, and krotriFdroid are signed by us.
+        // check above still runs for it. krotriPlay, krotriGithub, kyGithub, and krotriFdroid are signed by us.
         val signingMaterialPresent = signingMaterial != null || variant.flavorName == "kyFdroid"
         doFirst {
             if (!signingMaterialPresent) {
@@ -557,6 +557,24 @@ androidComponents.onVariants { variant ->
         variant.applicationId.set("org.kysecurity.mail.krotri.fdroid")
     }
 
+    // Preserve the existing .github install and update path for Krotri.
+    if (brand == "ky" && channel == "github") {
+        variant.applicationId.set("org.kysecurity.mail.ky.github")
+    }
+
+    if (brand == "krotri") {
+        val staging = variant.buildType == "debug" && providers.gradleProperty("mailStaging").orNull == "true"
+        variant.manifestPlaceholders.put("mailCallbackHost", if (staging) "mail.staging.krotri.app" else "mail.krotri.app")
+        if (staging) {
+            val suffix = when (channel) {
+                "fdroid" -> ".krotri.fdroid"
+                "github" -> ".github"
+                else -> ""
+            }
+            variant.applicationId.set("org.kysecurity.mail$suffix.staging")
+        }
+    }
+
     // Derived, not a literal per flavor: a hand-typed literal can drift from applicationId
     // without the build noticing, and DeviceContactAccount.ACCOUNT_TYPE computes exactly this
     // string from BuildConfig.APPLICATION_ID at runtime. See the resValue comment in defaultConfig.
@@ -575,7 +593,9 @@ androidComponents.onVariants { variant ->
     val mergedManifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
     // Resolved here, at configuration time, into a plain Set the task action captures — the
     // action must not reference `variant` or it cannot be serialized to the configuration cache.
-    val allowed = allowedExportedComponents +
+    // The callback consumes only a live, state-matched handoff and checks the full binding.
+    val callbacks = if (brand == "krotri") setOf("org.kysecurity.mail.hosted.HostedCallbackActivity") else emptySet()
+    val allowed = allowedExportedComponents + callbacks +
         if (channel == "play") gmsExportedComponents else emptySet()
     val gate = tasks.register("checkExportedComponents${variant.name.replaceFirstChar { it.uppercase() }}") {
         description = "Fails if the merged manifest exports a component outside the allowlist."
@@ -662,12 +682,9 @@ androidComponents.onVariants { variant ->
 }
 
 // Google/Firebase dependencies extend ONLY into playImplementation so krotriGithub, krotriFdroid,
-// and kyFdroid provably cannot resolve them. Non-Play channels extend fossImplementation (ZXing).
+// kyGithub and kyFdroid provably cannot resolve them.
 val gmsImplementation = configurations.create("gmsImplementation")
 configurations.named("playImplementation") { extendsFrom(gmsImplementation) }
-val fossImplementation = configurations.create("fossImplementation")
-configurations.named("githubImplementation") { extendsFrom(fossImplementation) }
-configurations.named("fdroidImplementation") { extendsFrom(fossImplementation) }
 
 // PairingChooserIsLegibleTest reads the manifest and the flavors' strings.xml at run time, and
 // neither is on the unit-test classpath — so Gradle saw no reason to re-run it when they changed
@@ -759,11 +776,8 @@ dependencies {
         // tink and tink-android both ship com.google.crypto.tink.*; never configurations.all.
         exclude(group = "com.google.crypto.tink", module = "tink")
     }
-    gmsImplementation(libs.play.services.code.scanner)
-    "playImplementation"(libs.play.billing)
-    // The non-Play channels' scanner (krotriGithub, krotriFdroid, kyFdroid). Behind the same QrScanner seam.
-    fossImplementation(libs.zxing.android.embedded)
-    // QR *generation* for the "My QR Code" screen — play-services-code-scanner above only scans.
+    // Use the same in-process QR scanner in every build.
+    implementation(libs.zxing.android.embedded)
     implementation(libs.zxing.core)
     implementation(libs.rich.html.editor)
     // Sanitizes sender HTML before it is quoted into the JavaScript-enabled compose WebView.

@@ -1,0 +1,6 @@
+KyPost is now Krotri Mail. Look for Mail on your home screen.
+
+• Try the inbox with sample messages before signing in.
+• QR scanning now explains camera access first and reads codes on your phone.
+• Fixed a problem that could prevent sending replies and edited drafts.
+• Tips and subscriptions are no longer offered in the app. Existing subscriptions are not cancelled automatically. Manage them in Google Play under Payments & subscriptions → Subscriptions.

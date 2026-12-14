@@ -6,10 +6,19 @@ import android.view.View
 import android.widget.TextView
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withId
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +49,18 @@ class PairingApprovalScreenTest {
                 Manifest.permission.POST_NOTIFICATIONS,
             )
         }
+        // A Google-free build pairs only over UnifiedPush; without an endpoint the screen disables
+        // pairing and opens the "no push app" popup. Stand in for a phone with one installed.
+        if (!ChannelPush.firebaseAvailable(instrumentation.targetContext)) setUnifiedPushEndpoint("https://push.example/up/test")
+    }
+
+    @After
+    fun clearUnifiedPushEndpoint() {
+        if (!ChannelPush.firebaseAvailable(instrumentation.targetContext)) setUnifiedPushEndpoint(null)
+    }
+
+    private fun setUnifiedPushEndpoint(endpoint: String?) = kotlinx.coroutines.runBlocking {
+        PushRuntime.graph(instrumentation.targetContext).repository.updateUnifiedPushRegistration(endpoint, null, null)
     }
 
     private fun pending() = NativeRegistrationResult.Pending(
@@ -61,6 +82,17 @@ class PairingApprovalScreenTest {
         pollIntervalSeconds = 3,
         tlsPin = null,
     )
+
+    @Test
+    fun cancellingTheQrNoticeLeavesPairingOpen() {
+        ActivityScenario.launch(PushPairingActivity::class.java).afterSplash().use { scenario ->
+            scenario.onActivity { it.findViewById<View>(R.id.btnScanQr).performClick() }
+            onView(withText(R.string.qr_camera_notice)).inRoot(isDialog()).check(matches(isDisplayed()))
+            onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click())
+            onView(withText(R.string.qr_camera_notice)).check(doesNotExist())
+            onView(withId(R.id.btnScanQr)).check(matches(isDisplayed()))
+        }
+    }
 
     @Test
     fun theCardShowsTheCodeAndCancelReturnsToTheStart() {

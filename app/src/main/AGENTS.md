@@ -10,8 +10,10 @@ Owns production Android app code and resources.
 
 # Local Contracts
 
-- Portrait hardware is optional in the shared manifest: the GMS scanner's portrait-only delegate
-  must not filter out devices in Google Play.
+- Every QR entry point shows the shared QR camera notice before launching ZXing,
+  including when permission is already granted. Only Continue may open the scanner.
+  Cancel and Back leave the camera closed. Keep manual entry independent of camera access.
+- Camera, autofocus and portrait hardware remain optional across all channels.
 - Fonts are bundled `.ttf` files in `res/font` (Space Grotesk, IBM Plex Mono; Regular only,
   copied from the repo's `fonts/`). Never a downloadable (provider) font: while a GMS font
   query is open, a GMS restart (a module update) makes Android kill our process, composer
@@ -978,7 +980,26 @@ Owns production Android app code and resources.
   launcher badge.
 - Keyword refresh is best-effort every 90 seconds while inbox UI is foregrounded (both connection modes).
 - Background keyword staleness is accepted; app catches up on next foreground refresh.
-- Contact sync (`contacts/` package) mirrors `push/`'s repository+coordinator+singleton-graph shape:
+- A refused Room write rolls back the entire import. Only report success, mirror or schedule sync after the edit commits.
+- Rebase complete authenticated JSON snapshots with `mergeContactBook`. Preserve unknown fields, block conflicts and dangling group memberships, and never publish a partial merge. Offer Keep phone version, Keep web version and Decide later for concurrent contact edits. Scope decisions to the exact versions reviewed in the current account.
+- Hosted contacts require the encrypted web book. Reject legacy contact, dedupe and group traffic
+  to production, staging and demo Mail hosts regardless of build brand. Do not acknowledge pending
+  edits on refusal. Stop before adoption, retained-contact decisions, device mirroring, changes
+  to local contacts and group refresh. Use the non-secret stored origin even when locked.
+  Recheck at Room writes. Unknown origins cannot authorize mirroring or mutation. Leave the offline sample database independent.
+  Only `HostedSignIn` may install the scoped Mail subkey after verified App Link sign-in.
+  `HostedBookSync` runs from the foreground Contacts screen after a system unlock.
+  Suppress automatic refresh only within 30 seconds of a successful sync on the same
+  device with no pending edits. Manual refresh always bypasses this freshness window.
+  Use a fresh Keystore-generated GCM IV per wrap. Only decryption accepts a stored IV.
+  Room v19 stores the complete snapshot in chunks alongside the edit outbox. Keep the
+  authenticated baseline until the new snapshot and exact acknowledged edits commit together.
+  Webmail alone migrates readable books. Defer conflicting writes until the user chooses
+  the phone or web version. Warn before excluding web-deleted groups from a retained
+  phone version. A change in the affected groups invalidates the choice.
+  `ContactBookCrypto` implements the web envelope and address tags. It must
+  receive the verified foreground keyring scope, never a scope inferred from the book response.
+- Self-hosted contact sync (`contacts/` package) mirrors `push/`'s repository+coordinator+singleton-graph shape:
   `ContactSyncClient` (OkHttp, device-id/secret auth) pulls/pushes `/api/contacts/sync`,
   `ContactSyncRepository` applies the delta into Room, and `ContactCursorStore` persists a
   per-subscriber cursor in Room alongside the contact outbox so acknowledgement is atomic.
@@ -1353,16 +1374,16 @@ Notification small icons use `drawable/ic_notification`, a white envelope with a
 flap cutout and background. Android renders the alpha mask; an opaque launcher background
 loses its artwork when tinted. Use this drawable for mail, redacted mail, and MFA notifications.
 
-App/launcher assets in `app/src/main/res/` use the Busnes.app-site Systems stamp family for the Ky brand (`kyFdroid`), and F-Droid's store metadata in `fastlane/metadata/android/en-US/` stays Ky. Regenerate platform sizes from the matching master in `../Busnes.app-site`; preserve resource names and adaptive foreground safe margins. The adaptive background (`ic_launcher_background.xml`) is `#182326`, matching the badge
+App/launcher assets in `app/src/main/res/` use the Busnes.app-site Systems stamp family for the Ky brand (`kyGithub`, `kyFdroid`), and F-Droid's store metadata in `fastlane/metadata/android/en-US/` stays Ky. Regenerate platform sizes from the matching master in `../Busnes.app-site`; preserve resource names and adaptive foreground safe margins. The adaptive background (`ic_launcher_background.xml`) is `#182326`, matching the badge
 baked into `ic_launcher_foreground` so the badge edge disappears and the launcher shows one
 charcoal field behind the envelope — a cream background left a ring inside the launcher's
 mask, since the foreground is a 64dp badge on a transparent 108dp canvas. Changing it is
 launcher-only: the two adaptive-icon XMLs are its only referents, and the in-app artwork
-(`applyKyPostTopBar`, `activity_tip.xml`) draws `ic_launcher_foreground` directly. At
+(`applyKyPostTopBar`) draws `ic_launcher_foreground` directly. At
 `minSdk 31` those XMLs in `mipmap-anydpi` resolve ahead of the per-density
 `ic_launcher*.webp`, which still carry the older cream-ringed composite.
 
-The `krotri` brand (`krotriPlay`, `krotriGithub`, `krotriFdroid`) overrides the launcher icons in `app/src/krotri/res/` with the Krotri Mail Heather adaptive/monochrome/mipmap set from the Krotri brand kit (`#5b4482` background), and stores the Play 512 px icon and 1024×500 feature graphic under `store/play/en-US/images/`. That set includes `ic_launcher_foreground.png` at every density (`mipmap-mdpi` to `mipmap-xxxhdpi`), the only densities `app/src/main/res/` defines it at, so in Krotri builds the adaptive icons' `@mipmap/ic_launcher_foreground` resolves to the Krotri foreground and the Ky charcoal badge described above never appears. The in-app artwork that draws `ic_launcher_foreground` directly (`applyKyPostTopBar`, `activity_tip.xml`) shows the Krotri foreground in Krotri builds too. Keep the `app/src/krotri/res/` set complete: a density missing from `app/src/krotri/res/` falls back to the Ky badge on that density.
+The `krotri` brand (`krotriPlay`, `krotriGithub`, `krotriFdroid`) overrides the launcher icons in `app/src/krotri/res/` with the Krotri Mail Heather adaptive/monochrome/mipmap set from the Krotri brand kit (`#5b4482` background), and stores the Play 512 px icon and 1024×500 feature graphic under `store/play/en-US/images/`. That set includes `ic_launcher_foreground.png` at every density (`mipmap-mdpi` to `mipmap-xxxhdpi`), the only densities `app/src/main/res/` defines it at, so in Krotri builds the adaptive icons' `@mipmap/ic_launcher_foreground` resolves to the Krotri foreground and the Ky charcoal badge described above never appears. The in-app artwork that draws `ic_launcher_foreground` directly (`applyKyPostTopBar`) shows the Krotri foreground in Krotri builds too. Keep the `app/src/krotri/res/` set complete: a density missing from `app/src/krotri/res/` falls back to the Ky badge on that density.
 
 ## Spec A reader qualification
 

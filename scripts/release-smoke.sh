@@ -26,6 +26,18 @@ dismiss_anr_dialog() {
   adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 }
 
+# Taps OK on the "Notifications can't be set up" popup in the dump $1. A Google-free build with no
+# UnifiedPush app shows it on the pairing screen, and it must be dismissed to reach the screen.
+dismiss_push_app_popup() {
+  grep -q 'separate notifications app' "$1" || return 1
+  bounds=$(sed -n 's/.*resource-id="android:id\/button1"[^>]*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' "$1")
+  [ -n "$bounds" ] || return 1
+  # shellcheck disable=SC2086 # split the four coordinates
+  set -- $bounds
+  echo "dismissing the push app popup"
+  adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+
 # Says where a stalled app is stuck: its log, its Java stacks, and whether $1 shows up later.
 # Release builds are not debuggable, but the google_apis and default images allow adb root, so debuggerd can
 # read the stacks. Frames are R8-obfuscated; the workflow uploads mapping.txt to retrace them.
@@ -61,7 +73,7 @@ expect() {
         echo "ok: $2"
         return 0
       fi
-      dismiss_anr_dialog /tmp/smoke.xml
+      dismiss_anr_dialog /tmp/smoke.xml || dismiss_push_app_popup /tmp/smoke.xml
     fi
     i=$((i + 1))
     sleep 1
@@ -79,6 +91,10 @@ failed=0
 
 # By component: `am start` resolves only CATEGORY_DEFAULT activities, and the launcher entry has none.
 adb shell am start -W -n "$pkg/org.kysecurity.mail.MainActivity"
+# The fdroid emulator image has neither Play services nor a UnifiedPush app.
+case $pkg in
+  *.fdroid) expect 'separate notifications app' 'a Google-free build explains the missing push app' || failed=1 ;;
+esac
 expect 'id/btnScanQr' 'the launcher opens pairing on a fresh install' || failed=1
 
 # Parses the link, reads the pairing store and shows the confirmation naming the parsed host.
