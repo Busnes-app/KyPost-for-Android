@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.android.chrome" />
+        <package android:name="org.mozilla.firefox" />
+    </queries>
+    <application>
+        <activity android:name=".hosted.HostedCallbackActivity"
+            android:exported="true" android:excludeFromRecents="true"
+            android:taskAffinity="" android:allowTaskReparenting="false">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${mailCallbackHost}" android:path="/auth/android/callback" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

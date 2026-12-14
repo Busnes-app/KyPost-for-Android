@@ -23,7 +23,9 @@ class DeviceContactSyncWorker(
             DeviceContactSyncScheduler.cancelPeriodic(applicationContext)
             return Result.success()
         }
-        if (!graph.syncPermitted() || !graph.settings.isEnabled()) {
+        if (!graph.syncPermitted() || !graph.settings.isEnabled() ||
+            org.kysecurity.mail.contacts.ContactsRuntime.graph(applicationContext).repository.requiresEncryptedBook()
+        ) {
             DeviceContactSyncScheduler.cancelPeriodic(applicationContext)
             return Result.success()
         }

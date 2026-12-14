@@ -38,6 +38,9 @@ sealed class ContactDedupeOutcome {
     data class Retry(val message: String) : ContactDedupeOutcome()
 }
 
+/** Raised inside the Room transaction so callers cannot commit a partial import or a phantom link. */
+internal class ContactWriteRefused : IllegalStateException("Contact account unavailable")
+
 class ContactSyncRepository(
     private val db: AppDatabase,
     private val client: ContactSyncClient,
@@ -45,6 +48,8 @@ class ContactSyncRepository(
     /** Null only in tests that predate the account check: production always passes PushRepository.
      *  Before [pairingProvider], so callers passing that as a trailing lambda still bind it. */
     private val ownerStore: ContactsOwnerStore? = null,
+    // Independent of the app-lock credential. Tests without a store use their pairing fixture.
+    private val storedServerUrl: (() -> String?)? = null,
     private val pairingProvider: suspend () -> PairingData?,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -80,12 +85,24 @@ class ContactSyncRepository(
         if (!ProcessState.isCurrent(session)) throw SessionEnded()
     }
 
+    // A hosted pairing must never adopt, discard or requeue a previous account's rows.
+    private fun PairingData.requiresEncryptedBook() =
+        org.kysecurity.mail.push.pairingUrl(serverUrl)?.requiresEncryptedBook() == true
+
+    internal suspend fun requiresEncryptedBook(): Boolean {
+        val read = storedServerUrl ?: return pairingProvider()?.requiresEncryptedBook() == true
+        if (org.kysecurity.mail.demo.DemoMode.isActive()) return false
+        val origin = read() ?: return true
+        return org.kysecurity.mail.push.pairingUrl(origin)?.requiresEncryptedBook() != false
+    }
+
     private suspend fun syncLocked(session: Long): ContactSyncOutcome = run {
         if (org.kysecurity.mail.demo.DemoMode.isActive()) return@run ContactSyncOutcome.Success
         val pairing = pairingProvider() ?: return@run ContactSyncOutcome.NotPaired
         val deviceId = pairing.deviceId
         val deviceSecret = pairing.deviceSecret
         if (deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return@run ContactSyncOutcome.NotPaired
+        if (pairing.requiresEncryptedBook()) return@run ContactSyncOutcome.ServiceUnavailable("Encrypted address book required")
         if (accountCheck(pairing) == ContactsAccountCheck.ASK) return@run ContactSyncOutcome.AwaitingAccountChoice
         val pendingChanges = db.pendingContactChangeDao().getAllPending()
         val startCursor = cursorStore.cursor(pairing.subscriberId)
@@ -185,7 +202,7 @@ class ContactSyncRepository(
      *  must still match. */
     suspend fun keptContactsQuestion(): KeptContactsQuestion? = syncMutex.withLock {
         val pairing = pairingProvider() ?: return@withLock null
-        if (accountCheck(pairing) != ContactsAccountCheck.ASK) return@withLock null
+        if (pairing.requiresEncryptedBook() || accountCheck(pairing) != ContactsAccountCheck.ASK) return@withLock null
         KeptContactsQuestion(db.contactDao().allUids().size, pairing.contactsAccount())
     }
 
@@ -231,7 +248,7 @@ class ContactSyncRepository(
             val pairing = pairingProvider() ?: return@withLock false
             val store = ownerStore ?: return@withLock false
             // The answer was given for the account the question named, and only while it is still open.
-            if (pairing.contactsAccount() != account || accountCheck(pairing) != ContactsAccountCheck.ASK) {
+            if (pairing.requiresEncryptedBook() || pairing.contactsAccount() != account || accountCheck(pairing) != ContactsAccountCheck.ASK) {
                 return@withLock false
             }
             val applied = db.withTransaction {
@@ -260,6 +277,7 @@ class ContactSyncRepository(
     /** Where this device's contact changes go: the relay's canonical origin and the account on
      *  it. Null when unpaired or the relay URL would be refused. */
     suspend fun destination(): String? = pairingProvider()?.let { pairing ->
+        if (pairing.requiresEncryptedBook()) return@let null
         relayOrigin(pairing.serverUrl)?.let { "$it\n${pairing.subscriberId}" }
     }
 
@@ -274,6 +292,18 @@ class ContactSyncRepository(
         }
     }
 
+    /** System mirroring has no foreground session and can never enqueue hosted changes. */
+    private suspend fun requireEditor(session: Long?) {
+        if (session != null && !ProcessState.isCurrent(session)) throw ContactWriteRefused()
+        if (!requiresEncryptedBook()) return
+        if (session == null) throw ContactWriteRefused()
+        val pair = pairingProvider() ?: throw ContactWriteRefused()
+        val record = db.hostedBookDao().read() ?: throw ContactWriteRefused()
+        if (record.revision < 0 || record.wrapped.isEmpty() || pair.deviceId != record.device || pair.subscriberId != record.subscriber ||
+            ownerStore?.contactsOwner() != pair.contactsAccount() || !pair.requiresEncryptedBook() ||
+            !ProcessState.isCurrent(session)) throw ContactWriteRefused()
+    }
+
     /** The local uid is permanent: the server stores an unknown uid as a create, so a replayed
      *  push lands on the same contact. [verifiedInPerson] as for [queueUpdate]. [session], when
      *  given, is the editor's: a write from an ended session changes nothing, checked inside the
@@ -282,7 +312,7 @@ class ContactSyncRepository(
         val localUid = UUID.randomUUID().toString()
         val localCopy = contact.copy(uid = localUid, omitUnusableKey = false)
         db.withTransaction {
-            if (session != null && !ProcessState.isCurrent(session)) return@withTransaction
+            requireEditor(session)
             db.contactDao().upsertAll(listOf(localCopy.toEntity(verifiedInPerson = verifiedInPerson)))
             if (verifiedInPerson) recordVerifiedKey(localCopy)
             recordRevocations(localCopy)
@@ -301,10 +331,13 @@ class ContactSyncRepository(
 
     /** All or nothing, and only into an empty outbox: until the push is batched, a larger push
      *  could pass the server's 500-change cap and wedge the outbox. False means it was not empty. */
-    suspend fun queueImport(contacts: List<ContactDto>): Boolean = db.withTransaction {
-        if (db.pendingContactChangeDao().getAllPending().isNotEmpty()) return@withTransaction false
-        contacts.forEach { queueCreate(it) }
-        true
+    suspend fun queueImport(contacts: List<ContactDto>): Boolean {
+        val session = ProcessState.generation()
+        return db.withTransaction {
+            if (db.pendingContactChangeDao().getAllPending().isNotEmpty()) return@withTransaction false
+            contacts.forEach { queueCreate(it, session = session) }
+            true
+        }
     }
 
     /** [verifiedInPerson] is set only by the PGP QR flow, after an out-of-band comparison. It is
@@ -317,7 +350,7 @@ class ContactSyncRepository(
         session: Long? = null,
     ) {
         db.withTransaction {
-            if (session != null && !ProcessState.isCurrent(session)) return@withTransaction
+            requireEditor(session)
             val previous = db.contactDao().getByUid(contact.uid)
             db.contactDao().upsertAll(listOf(contact.toEntity(previous, verifiedInPerson, identityChanged)))
             if (verifiedInPerson) recordVerifiedKey(contact)
@@ -337,7 +370,7 @@ class ContactSyncRepository(
 
     suspend fun queueDelete(uid: String, rev: Long, session: Long? = null) {
         db.withTransaction {
-            if (session != null && !ProcessState.isCurrent(session)) return@withTransaction
+            requireEditor(session)
             db.contactDao().deleteByUids(listOf(uid))
             enqueueCoalesced(
                 PendingContactChangeEntity(
@@ -365,7 +398,7 @@ class ContactSyncRepository(
     }
 
     /** Folds a verifiable revocation in [synced]'s key into each pin for its addresses. */
-    private suspend fun recordRevocations(synced: ContactDto) {
+    internal suspend fun recordRevocations(synced: ContactDto) {
         val key = synced.pgpKey?.takeIf { it.isNotBlank() } ?: return
         val dao = db.recipientPinDao()
         val revoked = synced.emails.map { it.value.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()

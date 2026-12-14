@@ -25,9 +25,12 @@ class DeviceContactSyncEnabler(
     private fun displaced(): Boolean = setupToken()?.let { !PendingAccountSetup.isCurrent(it) } == true
 
     /** The pairing the disclosure names, or null, with a toast, when there is none to name. */
-    suspend fun pairedDestination(): String? =
-        ContactsRuntime.graph(activity).repository.destination()
+    suspend fun pairedDestination(): String? {
+        val graph = ContactsRuntime.graph(activity)
+        if (!graph.allowLegacyEdit()) return null
+        return graph.repository.destination()
             ?: null.also { Toast.makeText(activity, R.string.contacts_device_sync_not_paired, Toast.LENGTH_LONG).show() }
+    }
 
     /** Google Play's prominent disclosure, shown on every path before contacts access is requested:
      *  what is sent, to which server ([destination], from [pairedDestination]) and why. Agree

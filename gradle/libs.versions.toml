@@ -39,8 +39,6 @@ okhttp = "5.4.0"
 serializationJson = "1.13.0"
 firebaseBom = "35.2.0"
 kotlinxCoroutinesPlayServices = "1.11.0"
-playServicesCodeScanner = "16.1.0"
-playBilling = "9.1.0"
 googleServices = "4.6.0"
 securityCrypto = "1.1.0"
 # Newest stable, and abandoned at this branch. Audited 2026-08-21; staying on 1.1.0 deliberately.
@@ -123,10 +121,8 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
-play-services-code-scanner = { group = "com.google.android.gms", name = "play-services-code-scanner", version.ref = "playServicesCodeScanner" }
-play-billing = { group = "com.android.billingclient", name = "billing", version.ref = "playBilling" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
-# Scanner UI for the fdroid flavor only; play and github use ML Kit. Apache-2, and its only
+# Scanner UI for every flavor. Apache-2, and its only
 # real transitive is zxing-core above, which this project already carries for QR generation.
 zxing-android-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
 rich-html-editor = { group = "com.github.infomaniak", name = "android-rich-html-editor", version.ref = "richHtmlEditor" }

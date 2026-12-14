@@ -10,6 +10,22 @@ The floor is NIST's minimum through 2030 (SP 800-57 Part 1, SP 800-131A): 112-bi
 keys, 2048-bit RSA/DH, 224-bit elliptic curves, and a 224-bit hash wherever collision
 resistance matters (signatures).
 
+## Hosted contact interoperability
+
+The native OIDC flow uses S256 PKCE and a one-time X-Wing HPKE handoff with HKDF-SHA256
+and AES-256-GCM. The handoff transcript binds the issuer, account, client, key generation,
+version, code, redirect, public key and nonce. Android Keystore wraps the scoped subkey
+with AES-GCM and requires strong biometric or device credential authorization per operation.
+In `contacts/ContactBookCrypto.kt` each snapshot uses AES-256-GCM with a
+random 96-bit nonce and 128-bit tag. HKDF-SHA256 derives the key from the 32-byte Mail subkey,
+with 32 zero salt bytes and the NUL-separated web context (application domain, organization,
+subject, revision-specific purpose and key version) as both info and authenticated data.
+A separate HKDF context derives the HMAC-SHA256 email index key. Equal normalized addresses
+produce equal tags within the same scope and key version. Tags are visible to the server.
+`ContactBookCryptoTest` checks WebCrypto output and account, revision and framing rejection.
+Run `node scripts/check-contact-book-web.mjs /path/to/KyPost-Server` with Node 22+ and a
+server checkout containing commit 4712c471 to open the Android fixture in webmail.
+
 ## Defaults
 
 Nothing below needs configuring. Every row is what the app produces or accepts out of the box.
@@ -99,8 +115,7 @@ Owned by someone else, so not claimed here:
 - The mail server, KyPost-Server and anything they negotiate with other mail servers.
 - Android itself: the Conscrypt/BoringSSL TLS stack (for example which TLS 1.2 handshake
   signature algorithms and groups it offers), the system trust store, Keystore and StrongBox.
-- Google Play services: FCM transport, the QR code scanner module, and Play Billing in the
-  `play` build's tip screen.
+- Google Play services for FCM transport in the Play build.
 - The UnifiedPush distributor app and its connector library's RFC 8291 decryption.
 - The Android System WebView, including remote images a user chooses to load into a message
   (sender-chosen hosts, no credentials) and webmail opened in a browser.

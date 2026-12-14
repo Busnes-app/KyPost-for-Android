@@ -12,14 +12,7 @@ fun interface QrScanner {
     suspend fun scan(): String
 }
 
-/** The QR scanner this channel ships.
- *
- *  play and github use ML Kit's, which runs the camera inside the Google Play Services process
- *  and therefore needs no CAMERA permission from this app. fdroid cannot use it — F-Droid refuses
- *  proprietary dependencies — so it ships a FOSS scanner in-process, which does need the
- *  permission. That permission is declared in src/fdroid/AndroidManifest.xml and must stay there:
- *  moving it to src/main would hand it to the Play build, which does not need it and would then
- *  have to declare it under Data Safety.
+/** All channels use the in-process ZXing scanner.
  *
  *  [create] MUST be called UNCONDITIONALLY, as a property initializer, exactly like the
  *  permission launchers these two screens already hold. Two reasons, and the second is the one

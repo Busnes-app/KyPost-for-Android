@@ -58,6 +58,7 @@ class DeviceContactRepository(
 
     // Shares syncRepository.syncMutex with ContactSyncRepository.sync(); both write the same table.
     suspend fun syncAll(): List<String> = syncRepository.syncMutex.withLock {
+        if (syncRepository.requiresEncryptedBook()) return@withLock emptyList()
         // The session this pass belongs to; an account purge ends it.
         val session = org.kysecurity.mail.ProcessState.generation()
         listOfNotNull(

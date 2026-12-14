@@ -310,6 +310,18 @@ class MigrationTest {
         migrated.query("SELECT uid FROM device_contact_links").use { cursor -> assertEquals(1, cursor.count) }
     }
 
+    @Test
+    fun migrate18To19_keepsPendingEditsWithoutAssigningAnOwner() {
+        helper.createDatabase(TEST_DB, 18).apply {
+            execSQL("INSERT INTO pending_contact_changes(localUid, rev, changeType, payloadJson, createdAtEpochMs) VALUES ('u', 4, 'delete', '', 12)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(TEST_DB, 19, true, AppDatabase.MIGRATION_18_19)
+        db.query("SELECT * FROM pending_contact_changes WHERE localUid='u' AND rev=4").use { assertEquals(1, it.count) }
+        db.query("SELECT * FROM hosted_book").use { assertEquals(0, it.count) }
+        db.query("SELECT * FROM hosted_snapshot").use { assertEquals(0, it.count) }
+    }
+
     private fun insertV11Email(messageId: String, folder: String, subject: String) =
         "INSERT INTO emails " +
             "(messageId, folder, sender, sentTo, cc, bcc, subject, preview, bodyMode, label, " +

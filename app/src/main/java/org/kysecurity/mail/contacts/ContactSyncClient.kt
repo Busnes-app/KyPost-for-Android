@@ -8,11 +8,18 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.Call
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+
+// Hosted Mail accepts encrypted books only. Apply this to Ky installs paired by URL too.
+internal fun HttpUrl.requiresEncryptedBook(): Boolean = when (host.trimEnd('.')) {
+    "mail.krotri.app", "mail.staging.krotri.app", "staging.krotri.app", "mail.demo.krotri.app" -> true
+    else -> false
+}
 
 sealed class ContactSyncResult {
     data class Success(val response: ContactSyncPullResponseDto) : ContactSyncResult()
@@ -46,6 +53,7 @@ class ContactSyncClient(
 ) {
     suspend fun pull(serverUrl: String, deviceId: String, deviceSecret: String, since: Long): ContactSyncResult {
         val base = syncUrl(serverUrl) ?: return ContactSyncResult.BadRequest("Server URL is not valid")
+        if (base.requiresEncryptedBook()) return ContactSyncResult.ServiceUnavailable("Encrypted address book required")
         val url = base.newBuilder()
             .addQueryParameter("since", since.coerceAtLeast(0L).toString())
             .build()
@@ -63,6 +71,7 @@ class ContactSyncClient(
         changes: List<ContactDto>,
     ): ContactSyncResult {
         val base = syncUrl(serverUrl) ?: return ContactSyncResult.BadRequest("Server URL is not valid")
+        if (base.requiresEncryptedBook()) return ContactSyncResult.ServiceUnavailable("Encrypted address book required")
         val body = json.encodeToString(ContactSyncPushRequestDto(baseCursor = baseCursor, changes = changes))
         val request = Request.Builder().url(base).post(body.toRequestBody(JSON_MEDIA_TYPE))
             .pairingAuthHeaders(deviceId, deviceSecret)
@@ -72,6 +81,7 @@ class ContactSyncClient(
 
     suspend fun dedupe(serverUrl: String, deviceId: String, deviceSecret: String): ContactDedupeResult {
         val base = dedupeUrl(serverUrl) ?: return ContactDedupeResult.BadRequest("Server URL is not valid")
+        if (base.requiresEncryptedBook()) return ContactDedupeResult.ServiceUnavailable("Encrypted address book required")
         val request = Request.Builder().url(base).post("".toRequestBody(JSON_MEDIA_TYPE))
             .pairingAuthHeaders(deviceId, deviceSecret)
             .build()

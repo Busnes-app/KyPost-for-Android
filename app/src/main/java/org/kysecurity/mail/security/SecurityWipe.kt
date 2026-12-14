@@ -254,6 +254,7 @@ object SecurityWipe {
             check(leftBehind.isEmpty()) { "biometric unlock vault left $leftBehind" }
         }
         // Same for the MFA gate key: a Keystore entry outliving a wipe must be reported.
+        step("hostedMailKey") { org.kysecurity.mail.hosted.MailVault.forget() }
         step("authGateKey") {
             val leftBehind = AuthGateKey.destroy()
             check(leftBehind.isEmpty()) { "auth gate key left $leftBehind" }

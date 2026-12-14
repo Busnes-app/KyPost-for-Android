@@ -101,14 +101,8 @@ jobs:
       # app builds, installs and runs identically either way, so nothing downstream would
       # catch a placeholder. Hence the explicit rejection below.
       #
-      # Both flavor packages are now REGISTERED in Firebase project device-streaming-e3aa5b87
-      # ("KyPost (Github)" and "KyPost (FDroid)"), and GOOGLE_SERVICES_JSON was rotated on
-      # 2026-08-26 to the file Firebase itself generates for them. Registration is what matters,
-      # not the json: the check below only verifies the secret NAMES each package, and a
-      # google-services.json naming a package Firebase has never registered passes it just as
-      # well — then ships an app whose FirebaseMessaging.getToken() fails at runtime, which
-      # breaks pairing outright, since pairing hard-requires a token. If a channel is ever added,
-      # register it in Firebase and re-export the secret; do not hand-edit the json.
+      # Only the Play package needs Firebase registration. The name check below cannot
+      # prove registration. Always use the unmodified export from the production project.
       - name: production google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -163,9 +157,9 @@ jobs:
             :app:bundleKrotriPlayRelease \
             :app:assembleKrotriFdroidRelease \
             :app:assembleKyFdroidRelease
-          # krotriGithub only, arm-only: the GitHub sideload APK. The Play bundle above must NOT
+          # Both GitHub sideload APKs are ARM-only. The Play bundle above must NOT
           # carry the flag, so Play keeps every ABI and x86_64 Chromebooks still get served.
-          ./gradlew -PkypostArmOnlyApk :app:assembleKrotriGithubRelease
+          ./gradlew -PkypostArmOnlyApk :app:assembleKrotriGithubRelease :app:assembleKyGithubRelease
 
       - name: dependency verification metadata is unchanged
         run: git diff --exit-code -- gradle/verification-metadata.xml
@@ -184,7 +178,7 @@ jobs:
           GATED_VERSION_CODE: ${{ steps.gate.outputs.version_code }}
         run: |
           set -euo pipefail
-          for variant in krotriGithub krotriFdroid kyFdroid; do
+          for variant in krotriGithub krotriFdroid kyGithub kyFdroid; do
             metadata=app/build/outputs/apk/${variant}/release/output-metadata.json
             version_name=$(jq -r '.elements[0].versionName' "$metadata")
             version_code=$(jq -r '.elements[0].versionCode' "$metadata")
@@ -220,6 +214,7 @@ jobs:
           fi
 
           for entry in \
+            kyGithub:app-ky-github-release.apk \
             krotriGithub:app-krotri-github-release.apk \
             krotriFdroid:app-krotri-fdroid-release.apk \
             kyFdroid:app-ky-fdroid-release.apk; do
@@ -256,6 +251,10 @@ jobs:
           sha256sum "${RUNNER_TEMP}/kypost-${TAG}.apk" \
             | sed "s|${RUNNER_TEMP}/||" > "${RUNNER_TEMP}/kypost-${TAG}.apk.sha256"
 
+          cp app/build/outputs/apk/kyGithub/release/app-ky-github-release.apk "${RUNNER_TEMP}/kypost-ky-github-${TAG}.apk"
+          sha256sum "${RUNNER_TEMP}/kypost-ky-github-${TAG}.apk" \
+            | sed "s|${RUNNER_TEMP}/||" > "${RUNNER_TEMP}/kypost-ky-github-${TAG}.apk.sha256"
+
           # Krotri's own F-Droid repo APK (signed by our existing release key).
           # TODO: wire publication into Krotri's own F-Droid repo once its repo upload secret/job is provisioned (never create signing keys here).
           cp app/build/outputs/apk/krotriFdroid/release/app-krotri-fdroid-release.apk "${RUNNER_TEMP}/krotri-fdroid-${TAG}.apk"
@@ -274,7 +273,7 @@ jobs:
 
       # SLSA build provenance for every file the release publishes, signed keylessly through
       # GitHub's Sigstore integration: no key to hold, the signer is this workflow at this tag.
-      # One attestation, six subjects. The bundle is also attached to the Release, because a
+      # One attestation, eight subjects. The bundle is also attached to the Release, because a
       # copy only in the attestations API is invisible to anyone checking the Releases page.
       - name: attest build provenance
         id: attest
@@ -285,7 +284,9 @@ jobs:
             ${{ runner.temp }}/kypost-${{ github.ref_name }}.apk.sha256
             ${{ runner.temp }}/krotri-fdroid-${{ github.ref_name }}.apk
             ${{ runner.temp }}/krotri-fdroid-${{ github.ref_name }}.apk.sha256
+            ${{ runner.temp }}/kypost-ky-github-${{ github.ref_name }}.apk
             ${{ runner.temp }}/kypost-fdroid-${{ github.ref_name }}.apk
+            ${{ runner.temp }}/kypost-ky-github-${{ github.ref_name }}.apk.sha256
             ${{ runner.temp }}/kypost-fdroid-${{ github.ref_name }}.apk.sha256
 
       # Checked against the bundle file we are about to publish, not the API copy, so a bundle
@@ -300,6 +301,7 @@ jobs:
           cp "${BUNDLE}" "${RUNNER_TEMP}/kypost-${TAG}.intoto.jsonl"
           for file in "kypost-${TAG}.apk" "kypost-${TAG}.apk.sha256" \
                       "krotri-fdroid-${TAG}.apk" "krotri-fdroid-${TAG}.apk.sha256" \
+                      "kypost-ky-github-${TAG}.apk" "kypost-ky-github-${TAG}.apk.sha256" \
                       "kypost-fdroid-${TAG}.apk" "kypost-fdroid-${TAG}.apk.sha256"; do
             gh attestation verify "${RUNNER_TEMP}/${file}" --repo "${GITHUB_REPOSITORY}" \
               --bundle "${RUNNER_TEMP}/kypost-${TAG}.intoto.jsonl"
@@ -317,6 +319,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f app/build/outputs/mapping/krotriPlayRelease/mapping.txt
+          test -f app/build/outputs/mapping/kyGithubRelease/mapping.txt
           test -f app/build/outputs/mapping/krotriGithubRelease/mapping.txt
           test -f app/build/outputs/mapping/krotriFdroidRelease/mapping.txt
           test -f app/build/outputs/mapping/kyFdroidRelease/mapping.txt
@@ -327,6 +330,7 @@ jobs:
           name: mapping-${{ github.ref_name }}
           path: |
             app/build/outputs/mapping/krotriPlayRelease/mapping.txt
+            app/build/outputs/mapping/kyGithubRelease/mapping.txt
             app/build/outputs/mapping/krotriGithubRelease/mapping.txt
             app/build/outputs/mapping/krotriFdroidRelease/mapping.txt
             app/build/outputs/mapping/kyFdroidRelease/mapping.txt
@@ -364,7 +368,9 @@ jobs:
             "${RUNNER_TEMP}/kypost-${TAG}.apk.sha256" \
             "${RUNNER_TEMP}/krotri-fdroid-${TAG}.apk" \
             "${RUNNER_TEMP}/krotri-fdroid-${TAG}.apk.sha256" \
+            "${RUNNER_TEMP}/kypost-ky-github-${TAG}.apk" \
             "${RUNNER_TEMP}/kypost-fdroid-${TAG}.apk" \
+            "${RUNNER_TEMP}/kypost-ky-github-${TAG}.apk.sha256" \
             "${RUNNER_TEMP}/kypost-fdroid-${TAG}.apk.sha256" \
             "${RUNNER_TEMP}/kypost-${TAG}.intoto.jsonl"
           )

@@ -6,7 +6,7 @@ import kotlin.test.assertNull
 
 class SettingsSupportDestinationTest {
     @Test
-    fun playUsesBillingWhileSideloadBuildsUseBuyMeACoffee() {
+    fun playHasNoSupportDestinationWhileSideloadBuildsUseBuyMeACoffee() {
         assertNull(supportUrlForFlavor("play"))
         assertEquals(
             "https://buymeacoffee.com/yoshiofthewire",

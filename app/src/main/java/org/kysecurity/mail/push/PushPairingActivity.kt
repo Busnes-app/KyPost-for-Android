@@ -137,7 +137,7 @@ class PushPairingActivity : LockedActivity() {
         btnReconnectServer.setOnClickListener { confirmAndReconnect() }
         btnAccountSignIn.setOnClickListener { openHostedAccountSignIn() }
         btnEnterCode.setOnClickListener { showEnterCodeDialog() }
-        btnScanQr.setOnClickListener { scanQr() }
+        btnScanQr.setOnClickListener { ChannelQrScanner.confirm(this, ::scanQr) }
         btnCancelApproval.setOnClickListener { viewModel.cancelApproval() }
         btnPasswordPairing.setOnClickListener { startActivity(Intent(this, PasswordPairingActivity::class.java)) }
         btnKyIdentitySignOn.setOnClickListener { startActivity(Intent(this, KyIdentitySignOnActivity::class.java)) }
@@ -487,17 +487,7 @@ class PushPairingActivity : LockedActivity() {
     }
 
     private fun openHostedAccountSignIn() {
-        val base = BuildConfig.HOSTED_SERVER.trimEnd('/')
-        if (base.isEmpty()) return
-        val uri = Uri.parse("$base/api/auth/oidc/login")
-        val opened = runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
-        }.isSuccess
-        Toast.makeText(
-            this,
-            if (opened) R.string.krotri_account_signin_opened else R.string.email_link_no_handler,
-            Toast.LENGTH_LONG,
-        ).show()
+        org.kysecurity.mail.hosted.HostedSignIn.begin(this)
     }
 
     private fun showEnterCodeDialog() {

@@ -24,6 +24,7 @@ import org.kysecurity.mail.contacts.ContactsListActivity
 import org.kysecurity.mail.contacts.ContactsRuntime
 import org.kysecurity.mail.contacts.toDto
 import org.kysecurity.mail.data.DataRuntime
+import org.kysecurity.mail.push.ChannelQrScanner
 import org.kysecurity.mail.push.PushRuntime
 import org.kysecurity.mail.push.pinnedPairingCallFactory
 import kotlinx.coroutines.CancellationException
@@ -36,6 +37,7 @@ import org.kysecurity.mail.security.showSecurely
 
 /** Saves via `queueUpdate` + `syncNowAsync()`; this app never calls per-contact REST endpoints. */
 class PgpKeyActivity : LockedActivity() {
+    private val openedSession = org.kysecurity.mail.ProcessState.generation()
 
     private lateinit var qrImage: ImageView
     private lateinit var qrExpiresText: TextView
@@ -79,7 +81,7 @@ class PgpKeyActivity : LockedActivity() {
     // Registered here and not in onCreateUnlocked: see QrScannerFactory for why the order of
     // these registrations has to be identical on every creation.
     private val qrScanner: org.kysecurity.mail.push.QrScanner =
-        org.kysecurity.mail.push.ChannelQrScanner.create(this)
+        ChannelQrScanner.create(this)
 
     private val pickContactLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -111,7 +113,7 @@ class PgpKeyActivity : LockedActivity() {
         confirmButton = findViewById(R.id.btnConfirmFingerprint)
         scanButton = findViewById(R.id.btnScanPgpQr)
 
-        scanButton.setOnClickListener { scanQr() }
+        scanButton.setOnClickListener { ChannelQrScanner.confirm(this, ::scanQr) }
         confirmButton.setOnClickListener { onFingerprintConfirmed() }
     }
 
@@ -373,7 +375,10 @@ class PgpKeyActivity : LockedActivity() {
         lifecycleScope.launch {
             val graph = ContactsRuntime.graph(this@PgpKeyActivity)
             // A pin only when the key matched the scanned code; the addresses were shown before this point.
-            graph.repository.queueCreate(dto, verifiedInPerson = verified)
+            val saved = graph.commitLegacyEdit {
+                graph.repository.queueCreate(dto, verifiedInPerson = verified, session = openedSession)
+            }
+            if (!saved) return@launch
             graph.coordinator.syncNowAsync()
 
             Toast.makeText(this@PgpKeyActivity, R.string.pgp_qr_scan_saved_new, Toast.LENGTH_SHORT).show()
@@ -399,7 +404,10 @@ class PgpKeyActivity : LockedActivity() {
 
             val graph = ContactsRuntime.graph(this@PgpKeyActivity)
             // Verified rotation only when the key matched the scanned code.
-            graph.repository.queueUpdate(dto, identityChanged = false, verifiedInPerson = verified)
+            val saved = graph.commitLegacyEdit {
+                graph.repository.queueUpdate(dto, identityChanged = false, verifiedInPerson = verified, session = openedSession)
+            }
+            if (!saved) return@launch
             graph.coordinator.syncNowAsync()
 
             Toast.makeText(this@PgpKeyActivity, R.string.pgp_qr_scan_saved, Toast.LENGTH_SHORT).show()

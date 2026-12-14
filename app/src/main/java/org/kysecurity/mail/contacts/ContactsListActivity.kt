@@ -228,7 +228,23 @@ class ContactsListActivity : LockedActivity() {
         if (accountSetup && redirectedToUnlock) PendingAccountSetup.markInterrupted(setupToken)
     }
 
+    private val encryptedContacts by lazy { HostedContactsUi(this) }
+    private var lastSyncStatus: ContactSyncStatus = ContactSyncStatus.Idle
+    private var bookSignInNeeded = false
+
+    /** No address book key on this device: sync can only start after a Krotri Account sign-in. */
+    internal fun showBookSignIn(needed: Boolean) {
+        if (bookSignInNeeded == needed) return
+        bookSignInNeeded = needed
+        renderSyncStatus(lastSyncStatus)
+    }
+
     override fun onStartUnlocked() {
+        if (!pickMode && !accountSetup) lifecycleScope.launch {
+            if (ContactsRuntime.graph(this@ContactsListActivity).repository.requiresEncryptedBook()) {
+                encryptedContacts.refresh(automatic = true)
+            }
+        }
         // Observer only lives while the Contacts UI is visible — registering it globally caused
         // sync feedback loops. syncNowAsync() no-ops internally when device sync is disabled.
         val graph = DeviceContactsRuntime.graph(this)
@@ -248,6 +264,7 @@ class ContactsListActivity : LockedActivity() {
     }
 
     override fun onStop() {
+        encryptedContacts.stop()
         super.onStop()
         if (redirectedToUnlock) return
         DeviceContactsRuntime.graph(this).observer.unregister()
@@ -467,7 +484,12 @@ class ContactsListActivity : LockedActivity() {
     // outcome back, matching the error table in Mobile_Contact_Sync.md.
     private fun syncAndReport() {
         lifecycleScope.launch {
-            val outcome = ContactsRuntime.graph(this@ContactsListActivity).repository.sync()
+            val repo = ContactsRuntime.graph(this@ContactsListActivity).repository
+            if (repo.requiresEncryptedBook()) {
+                encryptedContacts.refresh(automatic = false)
+                return@launch
+            }
+            val outcome = repo.sync()
             Toast.makeText(this@ContactsListActivity, syncOutcomeText(outcome), Toast.LENGTH_SHORT).show()
         }
     }
@@ -482,6 +504,15 @@ class ContactsListActivity : LockedActivity() {
     }
 
     private fun renderSyncStatus(status: ContactSyncStatus) {
+        lastSyncStatus = status
+        if (bookSignInNeeded) {
+            // Retry runs syncAndReport, which starts the sign-in that delivers the key.
+            syncBanner.visibility = View.VISIBLE
+            syncRetry.visibility = View.VISIBLE
+            applyStatusText(this, syncStatusText, StatusTone.WARNING)
+            syncStatusText.setText(R.string.contacts_book_sign_in_needed)
+            return
+        }
         syncBanner.visibility = if (status == ContactSyncStatus.Idle) View.GONE else View.VISIBLE
         syncRetry.visibility = if (status is ContactSyncStatus.Stuck) View.VISIBLE else View.GONE
         applyStatusText(this, syncStatusText, if (status is ContactSyncStatus.Stuck) StatusTone.WARNING else StatusTone.NEUTRAL)
@@ -550,7 +581,10 @@ class ContactsListActivity : LockedActivity() {
             .setPositiveButton(R.string.contacts_vcard_import_positive) { _, _ ->
                 lifecycleScope.launch {
                     val graph = ContactsRuntime.graph(this@ContactsListActivity)
-                    if (!graph.repository.queueImport(result.contacts)) {
+                    var imported = false
+                    val allowed = graph.commitLegacyEdit { imported = graph.repository.queueImport(result.contacts) }
+                    if (!allowed) return@launch
+                    if (!imported) {
                         Toast.makeText(this@ContactsListActivity, R.string.contacts_vcard_import_outbox_busy, Toast.LENGTH_LONG).show()
                         return@launch
                     }

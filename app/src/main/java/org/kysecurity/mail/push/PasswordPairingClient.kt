@@ -114,9 +114,16 @@ internal fun deriveAuthSecret(password: String, salt: String, iterations: Int): 
     } finally {
         spec.clearPassword()
     }
-    val secret = hkdfSha256(stretch, ByteArray(32), "kypost/auth/v1".toByteArray(), 32)
-    stretch.fill(0)
-    return secret.joinToString("") { "%02x".format(it) }
+    val secret = try {
+        hkdfSha256(stretch, ByteArray(32), "kypost/auth/v1".toByteArray(), 32)
+    } finally {
+        stretch.fill(0)
+    }
+    return try {
+        secret.joinToString("") { "%02x".format(it) }
+    } finally {
+        secret.fill(0)
+    }
 }
 
 /** HKDF-SHA256 (RFC 5869), extract-then-expand. Built from [Mac] rather than pulled in as a
@@ -133,18 +140,25 @@ internal fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length
     var previous = ByteArray(0)
     var written = 0
     var counter = 1
-    while (written < length) {
-        mac.init(SecretKeySpec(prk, "HmacSHA256"))
-        mac.update(previous)
-        mac.update(info)
-        mac.update(counter.toByte())
-        previous = mac.doFinal()
-        val take = minOf(previous.size, length - written)
-        previous.copyInto(out, written, 0, take)
-        written += take
-        counter++
+    try {
+        while (written < length) {
+            mac.init(SecretKeySpec(prk, "HmacSHA256"))
+            mac.update(previous)
+            mac.update(info)
+            mac.update(counter.toByte())
+            previous.fill(0)
+            previous = mac.doFinal()
+            val take = minOf(previous.size, length - written)
+            previous.copyInto(out, written, 0, take)
+            written += take
+            counter++
+        }
+        return out
+    } finally {
+        if (written != length) out.fill(0)
+        prk.fill(0)
+        previous.fill(0)
     }
-    return out
 }
 
 class PasswordPairingClient(
@@ -198,7 +212,7 @@ class PasswordPairingClient(
     private suspend fun get(url: HttpUrl) = call(Request.Builder().url(url).get().build())
 
     private suspend fun call(request: Request): Result<Pair<Int, String>> = withContext(Dispatchers.IO) {
-        callFactory.executeSync(request) { response -> response.code to response.body?.string().orEmpty() }
+        callFactory.executeSync(request) { response -> response.code to response.body.string() }
     }
 
     private fun unreachable(e: Throwable) = PairingParseResult.Error(e.message ?: "Could not reach the server")

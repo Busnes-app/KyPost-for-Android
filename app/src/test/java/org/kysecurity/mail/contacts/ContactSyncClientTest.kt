@@ -65,6 +65,20 @@ private fun response(request: Request, body: String, code: Int, message: String 
 
 class ContactSyncClientTest {
 
+    @Test fun hostedMailNeverCallsLegacyContactOrGroupEndpoints() = runBlocking {
+        val factory = FakeCallFactory { error("Unexpected legacy contact request") }
+        val contacts = ContactSyncClient(callFactory = factory)
+        val groups = GroupsSyncClient(callFactory = factory)
+        for (host in listOf("mail.krotri.app", "MAIL.KROTRI.APP.", "mail.staging.krotri.app", "staging.krotri.app", "mail.demo.krotri.app")) {
+            val url = "https://$host"
+            assertTrue(contacts.pull(url, "id", "secret", 0) is ContactSyncResult.ServiceUnavailable)
+            assertTrue(contacts.push(url, "id", "secret", 0, listOf(ContactDto(uid = "local"))) is ContactSyncResult.ServiceUnavailable)
+            assertTrue(contacts.dedupe(url, "id", "secret") is ContactDedupeResult.ServiceUnavailable)
+            assertTrue(groups.pull(url, "id", "secret") is GroupsSyncResult.ServiceUnavailable)
+        }
+        assertTrue(factory.requests.isEmpty())
+    }
+
     @Test
     fun dedupe_200_decodesReportAndSendsExpectedRequest() = runBlocking {
         val callFactory = FakeCallFactory { request ->

@@ -12,7 +12,7 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
 
 - Per-device `deviceId`/`deviceSecret` pairing (`X-Kypost-Device-Id`/`X-Kypost-Device-Secret`
   headers, `PairingAuthHeaders.kt`) is the single auth mechanism for every backend call the app
-  makes: native push pull, contact sync (`/api/contacts/sync`), groups (`/api/groups`), PGP QR
+  makes: native push pull, self-hosted contacts (`/api/contacts/sync`), encrypted Krotri contacts (`/api/native/contact-book`), groups (`/api/groups`), PGP QR
   token mint (`/api/pgp/qr/token`), PGP bootstrap (`/api/pgp/bootstrap`), recipient key lookup
   (`/api/pgp/recipients/check`, and `/api/pgp/recipients/resolve` for client-side encrypted send
   only), mail relay (`/api/inbox`, `/api/inbox/folders`,
@@ -23,7 +23,7 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   persist whatever it receives unconditionally, overwriting any prior value, since every
   successful register invalidates the previous secret. A paired device's later resyncs use
   `POST /api/notifications/native/refresh`, which is authenticated by that secret and mints none.
-  No bearer tokens, no cookies, no separate mobile login. (Replaces the earlier account-wide `sub`/`hash` shared-secret scheme, which the
+  Hosted OIDC bootstrap uses its short-lived bearer token only for the keyring binding. Never pass it to contact routes. (Replaces the earlier account-wide `sub`/`hash` shared-secret scheme, which the
   backend removed entirely — no dual-auth fallback.)
 - The relay's TLS certificate is pinned TOFU over **the leaf certificate, and nothing else**, and
   the pin is refreshed on every successful registration. `app/src/main/AGENTS.md` is the authority
@@ -117,18 +117,9 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   aliases, `kypost://`, PRODID). New encrypted mail uses `OUTER_PLACEHOLDER_SUBJECT`; anything that
   recognises it calls `isOuterPlaceholderSubject`, which also accepts the pre-rename subject.
 - For user-visible behavior changes, update this file or a closer child AGENTS.md.
-- Settings ends with a Support action (`settings_support`). The `play` channel (`krotriPlay`) opens `TipActivity`, which sells
-  and consumes the Play Console one-time product `1offtips` and subscription product
-  `monthlycoffee`; `krotriGithub`, `krotriFdroid`, and `kyFdroid` open
-  `https://buymeacoffee.com/yoshiofthewire` and must not package Play Billing.
-  `TipActivity` and its manifest declaration therefore belong to the `play` source set only; the
-  Play manifest also carries the GMS Firebase service (`src/gms` compiles into `play` only, while
-  `github` and `fdroid` are Google-free and share `src/fdroid`).
-  One-time purchases are consumed so they can be repeated. Subscriptions are acknowledged,
-  displayed as active instead of being offered again, and link to Google Play for management or
-  cancellation. Never render purchase options until both INAPP and SUBS ownership queries succeed.
-- Settings links to the canonical KyPost privacy policy at
-  `https://busnes.app/privacy.html`, immediately before the final Support action.
+- Play has no Support purchase row or Play Billing SDK. GitHub and F-Droid retain
+  the Support link to `https://buymeacoffee.com/yoshiofthewire`. The privacy link
+  remains available in all builds. Firebase is Play-only.
 - Contact autocomplete (docs/ContactAutocomplete.md): `ComposeActivity`'s TO/CC/BCC fields are
   `RecipientInputView`s backed by `ContactDao.search` (name/email substring match, debounced
   150ms, top 5 shown). The address-book icon on the TO row opens `AddressBookSheet`
