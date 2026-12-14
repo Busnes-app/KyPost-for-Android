@@ -49,7 +49,6 @@
     <string name="save">Save</string>
     <string name="settings_about_body">Version and license</string>
     <string name="settings_privacy">Privacy policy</string>
-    <string name="settings_privacy_url" translatable="false">https://busnes.app/privacy.html</string>
     <string name="settings_contact_sync">Contact sync</string>
     <string name="settings_contact_sync_on_body">On. Contacts are sent to %1$s. Tap to turn off</string>
     <string name="settings_contact_sync_revoke_title">Stop sending contacts?</string>
