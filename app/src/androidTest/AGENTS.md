@@ -42,7 +42,9 @@ Owns Android instrumentation tests executed on emulator/device.
   to `/data/local/tmp`. Its lock directory lets one caller in at a time; two interleaved PIN
   entries corrupt each other. Don't add a second PIN-typing path.
 - CI runs `ComposeDraftEditTest` alone before the suite and stops the leg if it fails; it holds
-  the regression for the editor's late "empty" report (queue run 47108953212).
+  the regression for the editor's late "empty" report (queue run 47108953212). Its only retry is
+  `scripts/ci-gms-retry.sh`: one rerun when logcat shows Android killed the app because Play
+  services died (the WebView holds its FontsProvider; #364). Don't widen that match.
 - Independent composition launches clear the preceding scenario’s in-memory draft unless the test
   explicitly exercises restoration. `ComposeSharedAttachmentTest` and `ComposeAttachmentBudgetTest`
   serve foreign `content://` fixtures from `TestForeignAttachmentProvider` (plain Java — Android
