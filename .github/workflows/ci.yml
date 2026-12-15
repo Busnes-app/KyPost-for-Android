@@ -87,6 +87,9 @@ jobs:
       - name: release publication regression
         run: python3 scripts/test-release-publication.py
 
+      - name: CI Play services retry regression
+        run: sh scripts/test-ci-gms-retry.sh
+
       - name: unit tests, lint and signing-secret check
         run: |
           ./gradlew \
@@ -513,8 +516,9 @@ jobs:
 
             # FAIL FAST on the composer's body-ready race (queue run 47108953212): this class alone,
             # first, and the leg stops here on a failure instead of after the suite. The suite runs
-            # it again; nothing is retried.
-            ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { adb logcat -d > /tmp/logcat.txt 2>/dev/null; echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
+            # it again. The only retry is ci-gms-retry.sh's single rerun when Play services died and
+            # Android killed the app with it (#364); every other failure stops the leg.
+            sh scripts/ci-gms-retry.sh ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
 
             # `|| echo` rather than letting gradle fail the line: each line here is its own sh -c,
             # so a bare non-zero exit ends the script and the dump never runs. The marker file
