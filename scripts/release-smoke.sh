@@ -95,7 +95,12 @@ adb shell am start -W -n "$pkg/org.kysecurity.mail.MainActivity"
 case $pkg in
   *.fdroid) expect 'separate notifications app' 'a Google-free build explains the missing push app' || failed=1 ;;
 esac
-expect 'id/btnScanQr' 'the launcher opens pairing on a fresh install' || failed=1
+# Krotri pairs through Krotri Account and has no QR button; Ky opens on Scan QR.
+case $pkg in
+  org.kysecurity.mail|org.kysecurity.mail.github|org.kysecurity.mail.krotri.fdroid) start_id='id/btnAccountSignIn' ;;
+  *) start_id='id/btnScanQr' ;;
+esac
+expect "$start_id" 'the launcher opens pairing on a fresh install' || failed=1
 
 # Parses the link, reads the pairing store and shows the confirmation naming the parsed host.
 adb shell am force-stop "$pkg"

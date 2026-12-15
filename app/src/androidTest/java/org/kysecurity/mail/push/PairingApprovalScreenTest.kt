@@ -84,7 +84,19 @@ class PairingApprovalScreenTest {
     )
 
     @Test
+    fun krotriHidesQrPairing() {
+        org.junit.Assume.assumeTrue(org.kysecurity.mail.BuildConfig.HOSTED_SERVER.isNotEmpty())
+        ActivityScenario.launch(PushPairingActivity::class.java).afterSplash().use { scenario ->
+            scenario.onActivity {
+                assertEquals(View.GONE, it.findViewById<View>(R.id.btnScanQr).visibility)
+                assertEquals(View.VISIBLE, it.findViewById<View>(R.id.btnAccountSignIn).visibility)
+            }
+        }
+    }
+
+    @Test
     fun cancellingTheQrNoticeLeavesPairingOpen() {
+        org.junit.Assume.assumeTrue(org.kysecurity.mail.BuildConfig.HOSTED_SERVER.isEmpty())
         ActivityScenario.launch(PushPairingActivity::class.java).afterSplash().use { scenario ->
             scenario.onActivity { it.findViewById<View>(R.id.btnScanQr).performClick() }
             onView(withText(R.string.qr_camera_notice)).inRoot(isDialog()).check(matches(isDisplayed()))
@@ -119,7 +131,7 @@ class PairingApprovalScreenTest {
             scenario.onActivity { it.findViewById<View>(R.id.btnCancelApproval).performClick() }
             awaitVisibility(scenario, R.id.pushPairingApprovalPanel, View.GONE)
             scenario.onActivity {
-                assertEquals(View.VISIBLE, it.findViewById<View>(R.id.btnScanQr).visibility)
+                assertEquals(View.VISIBLE, it.findViewById<View>(R.id.pushPairingMainPanel).visibility)
             }
             // The coordinator wipes in its `finally` once the cancelled poll unwinds.
             val deadline = SystemClock.uptimeMillis() + 5_000

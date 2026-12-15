@@ -183,18 +183,14 @@ class PushPairingActivity : LockedActivity() {
         render(viewModel.uiState.value)
         viewModel.autoRegisterUnifiedPush(this, firebaseAvailable, ::showPushAppError)
         applyKyPostTopBar(this, getString(R.string.menu_pairing))
-        // One filled button per group: Krotri unpaired highlights Krotri Account sign-in; Ky and
-        // paired screens highlight Scan QR. Other ways in and maintenance actions stay secondary.
+        // One filled button per group: Krotri unpaired highlights Krotri Account sign-in; Ky
+        // highlights Scan QR. Other ways in and maintenance actions stay secondary.
         applyGhostButtonTheme(this, btnResyncToken)
         applyDangerButtonTheme(this, btnUnpairDevice)
         applyGhostButtonTheme(this, btnReconnectServer)
         applyPrimaryButtonTheme(this, btnAccountSignIn)
         applyGhostButtonTheme(this, btnEnterCode)
-        if (BuildConfig.HOSTED_SERVER.isNotEmpty() && viewModel.uiState.value.pairing == null) {
-            applyGhostButtonTheme(this, btnScanQr)
-        } else {
-            applyPrimaryButtonTheme(this, btnScanQr)
-        }
+        applyPrimaryButtonTheme(this, btnScanQr)
         // The waiting card's only action; it backs out, so it is secondary.
         applyGhostButtonTheme(this, btnCancelApproval)
         applySectionEyebrowLabel(this, findViewById(R.id.pushPairingApprovalCodeLabel))
@@ -335,11 +331,8 @@ class PushPairingActivity : LockedActivity() {
         btnAccountSignIn.visibility = if (hostedUnpaired) View.VISIBLE else View.GONE
         btnEnterCode.visibility = if (hostedUnpaired) View.VISIBLE else View.GONE
         btnTryDemo.visibility = if (hostedUnpaired) View.VISIBLE else View.GONE
-        if (hostedUnpaired) {
-            applyGhostButtonTheme(this, btnScanQr)
-        } else {
-            applyPrimaryButtonTheme(this, btnScanQr)
-        }
+        // Krotri pairs through Krotri Account (owner, 14 Dec); QR pairing is for self-hosted Ky.
+        btnScanQr.visibility = if (BuildConfig.HOSTED_SERVER.isEmpty()) View.VISIBLE else View.GONE
         val isUnifiedPush = state.transport == PushTransport.UNIFIED_PUSH
         val choice = pushChoice(state)
         val busy = state.isWorking || ReviewExchangeState.inFlight.value
