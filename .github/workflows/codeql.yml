@@ -3,12 +3,13 @@ name: CodeQL
 # Runs on upload to GitHub (push), on pull requests, weekly, and on manual dispatch.
 # Push is restricted to main to mirror ci.yml: with a pull_request trigger as
 # well, every push to a PR branch would otherwise run the same commit twice.
+# Pull requests are scanned whatever their base, so a stacked PR into a feature
+# branch is analysed too. CodeQL is not a required check, so it never blocks one.
 on:
   push:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
   workflow_dispatch:
   schedule:
     # Weekly on Monday at 06:00 UTC — keeps the CodeQL database fresh even
