@@ -36,9 +36,10 @@ class ContactsGraph(context: Context) {
         explainRefusal()
     }
 
-    private fun explainRefusal(): Boolean {
+    private suspend fun explainRefusal(): Boolean {
+        val message = contactRefusalMessageRes(repository.bookAccess())
         android.widget.Toast.makeText(
-            appContext, org.kysecurity.mail.R.string.contacts_encrypted_book_pending, android.widget.Toast.LENGTH_LONG,
+            appContext, message, android.widget.Toast.LENGTH_LONG,
         ).show()
         return false
     }
@@ -56,4 +57,9 @@ object ContactsRuntime {
     fun graph(context: Context): ContactsGraph = holder.get(context)
 
     fun invalidate() = holder.invalidate()
+}
+
+internal fun contactRefusalMessageRes(access: ContactBookAccess): Int = when (access) {
+    ContactBookAccess.UNPAIRED -> org.kysecurity.mail.R.string.connection_mode_relay_not_paired
+    ContactBookAccess.HOSTED, ContactBookAccess.LEGACY -> org.kysecurity.mail.R.string.contacts_encrypted_book_pending
 }
