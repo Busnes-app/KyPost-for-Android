@@ -549,7 +549,10 @@ class ComposeActivity : LockedActivity() {
             .onEach { if (it != null) bodyEditor.exportHtml { html -> bodyEmpty.value = html.isEmpty() } }
             .launchIn(lifecycleScope)
         bodyEmpty
-            .onEach { isEmpty -> bodyPlaceholder.visibility = if (isEmpty != false) android.view.View.VISIBLE else android.view.View.GONE }
+            .onEach { isEmpty ->
+                bodyPlaceholder.visibility =
+                    if (composeBodyEmpty(null, isEmpty, mirroredBodyHtml)) android.view.View.VISIBLE else android.view.View.GONE
+            }
             .launchIn(lifecycleScope)
 
         attachButton.setOnClickListener { pickAttachments.launch(arrayOf("*/*")) }
@@ -1110,7 +1113,7 @@ class ComposeActivity : LockedActivity() {
         val cc = ccInput.commaJoinedRecipients()
         val bcc = bccInput.commaJoinedRecipients()
         val subject = subjectField.text.toString().trim()
-        val isBodyEmpty = bodyEmptyForTest ?: (bodyEmpty.value != false)
+        val isBodyEmpty = composeBodyEmpty(bodyEmptyForTest, bodyEmpty.value, mirroredBodyHtml)
 
         when (sendReadiness(to, subject, isBodyEmpty, allowEmptySubject)) {
             SendReadiness.READY -> Unit
@@ -1967,6 +1970,12 @@ internal fun plainDraftKeepsFrom(from: String, own: List<String>?): Boolean =
 internal fun fromPickPending(required: Boolean, from: String, own: List<String>?): Boolean =
     // No address to pick (a relay without native mailboxes): the account default is the only From.
     required && from.isBlank() && own?.isEmpty() != true
+
+/** Effective body-emptiness before the editor's first async export completes: once the editor
+ *  has exported, its answer wins; before that (e.g. right after Activity recreation), the
+ *  restored or prefilled mirror keeps a non-empty draft sendable. */
+internal fun composeBodyEmpty(override: Boolean?, editorEmpty: Boolean?, mirroredHtml: String): Boolean =
+    override ?: editorEmpty ?: mirroredHtml.isEmpty()
 
 internal fun sendReadiness(to: String, subject: String, bodyEmpty: Boolean, allowEmptySubject: Boolean): SendReadiness =
     when {

@@ -241,7 +241,7 @@ class ContactsListActivity : LockedActivity() {
 
     override fun onStartUnlocked() {
         if (!pickMode && !accountSetup) lifecycleScope.launch {
-            if (ContactsRuntime.graph(this@ContactsListActivity).repository.requiresEncryptedBook()) {
+            if (ContactsRuntime.graph(this@ContactsListActivity).repository.bookAccess() == ContactBookAccess.HOSTED) {
                 encryptedContacts.refresh(automatic = true)
             }
         }
@@ -485,7 +485,7 @@ class ContactsListActivity : LockedActivity() {
     private fun syncAndReport() {
         lifecycleScope.launch {
             val repo = ContactsRuntime.graph(this@ContactsListActivity).repository
-            if (repo.requiresEncryptedBook()) {
+            if (repo.bookAccess() == ContactBookAccess.HOSTED) {
                 encryptedContacts.refresh(automatic = false)
                 return@launch
             }

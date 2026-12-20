@@ -25,4 +25,18 @@ class SendReadinessTest {
     fun aCompleteMessageSends() {
         assertEquals(SendReadiness.READY, sendReadiness("a@example.com", "Hi", false, false))
     }
+
+    @Test
+    fun composeBodyEmptyFallsBackToMirroredHtmlBeforeFirstExport() {
+        assertEquals(false, composeBodyEmpty(override = null, editorEmpty = null, mirroredHtml = "<p>draft</p>"))
+        assertEquals(true, composeBodyEmpty(override = null, editorEmpty = null, mirroredHtml = ""))
+    }
+
+    @Test
+    fun composeBodyEmptyHonoursEditorExportAndTestOverrideOncePresent() {
+        assertEquals(true, composeBodyEmpty(override = null, editorEmpty = true, mirroredHtml = "<p>draft</p>"))
+        assertEquals(false, composeBodyEmpty(override = null, editorEmpty = false, mirroredHtml = ""))
+        assertEquals(false, composeBodyEmpty(override = false, editorEmpty = true, mirroredHtml = ""))
+        assertEquals(true, composeBodyEmpty(override = true, editorEmpty = false, mirroredHtml = "<p>draft</p>"))
+    }
 }

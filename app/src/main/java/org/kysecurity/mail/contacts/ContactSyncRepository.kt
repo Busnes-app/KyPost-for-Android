@@ -38,6 +38,16 @@ sealed class ContactDedupeOutcome {
     data class Retry(val message: String) : ContactDedupeOutcome()
 }
 
+/** How this device's contact book should be accessed for UI routing and refusal copy. */
+internal enum class ContactBookAccess { LEGACY, HOSTED, UNPAIRED }
+
+internal fun contactBookAccessOf(demoActive: Boolean, origin: String?): ContactBookAccess = when {
+    demoActive -> ContactBookAccess.LEGACY
+    origin.isNullOrBlank() -> ContactBookAccess.UNPAIRED
+    org.kysecurity.mail.push.pairingUrl(origin)?.requiresEncryptedBook() == false -> ContactBookAccess.LEGACY
+    else -> ContactBookAccess.HOSTED
+}
+
 /** Raised inside the Room transaction so callers cannot commit a partial import or a phantom link. */
 internal class ContactWriteRefused : IllegalStateException("Contact account unavailable")
 
@@ -89,11 +99,16 @@ class ContactSyncRepository(
     private fun PairingData.requiresEncryptedBook() =
         org.kysecurity.mail.push.pairingUrl(serverUrl)?.requiresEncryptedBook() == true
 
+    internal suspend fun bookAccess(): ContactBookAccess {
+        if (org.kysecurity.mail.demo.DemoMode.isActive()) return ContactBookAccess.LEGACY
+        val read = storedServerUrl
+        val origin = if (read != null) read() else pairingProvider()?.serverUrl
+        return contactBookAccessOf(demoActive = false, origin = origin)
+    }
+
     internal suspend fun requiresEncryptedBook(): Boolean {
         val read = storedServerUrl ?: return pairingProvider()?.requiresEncryptedBook() == true
-        if (org.kysecurity.mail.demo.DemoMode.isActive()) return false
-        val origin = read() ?: return true
-        return org.kysecurity.mail.push.pairingUrl(origin)?.requiresEncryptedBook() != false
+        return contactBookAccessOf(org.kysecurity.mail.demo.DemoMode.isActive(), read()) != ContactBookAccess.LEGACY
     }
 
     private suspend fun syncLocked(session: Long): ContactSyncOutcome = run {
