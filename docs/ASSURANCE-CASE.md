@@ -179,8 +179,8 @@ The full list, with costs, is in [SECURITY.md](../SECURITY.md). The largest:
   lint for all three flavors, a release build with R8 and manifest checks, emulator suites per
   flavor, and release smoke tests of the minified Play and F-Droid builds on every pull request
   (`.github/workflows/ci.yml`, `release-smoke.yml`).
-- **Static analysis:** CodeQL on every push and pull request to `main`, weekly and on demand
-  (`.github/workflows/codeql.yml`). Android Lint with a security-focused fatal list. OpenSSF
+- **Static analysis:** CodeQL on every push to `main` and every pull request, whatever its
+  base (so stacked PRs too), weekly and on demand (`.github/workflows/codeql.yml`). Android Lint with a security-focused fatal list. OpenSSF
   Scorecard.
 - **Dynamic analysis:** the instrumented and release-smoke suites on emulators. There is no fuzzing.
 - **OpenPGP policy:** `PgpStrengthPolicyTest` independently generates RSA-1024/2047/2048,

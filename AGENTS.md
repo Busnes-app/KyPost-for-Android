@@ -91,7 +91,7 @@ Keep `README.md` as the concise product overview and navigation. Detailed proced
 
 - Merge gate `ci-instrumented` requires every application CI job in `.github/workflows/ci.yml` to succeed on pull requests and merge-queue candidates.
 
-CodeQL builds all debug flavors without the build cache so extraction sees compiler work. Keep its Kotlin compilation in Gradle's 4 GiB heap with at most two workers; a separate default-sized Kotlin daemon exhausts its heap under tracing.
+CodeQL (`codeql.yml`) runs on pushes to `main` and on pull requests into any base, so stacked PRs are scanned; keep `pull_request` without a branch filter. It is not a required check in the `main` ruleset, so it never blocks a stacked PR. CodeQL builds all debug flavors without the build cache so extraction sees compiler work. Keep its Kotlin compilation in Gradle's 4 GiB heap with at most two workers; a separate default-sized Kotlin daemon exhausts its heap under tracing.
 
 ## Release publication
 
