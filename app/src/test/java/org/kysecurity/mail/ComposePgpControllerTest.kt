@@ -263,6 +263,51 @@ class ComposePgpControllerTest {
         assertTrue(controller.keylessRecipients(listOf("a@example.com")).isEmpty())
     }
 
+    @Test
+    fun composeState_inDemoModeWithoutPairing_enablesLocalSendWithoutCaching() = runBlocking {
+        var calls = 0
+        val callFactory = FakeCallFactory { request ->
+            calls++
+            response(request, "should not be contacted in demo mode", 500)
+        }
+        val demoController = ComposePgpController(
+            pairingProvider = { null },
+            bootstrapClient = PgpBootstrapClient(callFactory = callFactory),
+            recipientKeyClient = RecipientKeyClient(callFactory = callFactory),
+            demoModeProvider = { true },
+        )
+
+        assertEquals(
+            PgpComposeState(canEncrypt = false, canSign = false, handoffToWebmail = false),
+            demoController.composeState(),
+        )
+        assertEquals(org.kysecurity.mail.demo.DemoMode.DEMO_ADDRESS, demoController.accountAddress())
+        assertEquals(listOf(org.kysecurity.mail.demo.DemoMode.DEMO_ADDRESS), demoController.accountAddresses())
+        assertEquals(0, calls, "demo mode must not contact any server")
+
+        // Demo bootstrap must never poison the process cache: a real/non-demo unpaired controller
+        // immediately after must still fail closed.
+        val realUnpairedController = ComposePgpController(
+            pairingProvider = { null },
+            bootstrapClient = PgpBootstrapClient(callFactory = callFactory),
+            recipientKeyClient = RecipientKeyClient(callFactory = callFactory),
+            demoModeProvider = { false },
+        )
+        assertNull(realUnpairedController.composeState())
+    }
+
+    @Test
+    fun composeState_pairedAccountFailsClosedEvenIfDemoProviderWereTrue() = runBlocking {
+        val controller = ComposePgpController(
+            pairingProvider = { testPairing() },
+            bootstrapClient = PgpBootstrapClient(callFactory = FakeCallFactory { request -> response(request, "unavailable", 503) }),
+            recipientKeyClient = RecipientKeyClient(callFactory = FakeCallFactory { request -> response(request, "{}", 200) }),
+            demoModeProvider = { true },
+        )
+
+        assertNull(controller.composeState(), "paired accounts must always fail closed when bootstrap fails")
+    }
+
     private fun controllerWith(
         bootstrapBody: String = """{"hasIdentity":true,"protection":"server"}""",
         recipientBody: String = """{"results":[]}""",

@@ -32,6 +32,7 @@ class ComposePgpController(
     private val bootstrapClient: PgpBootstrapClient,
     private val recipientKeyClient: RecipientKeyClient,
     private val enrollmentProbe: suspend () -> Boolean = { false },
+    private val demoModeProvider: () -> Boolean = { org.kysecurity.mail.demo.DemoMode.isActive() },
 ) {
 
     /** Bootstrap is cached on success only; enrollment is re-probed. Null means couldn't-check
@@ -71,7 +72,21 @@ class ComposePgpController(
         val pairing = withContext(Dispatchers.IO) { pairingProvider() }
         val deviceId = pairing?.deviceId
         val deviceSecret = pairing?.deviceSecret
-        if (pairing == null || deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return null
+        if (pairing == null || deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) {
+            // Offline store-review demo has no server pairing; return a non-cached local no-PGP
+            // bootstrap ONLY when DemoMode is active and no real pairing exists. Real paired (and
+            // non-demo unpaired) accounts stay fail-closed and return null.
+            if (pairing == null && demoModeProvider()) {
+                return PgpBootstrapResult.Success(
+                    hasIdentity = false,
+                    protection = "",
+                    publicKey = "",
+                    accountAddress = org.kysecurity.mail.demo.DemoMode.DEMO_ADDRESS,
+                    addresses = listOf(org.kysecurity.mail.demo.DemoMode.DEMO_ADDRESS),
+                )
+            }
+            return null
+        }
         return when (val result = bootstrapClient.fetch(pairing.serverUrl, deviceId, deviceSecret)) {
             is PgpBootstrapResult.Success -> result.takeIf { cacheIfCurrent(it, session) }
             is PgpBootstrapResult.Failed -> null
