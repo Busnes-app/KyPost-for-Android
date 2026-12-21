@@ -27,13 +27,14 @@ class DeviceContactSyncEnabler(
     /** The pairing the disclosure names, or null, with a toast, when there is none to name. */
     suspend fun pairedDestination(): String? {
         val graph = ContactsRuntime.graph(activity)
+        val appContext = activity.applicationContext
         if (graph.repository.bookAccess() == org.kysecurity.mail.contacts.ContactBookAccess.UNPAIRED) {
-            Toast.makeText(activity, R.string.contacts_device_sync_not_paired, Toast.LENGTH_LONG).show()
+            Toast.makeText(appContext, R.string.contacts_device_sync_not_paired, Toast.LENGTH_LONG).show()
             return null
         }
         if (!graph.allowLegacyEdit()) return null
         return graph.repository.destination()
-            ?: null.also { Toast.makeText(activity, R.string.contacts_device_sync_not_paired, Toast.LENGTH_LONG).show() }
+            ?: null.also { Toast.makeText(appContext, R.string.contacts_device_sync_not_paired, Toast.LENGTH_LONG).show() }
     }
 
     /** Google Play's prominent disclosure, shown on every path before contacts access is requested:
@@ -148,7 +149,7 @@ class DeviceContactSyncEnabler(
                         // The pairing may have changed while the disclosure was open: the user agreed to
                         // send contacts to the server it named, not to whichever is paired now.
                         graph.settings.consentedDestination() != ContactsRuntime.graph(activity).repository.destination() -> {
-                            { Toast.makeText(activity, R.string.contacts_device_sync_not_paired, Toast.LENGTH_LONG).show() }
+                            { Toast.makeText(activity.applicationContext, R.string.contacts_device_sync_not_paired, Toast.LENGTH_LONG).show() }
                         }
                         else -> {
                             graph.settings.setEnabled(true)

@@ -194,6 +194,7 @@ class ContactsListActivity : LockedActivity() {
         lifecycleScope.launch {
             // Nothing to name and nowhere to send: the request is answered with a cancel.
             val destination = syncEnabler.pairedDestination() ?: return@launch finish()
+            if (isFinishing || isDestroyed) return@launch
             consentDialog = syncEnabler.askToEnable(
                 destination,
                 lead = R.string.contacts_account_setup_message,
@@ -212,6 +213,7 @@ class ContactsListActivity : LockedActivity() {
     private fun askToEnable() {
         lifecycleScope.launch {
             val destination = syncEnabler.pairedDestination() ?: return@launch
+            if (isFinishing || isDestroyed) return@launch
             consentDialog = syncEnabler.askToEnable(destination, onDecline = { consentDialog = null }, onContinue = { consentDialog = null })
         }
     }
