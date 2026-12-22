@@ -32,6 +32,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.KyPost" >
 
+        <meta-data
+            android:name="org.kysecurity.release.brand"
+            android:value="${kyBrand}" />
+        <meta-data
+            android:name="org.kysecurity.release.channel"
+            android:value="${kyChannel}" />
+
         <!-- Mirrors PushNotificationDispatcher.CHANNEL_ID; keep the two in step. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"

@@ -230,23 +230,28 @@ android {
             dimension = "brand"
             isDefault = true
             applyBrand("krotri", krotriBrand, kyBrand)
+            manifestPlaceholders["kyBrand"] = "krotri"
         }
         create("ky") {
             dimension = "brand"
             applyBrand("ky", kyBrand, krotriBrand)
+            manifestPlaceholders["kyBrand"] = "ky"
         }
         create("play") {
             dimension = "channel"
             isDefault = true
             // No suffix. This id is in the Play listing; changing it breaks every tester's update.
+            manifestPlaceholders["kyChannel"] = "play"
         }
         create("github") {
             dimension = "channel"
             applicationIdSuffix = ".github"
+            manifestPlaceholders["kyChannel"] = "github"
         }
         create("fdroid") {
             dimension = "channel"
             applicationIdSuffix = ".fdroid"
+            manifestPlaceholders["kyChannel"] = "fdroid"
         }
     }
 
@@ -463,8 +468,11 @@ androidComponents.onVariants { variant ->
         // build script, which the configuration cache cannot serialize.
         // kyFdroid is exempt: main F-Droid builds it from source with no key, then checks the unsigned
         // APK against release.yml's signed one, so refusing there failed F-Droid's build. The secrets
-        // check above still runs for it. krotriPlay, krotriGithub, kyGithub, and krotriFdroid are signed by us.
-        val signingMaterialPresent = signingMaterial != null || variant.flavorName == "kyFdroid"
+        // check above still runs for it. krotriPlay, krotriGithub, kyGithub, and krotriFdroid are signed by us
+        // (or built explicitly unsigned with -PkypostUnsignedRelease=true for the separated signing job).
+        val allowUnsignedRelease = providers.gradleProperty("kypostUnsignedRelease").orNull == "true"
+        val signingMaterialPresent =
+            signingMaterial != null || variant.flavorName == "kyFdroid" || allowUnsignedRelease
         doFirst {
             if (!signingMaterialPresent) {
                 throw GradleException(

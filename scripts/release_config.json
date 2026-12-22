@@ -1,0 +1,93 @@
+{
+  "min_sdk": 31,
+  "aab_sig_base": "RELEASE",
+  "artifacts": [
+    {
+      "output_key": "play_aab_sha256",
+      "kind": "aab",
+      "app_id": "org.kysecurity.mail",
+      "brand": "krotri",
+      "channel": "play",
+      "unsigned_name": "kypost-{tag}-play-unsigned.aab",
+      "signed_name": "kypost-{tag}.aab",
+      "expected_so": [
+        "base/lib/arm64-v8a/libdatastore_shared_counter.so",
+        "base/lib/arm64-v8a/libsqlcipher.so",
+        "base/lib/armeabi-v7a/libdatastore_shared_counter.so",
+        "base/lib/armeabi-v7a/libsqlcipher.so",
+        "base/lib/x86/libdatastore_shared_counter.so",
+        "base/lib/x86/libsqlcipher.so",
+        "base/lib/x86_64/libdatastore_shared_counter.so",
+        "base/lib/x86_64/libsqlcipher.so"
+      ]
+    },
+    {
+      "output_key": "krotri_github_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.mail.github",
+      "brand": "krotri",
+      "channel": "github",
+      "unsigned_name": "kypost-{tag}-unsigned.apk",
+      "signed_name": "kypost-{tag}.apk",
+      "expected_so": [
+        "lib/arm64-v8a/libdatastore_shared_counter.so",
+        "lib/arm64-v8a/libsqlcipher.so",
+        "lib/armeabi-v7a/libdatastore_shared_counter.so",
+        "lib/armeabi-v7a/libsqlcipher.so"
+      ]
+    },
+    {
+      "output_key": "krotri_fdroid_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.mail.krotri.fdroid",
+      "brand": "krotri",
+      "channel": "fdroid",
+      "unsigned_name": "krotri-fdroid-{tag}-unsigned.apk",
+      "signed_name": "krotri-fdroid-{tag}.apk",
+      "expected_so": [
+        "lib/arm64-v8a/libdatastore_shared_counter.so",
+        "lib/arm64-v8a/libsqlcipher.so",
+        "lib/armeabi-v7a/libdatastore_shared_counter.so",
+        "lib/armeabi-v7a/libsqlcipher.so",
+        "lib/x86/libdatastore_shared_counter.so",
+        "lib/x86/libsqlcipher.so",
+        "lib/x86_64/libdatastore_shared_counter.so",
+        "lib/x86_64/libsqlcipher.so"
+      ]
+    },
+    {
+      "output_key": "ky_github_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.mail.ky.github",
+      "brand": "ky",
+      "channel": "github",
+      "unsigned_name": "kypost-ky-github-{tag}-unsigned.apk",
+      "signed_name": "kypost-ky-github-{tag}.apk",
+      "expected_so": [
+        "lib/arm64-v8a/libdatastore_shared_counter.so",
+        "lib/arm64-v8a/libsqlcipher.so",
+        "lib/armeabi-v7a/libdatastore_shared_counter.so",
+        "lib/armeabi-v7a/libsqlcipher.so"
+      ]
+    },
+    {
+      "output_key": "ky_fdroid_apk_sha256",
+      "kind": "apk",
+      "app_id": "org.kysecurity.mail.fdroid",
+      "brand": "ky",
+      "channel": "fdroid",
+      "unsigned_name": "kypost-fdroid-{tag}-unsigned.apk",
+      "signed_name": "kypost-fdroid-{tag}.apk",
+      "expected_so": [
+        "lib/arm64-v8a/libdatastore_shared_counter.so",
+        "lib/arm64-v8a/libsqlcipher.so",
+        "lib/armeabi-v7a/libdatastore_shared_counter.so",
+        "lib/armeabi-v7a/libsqlcipher.so",
+        "lib/x86/libdatastore_shared_counter.so",
+        "lib/x86/libsqlcipher.so",
+        "lib/x86_64/libdatastore_shared_counter.so",
+        "lib/x86_64/libsqlcipher.so"
+      ]
+    }
+  ]
+}

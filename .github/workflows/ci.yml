@@ -84,8 +84,10 @@ jobs:
       # does not any more: src/fdroid and src/gms compile different ChannelPush implementations,
       # and a play-only run cannot see either a break in the fdroid one or a merged-manifest
       # regression in a variant it never assembles.
-      - name: release publication regression
-        run: python3 scripts/test-release-publication.py
+      - name: release publication and verification regression
+        run: |
+          python3 scripts/test-release-publication.py
+          python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: CI Play services retry regression
         run: sh scripts/test-ci-gms-retry.sh
