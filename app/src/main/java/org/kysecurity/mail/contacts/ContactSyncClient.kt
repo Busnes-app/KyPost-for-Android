@@ -118,7 +118,11 @@ class ContactSyncClient(
                 failureMessagePrefix = "Contact sync failed",
             )
         ) {
-            is HttpMappedResult.Success -> ContactSyncResult.Success(mapped.value)
+            is HttpMappedResult.Success -> if (mapped.value.isComplete()) {
+                ContactSyncResult.Success(mapped.value)
+            } else {
+                ContactSyncResult.Retryable("Malformed contact sync response")
+            }
             is HttpMappedResult.BadRequest -> ContactSyncResult.BadRequest(mapped.message)
             is HttpMappedResult.Unauthorized -> ContactSyncResult.Unauthorized(mapped.message)
             is HttpMappedResult.ServiceUnavailable -> ContactSyncResult.ServiceUnavailable(mapped.message)

@@ -45,6 +45,10 @@ private const val KEY_RECONNECT_SRV = "reconnect_expect_srv"
 private const val KEY_CONTACTS_OWNER_SUB = "contacts_owner_sub"
 private const val KEY_CONTACTS_OWNER_SRV = "contacts_owner_srv"
 
+/** See [AccountAccess]. */
+private const val KEY_ACCESS_FAILING_SINCE = "access_failing_since"
+private const val KEY_ACCESS_PAUSE = "access_pause"
+
 /** Legacy: a single leaf pin. Read-only now — [readTlsPin] carries it forward, nothing writes it. */
 private const val KEY_TLS_PIN = "pair_tls_spki_pin"
 private const val KEY_TLS_PINS = "pair_tls_spki_pins"
@@ -134,6 +138,11 @@ class SecurePairingStore(context: Context) {
     private val _pairing = MutableStateFlow<PairingData?>(null)
     val pairing: StateFlow<PairingData?> = _pairing.asStateFlow()
 
+    private val _access = MutableStateFlow(AccessState())
+
+    /** Persisted, so a restart does not lift a pause or restart the outage clock. */
+    val access: StateFlow<AccessState> = _access.asStateFlow()
+
     /** Cached for the request hot path. Only [saveTlsPin] and [clearPairing] may write it. */
     @Volatile
     private var cachedTlsPin: TlsPin? = null
@@ -154,6 +163,10 @@ class SecurePairingStore(context: Context) {
     init {
         _pairing.value = readPairing(credentialKeys = null)
         cachedTlsPin = readTlsPin()
+        _access.value = AccessState(
+            failingSinceEpochMs = prefs.getLong(KEY_ACCESS_FAILING_SINCE, 0L).takeIf { it > 0L },
+            pause = PauseReason.entries.firstOrNull { it.name == prefs.getString(KEY_ACCESS_PAUSE, null) },
+        )
         _everPaired.value = pairingHistory.getBoolean(KEY_EVER_PAIRED, false)
         // Installs paired before this marker existed: whatever pairing evidence is left counts.
         if (hasStoredPairing() || reconnectExpectation() != null ||
@@ -161,6 +174,16 @@ class SecurePairingStore(context: Context) {
         ) {
             markEverPaired()
         }
+    }
+
+    fun saveAccess(access: AccessState) {
+        prefs.edit()
+            .apply {
+                access.failingSinceEpochMs?.let { putLong(KEY_ACCESS_FAILING_SINCE, it) } ?: remove(KEY_ACCESS_FAILING_SINCE)
+                access.pause?.let { putString(KEY_ACCESS_PAUSE, it.name) } ?: remove(KEY_ACCESS_PAUSE)
+            }
+            .commit()
+        _access.value = access
     }
 
     private fun markEverPaired() {
@@ -392,7 +415,10 @@ class SecurePairingStore(context: Context) {
                 .remove(KEY_TLS_PIN_STATEMENT_AT)
                 .remove(KEY_TLS_PINS_ARE_LEAVES)
             when {
+                // The data is gone, so nothing is left to pause. A reconnect keeps the data and with
+                // it the pause; only the pairing that follows ends it.
                 !rememberForReconnect -> editor.remove(KEY_RECONNECT_SUB).remove(KEY_RECONNECT_SRV)
+                    .remove(KEY_ACCESS_FAILING_SINCE).remove(KEY_ACCESS_PAUSE)
                 leaving != null -> editor
                     .putString(KEY_RECONNECT_SUB, leaving.subscriberId)
                     .putString(KEY_RECONNECT_SRV, leaving.serverUrl)
@@ -405,6 +431,7 @@ class SecurePairingStore(context: Context) {
         }
         _pairing.value = null
         cachedTlsPin = null
+        if (!rememberForReconnect) _access.value = AccessState()
     }
 
     private fun SharedPreferences.Editor.clearWrappedSecret(): SharedPreferences.Editor =

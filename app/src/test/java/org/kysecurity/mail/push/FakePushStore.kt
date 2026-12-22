@@ -59,6 +59,13 @@ internal class FakePushStore(
         leafOnly = true
     }
 
+    /** Not in [events]: only that it happened matters, not when. */
+    var accessConfirmed = false
+
+    override suspend fun accessConfirmed() {
+        accessConfirmed = true
+    }
+
     /** What the last [clearPairing] was asked to keep. */
     var keptContacts: Boolean? = null
 

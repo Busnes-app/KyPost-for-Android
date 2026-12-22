@@ -88,13 +88,25 @@ data class ContactCustomFieldDto(
     val value: String = "",
 )
 
+/** [isComplete] decides whether a reply may change anything here. */
 @Serializable
 data class ContactSyncPullResponseDto(
-    val cursor: Long = 0,
-    val tooOld: Boolean = false,
-    val changed: List<ContactDto> = emptyList(),
-    val deleted: List<ContactDto> = emptyList(),
-)
+    val cursor: Long,
+    val tooOld: Boolean,
+    /** Both lists are absent exactly when [tooOld]. */
+    val changed: List<ContactDto>? = null,
+    val deleted: List<ContactDto>? = null,
+) {
+    /** False for a reply missing what a sync relies on. It is then no acknowledgement of a push and
+     *  no statement about which contacts exist, so nothing is cleared or deleted because of it. */
+    fun isComplete(): Boolean = cursor >= 0 && (
+        tooOld || (
+            changed != null && deleted != null &&
+                changed.all { it.uid.isNotBlank() && it.rev > 0 && !it.deleted } &&
+                deleted.all { it.uid.isNotBlank() && it.deleted }
+            )
+        )
+}
 
 @Serializable
 data class ContactSyncPushRequestDto(

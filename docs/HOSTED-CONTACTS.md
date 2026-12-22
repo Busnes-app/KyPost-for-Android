@@ -6,7 +6,7 @@ The Android editor queues changes in Room. Opening or refreshing Contacts starts
 sync after device authentication. A return within 30 seconds of a successful sync skips
 the automatic prompt if the same device has no pending changes. Manual refresh bypasses
 the interval. Cancellation and failure never advance the last successful sync. Background workers never open hosted books. The server
-implementation is on the separate native-contact-book branch. Android preserves encrypted
+routes are on KyPost-Server `main`. Android preserves encrypted
 photo references without downloading or editing photos. Live staging and signed release
 qualification remain outstanding.
 
@@ -97,10 +97,10 @@ Use `org.kysecurity.mail.github.staging` and verify the signing certificate and 
 ## Evidence required
 
 Use the Wave 3 lifecycle tests with 14-day idle expiry, a 30-day hard cap and 100-day
-revocation tombstones. Confirmed revocation or unlink wipes the key, credentials and local
-data. Other origin 401 responses wipe the subkey but preserve unsynced stores unless the
-server explicitly reports session expiry. Expiry and transient failures retain stores and
-wrapped keys for reauthentication or retry. Test setup tokens, legacy devices, mixed
+revocation tombstones. A revocation that two endpoints confirm, or an unlink, wipes the key,
+credentials and local data. Every other refusal keeps them: an expired sign-in and an outage
+longer than 24 hours pause access until the person signs in again or the server answers, and an
+unclassified 401 is only a failed sync. Test setup tokens, legacy devices, mixed
 credentials, administrators, export-only identities, mismatched org and subject, expired
 and revoked devices and unclassified 401 responses. Exercise interrupted migration, retries,
 edits queued before first unlock, and demo isolation.

@@ -65,6 +65,34 @@ private fun response(request: Request, body: String, code: Int, message: String 
 
 class ContactSyncClientTest {
 
+    /** Only a complete reply may acknowledge queued edits or say which contacts exist. */
+    @Test
+    fun aReplyMissingASyncFieldIsNeitherAnAcknowledgementNorASnapshot() = runBlocking {
+        suspend fun sync(body: String): List<ContactSyncResult> {
+            val client = ContactSyncClient(callFactory = FakeCallFactory { response(it, body, 200) })
+            return listOf(
+                client.pull("https://relay.example.com", "device-1", "secret-1", 0),
+                client.push("https://relay.example.com", "device-1", "secret-1", 4, listOf(ContactDto(uid = "u"))),
+            )
+        }
+        for (body in listOf(
+            """{"cursor":4,"tooOld":false,"changed":[{"uid":"u","rev":4,"fn":"A"}],"deleted":[{"uid":"v","rev":3,"deleted":true}]}""",
+            """{"cursor":0,"tooOld":false,"changed":[],"deleted":[]}""",
+            """{"cursor":4,"tooOld":true}""",
+        )) assertTrue(body, sync(body).all { it is ContactSyncResult.Success })
+        for (body in listOf(
+            "{}",
+            """{"error":"maintenance"}""",
+            """{"tooOld":false,"changed":[],"deleted":[]}""",
+            """{"cursor":4,"changed":[],"deleted":[]}""",
+            """{"cursor":4,"tooOld":false,"deleted":[]}""",
+            """{"cursor":4,"tooOld":false,"changed":[]}""",
+            """{"cursor":4,"tooOld":false,"changed":[{"rev":4,"fn":"A"}],"deleted":[]}""",
+            """{"cursor":4,"tooOld":false,"changed":[{"uid":"u","fn":"A"}],"deleted":[]}""",
+            """{"cursor":4,"tooOld":false,"changed":[],"deleted":[{"uid":"v","rev":3}]}""",
+        )) assertTrue(body, sync(body).all { it is ContactSyncResult.Retryable })
+    }
+
     @Test fun hostedMailNeverCallsLegacyContactOrGroupEndpoints() = runBlocking {
         val factory = FakeCallFactory { error("Unexpected legacy contact request") }
         val contacts = ContactSyncClient(callFactory = factory)
@@ -192,7 +220,7 @@ class ContactSyncClientTest {
 
     @Test
     fun pull_200_sendsPairingHeaders_notQueryParams() = runBlocking {
-        val callFactory = FakeCallFactory { request -> response(request, "{}", 200) }
+        val callFactory = FakeCallFactory { request -> response(request, """{"cursor":0,"tooOld":false,"changed":[],"deleted":[]}""", 200) }
         val client = ContactSyncClient(callFactory = callFactory)
 
         val result = client.pull("https://relay.example.com", "device-1", "secret-1", since = 0L)
@@ -208,7 +236,7 @@ class ContactSyncClientTest {
 
     @Test
     fun push_200_sendsPairingHeaders_notQueryParams() = runBlocking {
-        val callFactory = FakeCallFactory { request -> response(request, "{}", 200) }
+        val callFactory = FakeCallFactory { request -> response(request, """{"cursor":0,"tooOld":false,"changed":[],"deleted":[]}""", 200) }
         val client = ContactSyncClient(callFactory = callFactory)
 
         val result = client.push("https://relay.example.com", "device-1", "secret-1", baseCursor = 0L, changes = emptyList())

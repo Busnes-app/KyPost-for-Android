@@ -111,6 +111,12 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
      *  setPublicVersion; [contentSuppressed] is the stronger gate that withholds content from the
      *  notification altogether. */
     fun show(context: Context, payload: PushPayload) {
+        val access = PushRuntime.graph(context).access
+        if (access.isPaused) {
+            // Mail is hidden while paused. A push is also the moment the server is likely back.
+            access.recheckAsync()
+            return
+        }
         ensureChannel(context)
         if (!notificationsAllowed(context)) return
 
@@ -147,6 +153,13 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             .build()
 
         postNotification(context, notificationId, notification)
+    }
+
+    /** Withdraws posted mail; sign-in approvals stay. */
+    fun cancelMail(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.activeNotifications.filter { it.notification.channelId == CHANNEL_ID }
+            .forEach { manager.cancel(it.tag, it.id) }
     }
 
     /** The tap target for a mail notification. Both forms of the row carry the same one — the

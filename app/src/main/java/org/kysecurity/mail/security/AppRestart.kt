@@ -29,6 +29,22 @@ object AppRestart {
         }
     }
 
+    /** Ends every screen still holding a removed account's data. Back to the start screen when the
+     *  app is in use, otherwise the next launch opens it. */
+    suspend fun closeScreens(context: android.content.Context) = withContext(Dispatchers.Main) {
+        val inUse = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
+            .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        if (inUse) {
+            android.widget.Toast.makeText(context, org.kysecurity.mail.R.string.access_removed, android.widget.Toast.LENGTH_LONG).show()
+            context.startActivity(
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+            )
+        } else {
+            context.getSystemService(android.app.ActivityManager::class.java)?.appTasks?.forEach { it.finishAndRemoveTask() }
+        }
+    }
+
     /** [DataRuntime] backs the three graphs above it, so those must be dropped too — otherwise
      *  they keep a DAO handle on the closed database. */
     private fun invalidateGraphs() {

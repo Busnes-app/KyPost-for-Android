@@ -29,6 +29,9 @@ interface PushStore {
     )
     suspend fun saveTlsPin(pin: TlsPin)
 
+    /** The server has just issued this device a credential, so any [AccountAccess] pause is over. */
+    suspend fun accessConfirmed()
+
     /** Purges every account-scoped store, then drops the pairing proof and the TOFU pin.
      *
      *  Returns the stores that could NOT be shown to be gone, empty when the purge was complete.

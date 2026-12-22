@@ -2,6 +2,8 @@ package org.kysecurity.mail.push
 
 import android.content.Context
 import org.kysecurity.mail.SingletonGraph
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 
 class PushGraph(context: Context) {
@@ -22,10 +24,26 @@ class PushGraph(context: Context) {
         serverUrl = { repository.pairedServerUrl() },
     )
 
+    /** The single [AccountAccess] for the process. */
+    val access = AccountAccess(
+        state = securePairingStore.access,
+        save = securePairingStore::saveAccess,
+        credentials = { repository.pairingForAuthenticatedCall() },
+        deviceId = { securePairingStore.pairing.value?.deviceId },
+        calls = { pinnedOrFallbackCallFactory },
+        endAccount = ::endRevokedAccount,
+        onPaused = {
+            // The unlocked key and the posted mail; both come back with access.
+            org.kysecurity.mail.pgp.EnrollmentSession.clear()
+            PushNotificationDispatcher.cancelMail(appContext)
+        },
+    )
+
     // Shares one pinned-or-fallback factory; unpinned only before the first pairing. See [TlsPinState].
     private val pinnedOrFallbackCallFactory: Call.Factory = PinnedOrFallbackCallFactory(
-        pinnedProvider = PinnedCallFactoryProvider(tlsPinProvider = { repository.currentTlsPin() }, rollover = tlsPinRollover),
+        pinnedProvider = PinnedCallFactoryProvider(tlsPinProvider = { repository.currentTlsPin() }, rollover = tlsPinRollover, access = access),
         pinStateProvider = { repository.tlsPinState() },
+        fallback = unpinnedPairingClient(access),
     )
 
     val pullCoordinator = PullSyncCoordinator(
@@ -80,6 +98,22 @@ class PushGraph(context: Context) {
             ),
         ),
     )
+
+    /** What an unpair does, for a device two endpoints agree was revoked. */
+    internal suspend fun endRevokedAccount(asked: PairingData) = syncCoordinator.withRegistrationsHeld {
+        val current = repository.pairingForAuthenticatedCall()
+        // A registration that finished while this waited gave the device a new credential.
+        if (current?.deviceId != asked.deviceId || current?.deviceSecret != asked.deviceSecret) return@withRegistrationsHeld
+        withContext(NonCancellable) {
+            // Null pairing: the server has already removed this device.
+            val result = repository.unpairDevice(deregisterClient, pairing = null)
+            if (result.cleanupIncomplete) {
+                android.util.Log.e("PushGraph", "Wiping: revocation could not purge ${result.residue}")
+                org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext)
+            }
+            org.kysecurity.mail.security.AppRestart.closeScreens(appContext)
+        }
+    }
 
     internal companion object {
         /** Internal, not private: [org.kysecurity.mail.security.SecurityWipe] reuses this ceiling. */

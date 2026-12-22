@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected
+  answer. They are deleted only when you unpair, or when two separate checks confirm the phone
+  was removed from your account. After 24 hours without a usable answer, or when your sign-in
+  expires, the app hides them behind an "Access paused" screen until the server answers or you
+  sign in again. A refresh with missing data no longer clears the inbox, contacts or groups.
 - Self-hosted KyPost now has a separate GitHub APK. It installs alongside Krotri Mail and requires its own pairing.
 - All builds now use ZXing for pairing and OpenPGP key scans. Play users will
   see a camera permission request after confirming the QR notice.

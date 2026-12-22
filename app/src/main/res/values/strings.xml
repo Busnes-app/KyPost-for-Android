@@ -932,4 +932,14 @@
     <string name="book_web">Keep web version</string>
     <string name="book_later">Decide later</string>
     <string name="book_pending">Saved on this phone. Refresh Contacts to sync.</string>
+    <string name="access_paused_title">Access paused</string>
+    <string name="access_paused_outage">The server hasn\'t answered for 24 hours, so mail and contacts are hidden on this phone. Nothing was deleted. They come back when the server answers.</string>
+    <string name="access_paused_sign_in">Your sign-in has expired, so mail and contacts are hidden on this phone. Nothing was deleted. Sign in again to see them.</string>
+    <string name="access_paused_revoked">The server says this phone was removed from your account. Mail and contacts are hidden while this is checked. If a second check agrees, they are erased from this phone.</string>
+    <string name="access_paused_checking">Checking…</string>
+    <string name="access_paused_unchanged">Access is still paused.</string>
+    <string name="access_paused_retry">Try again</string>
+    <string name="access_paused_sign_in_action">Sign in again</string>
+    <string name="access_paused_pairing">Pairing options</string>
+    <string name="access_removed">This phone was removed from your account. Its mail and contacts were erased from this phone.</string>
 </resources>

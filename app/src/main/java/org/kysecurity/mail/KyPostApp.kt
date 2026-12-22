@@ -59,6 +59,9 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
 
         if (SecurityRuntime.graph(this).appLockManager.isLockedNow()) return
 
+        val access = runCatching { PushRuntime.graph(this).access }.getOrNull()
+        if (access?.isPaused == true) return access.recheckAsync()
+
         runCatching { PushRuntime.graph(this).pullCoordinator.pullNowAsync() }
             .onFailure { android.util.Log.e("KyPostApp", "Failed to pull", it) }
         runCatching { ContactsRuntime.graph(this).coordinator.syncNowAsync() }

@@ -156,6 +156,10 @@ class PushRepository(
     /** Persist a TLS pin observed on a just-succeeded call: the TOFU capture in
      *  [PushSyncCoordinator.attemptPairing], and the one-way narrowing in
      *  [PushSyncCoordinator.refreshTlsPin]. */
+    val access: StateFlow<AccessState> get() = securePairingStore.access
+
+    override suspend fun accessConfirmed() = withContext(Dispatchers.IO) { securePairingStore.saveAccess(AccessState()) }
+
     override suspend fun saveTlsPin(pin: TlsPin) = securePairingStore.saveTlsPin(pin)
 
     /** See [SecurePairingStore.replaceTlsPin]; for [TlsPinRollover]. */
@@ -532,6 +536,7 @@ class PushRepository(
     }
 
     override suspend fun appendPayload(payload: PushPayload, generation: Long?): Boolean {
+        if (access.value.pause != null) return false
         // Checked inside the write, as storeUnifiedPushEndpoint does: the purge advances the
         // generation before its own history clear, so this lands before that clear or not at all.
         fun ended() = generation != null && !org.kysecurity.mail.ProcessState.isCurrent(generation)

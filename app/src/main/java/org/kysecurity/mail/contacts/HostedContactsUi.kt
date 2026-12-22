@@ -66,32 +66,11 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 }
                 message(R.string.contacts_book_sign_in_needed)
             } catch (e: BookResponse) {
+                // No refusal costs the pairing, the key or a contact here: AccountAccess has judged
+                // this answer already, and covers this screen if access is paused.
                 when {
                     e.status == 409 && e.reason == "web_migration_required" -> message(R.string.book_migrate)
-                    e.status == 401 -> {
-                        graph.syncCoordinator.withRegistrationsHeld {
-                            if (ProcessState.isCurrent(session) && graph.repository.pairingForAuthenticatedCall()?.deviceId == record.device) {
-                                when (e.reason) {
-                                    "device_revoked" -> {
-                                        graph.repository.clearPairing(keepContacts = false)
-                                        activity.finishAffinity()
-                                    }
-                                    "session_expired" -> graph.repository.resetPairingCredential()
-                                    else -> {
-                                        MailVault.forget()
-                                        dao.save(record.copy(wrapped = byteArrayOf()))
-                                    }
-                                }
-                            }
-                        }
-                        // Only a lost pairing needs re-pairing; a refused key needs a fresh sign-in.
-                        if (e.reason == "device_revoked" || e.reason == "session_expired") {
-                            message(R.string.contacts_sync_unauthorized)
-                        } else {
-                            activity.showBookSignIn(true)
-                            message(R.string.contacts_book_sign_in_needed)
-                        }
-                    }
+                    graph.access.isPaused -> Unit
                     else -> message(R.string.book_failed)
                 }
             } catch (_: Exception) {

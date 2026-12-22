@@ -47,6 +47,23 @@ class SecurePairingStoreTest {
         assertEquals(pairing, reloaded)
     }
 
+    /** A restart must not lift a pause, and a reconnect must not be a way around one. */
+    @Test
+    fun aPauseOutlivesARestartAndAReconnectButNotTheData() = runBlocking {
+        val paused = AccessState(failingSinceEpochMs = 5_000L, pause = PauseReason.OUTAGE)
+        val store = SecurePairingStore(context)
+        store.savePairing(pairing, gateEnabled = false)
+        store.saveAccess(paused)
+        assertEquals(paused, SecurePairingStore(context).access.value)
+
+        store.clearPairing(rememberForReconnect = true)
+        assertEquals(paused, SecurePairingStore(context).access.value)
+
+        store.clearPairing()
+        assertEquals(AccessState(), store.access.value)
+        assertEquals(AccessState(), SecurePairingStore(context).access.value)
+    }
+
     @Test
     fun tlsPinCache_tracksEveryWriteAndSurvivesReload() = runBlocking {
         val store = SecurePairingStore(context)

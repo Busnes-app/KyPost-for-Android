@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/pausedRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/pausedMessage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="16sp" />
+
+    <TextView
+        android:id="@+id/pausedStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:accessibilityLiveRegion="polite"
+        android:textSize="14sp" />
+
+    <Button
+        android:id="@+id/btnPausedRetry"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:text="@string/access_paused_retry" />
+
+    <Button
+        android:id="@+id/btnPausedSignIn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/access_paused_sign_in_action"
+        android:visibility="gone" />
+
+    <Button
+        android:id="@+id/btnPausedPairing"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/access_paused_pairing" />
+</LinearLayout>

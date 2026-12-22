@@ -78,14 +78,16 @@ data class RelayEmailDto(
     override fun toString(): String = "RelayEmailDto(redacted)"
 }
 
+/** The fields a sync relies on are null when absent, never empty: an answer without them says
+ *  nothing about the mailbox, and an "empty" one would delete the mail held here. */
 @Serializable
 data class RelayInboxResponseDto(
-    val tabs: List<String> = emptyList(),
-    val byTab: Map<String, List<RelayEmailDto>> = emptyMap(),
+    val tabs: List<String>? = null,
+    val byTab: Map<String, List<RelayEmailDto>>? = null,
     @Serializable(with = FlexibleCursorSerializer::class)
-    val cursor: String = "",
-    val delta: Boolean = false,
-    val removed: List<String> = emptyList(),
+    val cursor: String? = null,
+    val delta: Boolean? = null,
+    val removed: List<String>? = null,
     /** Fell below the window but still exists: keep (KyPost-Server #349). */
     val agedOut: List<String> = emptyList(),
     /** Null when absent: a pre-#348 server, which ignores `before=` entirely. */

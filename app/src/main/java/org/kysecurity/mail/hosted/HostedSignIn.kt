@@ -101,6 +101,8 @@ internal object HostedSignIn {
 
 /** A verified HTTPS callback is still an untrusted Intent. Only a live matching flow may proceed. */
 class HostedCallbackActivity : LockedActivity() {
+    override val openWhilePaused = true
+
     override fun onCreateUnlocked(savedInstanceState: Bundle?) {
         val raw = intent.dataString.orEmpty()
         intent = Intent()
@@ -155,6 +157,7 @@ class HostedCallbackActivity : LockedActivity() {
                 }
                 repo.saveTlsPin(requireNotNull(transport.observed))
                 repo.savePairing(pair, credentials)
+                repo.accessConfirmed()
                 repo.setContactsOwner(owner)
                 db.withTransaction {
                     check(ProcessState.isCurrent(flow.session) && !isLocked())

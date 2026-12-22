@@ -269,6 +269,7 @@ class PushSyncCoordinatorOrderingTest {
         // No savePin: a fake Call.Factory has no handshake, so there is no chain to pin. The
         // order is the assertion — the purge lands only after the registration succeeded.
         assertEquals(listOf("clearPairing", "persist:secret-new"), store.events)
+        assertTrue("a fresh credential ends a pause", store.accessConfirmed)
     }
 
     /** Not a replacement: same account, so the mailbox is never touched. */
