@@ -26,6 +26,12 @@ internal sealed class DraftSaveOutcome {
     object NoRecipient : DraftSaveOutcome()
     object EncryptFailed : DraftSaveOutcome()
     object UnsealFailed : DraftSaveOutcome()
+
+    /** As [ClientSendOutcome.AccountKeyUnconfirmed]. */
+    object AccountKeyUnconfirmed : DraftSaveOutcome()
+
+    /** As [ClientSendOutcome.KeyNotTheAccounts]. */
+    object KeyNotTheAccounts : DraftSaveOutcome()
     data class SaveFailed(val outcome: MailOutcome<*>) : DraftSaveOutcome()
 }
 
@@ -33,6 +39,8 @@ internal sealed class DraftSaveOutcome {
 internal class ClientEncryptedDraftSaver(
     private val opener: VaultOpener,
     private val accountAddress: String,
+    /** As in [ClientEncryptedSender]: it can only refuse. */
+    private val accountFingerprint: suspend () -> String?,
     private val transport: (ClientEncryptedDraft) -> MailOutcome<Unit>,
 ) {
     suspend fun save(draft: MailDraft): DraftSaveOutcome {
@@ -61,6 +69,8 @@ internal class ClientEncryptedDraftSaver(
         if (from.isEmpty()) return DraftEncryption.Refused(DraftSaveOutcome.NoAccountAddress)
         val fields = splitRecipientFields(draft.to, draft.cc, draft.bcc)
         if (fields.to.isEmpty()) return DraftEncryption.Refused(DraftSaveOutcome.NoRecipient)
+        // Before the prompt, as a send does.
+        var expected = accountFingerprint() ?: return DraftEncryption.Refused(DraftSaveOutcome.AccountKeyUnconfirmed)
         if (!EnrollmentSession.isHeld()) {
             val opened = try {
                 opener.open()
@@ -76,17 +86,21 @@ internal class ClientEncryptedDraftSaver(
                 OpenOutcome.NoSecureLockScreen -> return DraftEncryption.Refused(DraftSaveOutcome.NoSecureLockScreen)
                 is OpenOutcome.Failed -> return DraftEncryption.Refused(DraftSaveOutcome.UnsealFailed)
             }
+            // Again: the account's key can change while the prompt is up.
+            expected = accountFingerprint() ?: return DraftEncryption.Refused(DraftSaveOutcome.AccountKeyUnconfirmed)
         }
-        val encrypted = withContext(Dispatchers.Default) {
+        return withContext(Dispatchers.Default) {
             EnrollmentSession.withSigner { signer ->
                 signer ?: return@withSigner null
+                if (PgpFingerprint.of(signer.publicKey) != expected) {
+                    return@withSigner DraftEncryption.Refused(DraftSaveOutcome.KeyNotTheAccounts)
+                }
                 val copy = encryptDraftCopy(signer, draft, fields, from, rfc5322Date(date))
-                copy?.let { ClientEncryptedDraft(fields.to.joinToString(", "), it) }
+                copy?.let { DraftEncryption.Ok(ClientEncryptedDraft(fields.to.joinToString(", "), it)) }
             }
-        } ?: return DraftEncryption.Refused(
+        } ?: DraftEncryption.Refused(
             if (EnrollmentSession.isHeld()) DraftSaveOutcome.EncryptFailed else DraftSaveOutcome.NotEnrolled,
         )
-        return DraftEncryption.Ok(encrypted)
     }
 }
 

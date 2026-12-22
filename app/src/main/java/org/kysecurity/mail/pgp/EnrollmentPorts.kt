@@ -80,8 +80,14 @@ internal interface VaultSealer {
     /** Refresh public delivery metadata after an identical ring replay; its bytes are already durable. */
     fun rememberAcknowledgement(ack: EnrollmentReport.Keyring): Boolean
 
-    /** [ack] is stored beside a keyring record once it is durable, for the worker's restatement. */
-    suspend fun seal(plaintext: ByteArray, kind: VaultRecordKind, ack: EnrollmentReport.Keyring? = null): SealOutcome
+    /** Writes only inside [turn]; refused, it answers [SealOutcome.Cancelled] and nothing was stored.
+     *  [ack] is stored beside a keyring record once it is durable, for the worker's restatement. */
+    suspend fun seal(
+        plaintext: ByteArray,
+        kind: VaultRecordKind,
+        turn: EnrollmentTurn,
+        ack: EnrollmentReport.Keyring? = null,
+    ): SealOutcome
 }
 
 /** The locally cached plaintext of mail the server decrypted; enrolling is what drops it. */

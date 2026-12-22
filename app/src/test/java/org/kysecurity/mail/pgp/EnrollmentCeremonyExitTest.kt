@@ -137,6 +137,20 @@ class EnrollmentCeremonyExitTest {
         assertEquals(1, ports.keys.deleteCalls)
     }
 
+    /** The legacy key's seal is refused the same way. */
+    @Test
+    fun anAccountLeftDuringTheSealIsNamed() = runBlocking {
+        val ports = portsWithEnvelope()
+        ports.sealer.onSeal = { EnrollmentTurn.erase { } }
+
+        ports.ceremony().run()
+
+        assertEquals(EnrollmentUiState.Failed(FailureReason.ACCOUNT_LEFT), ports.states.last())
+        assertEquals(0, ports.sealer.stored)
+        assertEquals(1, ports.keys.deleteCalls)
+        assertTrue(ports.transport.reported.isEmpty())
+    }
+
     @Test
     fun aSealFailureIsItsOwnReasonAndDestroysTheKeypair() = runBlocking {
         val ports = portsWithEnvelope()

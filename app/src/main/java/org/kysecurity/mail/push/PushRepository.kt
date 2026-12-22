@@ -405,8 +405,25 @@ class PushRepository(
     }
 
     private suspend fun clearPairingHeld(keepContacts: Boolean): List<String> {
-        val residue = purgeAccountScopedData(keepContacts)
+        var residue = purgeAccountScopedData(keepContacts)
+        // Before the pairing goes, which is the last sign of whose data was left: from here on no
+        // account can be paired until a wipe has finished, whatever the caller does with the result
+        // and even if the process dies first.
+        if (residue.isNotEmpty()) org.kysecurity.mail.security.SecurityWipe.markOwed(context)
+        purgeStepObserverForTest?.invoke("pairing")
         securePairingStore.clearPairing()
+        // Once more: until this line the outgoing pairing was readable, so an enrollment could begin
+        // behind the purge. From here on a new one finds no pairing, and this ends an older one's turn.
+        // ponytail: a process death between these two lines leaves such a key without a mark. It takes
+        // an enrollment that also finished during the end of the purge; a mark set first would close it.
+        val gone = runCatching {
+            org.kysecurity.mail.pgp.EnrollmentTeardown.destroy(context).isEmpty() &&
+                org.kysecurity.mail.pgp.EnrollmentVault(context).clearTeardownReport()
+        }.getOrDefault(false)
+        if (!gone && "enrollment" !in residue) {
+            org.kysecurity.mail.security.SecurityWipe.markOwed(context)
+            residue = residue + "enrollment"
+        }
         inMemoryHistory.value = emptyList()
         editPlain { prefs ->
             prefs.remove(KEY_LAST_SYNC_AT)

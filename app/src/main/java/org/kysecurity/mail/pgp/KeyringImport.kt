@@ -43,6 +43,8 @@ internal suspend fun importKeyring(
      *  remove the record without clearing the session. */
     sealedKind: () -> VaultRecordKind?,
     sealer: VaultSealer,
+    /** The enrollment's turn: nothing is stored or held once its account was left. */
+    turn: EnrollmentTurn,
     onLocalComplete: () -> Unit,
     /** The parsed ring against what the caller was told to expect (the server's delivery record).
      *  False is [KeyringImportOutcome.InvalidRing]: nothing is touched. */
@@ -58,6 +60,8 @@ internal suspend fun importKeyring(
         OpenOutcome.NoSecureLockScreen -> return ring.dropWith(KeyringImportOutcome.NoSecureLockScreen)
         is OpenOutcome.Failed -> return ring.dropWith(KeyringImportOutcome.Failed(opened.message))
     }
+    // From here on, so a lock during the seal's prompt stores nothing and holds nothing.
+    val lastStep = turn.lastStep()
     val ack = EnrollmentReport.Keyring(ring.materialGeneration, expectedActiveFingerprint.uppercase().filterNot { it.isWhitespace() }, envelopeVersion)
     if (previousHeld) {
         // Equal inventories or active keys prove nothing about certifications or revocations;
@@ -69,7 +73,9 @@ internal suspend fun importKeyring(
             VaultRecordKind.KEYRING -> {
                 // A dual-active v2 ring may arrive under its other active fingerprint or a new
                 // transport version. Restating an old acknowledgement would be incorrect.
-                if (!sealer.rememberAcknowledgement(ack)) return ring.dropWith(KeyringImportOutcome.Failed("The acknowledgement could not be stored"))
+                val remembered = lastStep.take { sealer.rememberAcknowledgement(ack) }
+                    ?: return ring.dropWith(KeyringImportOutcome.Cancelled)
+                if (!remembered) return ring.dropWith(KeyringImportOutcome.Failed("The acknowledgement could not be stored"))
                 ring.wipe()
                 onLocalComplete()
                 return KeyringImportOutcome.Replayed
@@ -81,9 +87,9 @@ internal suspend fun importKeyring(
         }
     }
 
-    return when (val sealed = sealer.seal(ring.original, VaultRecordKind.KEYRING, ack)) {
+    return when (val sealed = sealer.seal(ring.original, VaultRecordKind.KEYRING, lastStep, ack)) {
         SealOutcome.Sealed -> {
-            EnrollmentSession.putKeyring(ring)
+            if (!lastStep.hold { EnrollmentSession.putKeyring(ring) }) return ring.dropWith(KeyringImportOutcome.Cancelled)
             onLocalComplete()
             KeyringImportOutcome.Imported
         }

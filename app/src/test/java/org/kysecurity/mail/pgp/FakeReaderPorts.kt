@@ -1,15 +1,21 @@
 package org.kysecurity.mail.pgp
 
+/** Of the key [FakeVaultOpener] holds by default. */
+internal val TEST_ACCOUNT_FINGERPRINT: String = requireNotNull(PgpFingerprint.compute(TestPgpPrivateKey.ARMORED_PUBLIC))
+
 internal class FakeVaultOpener(
     var outcome: OpenOutcome = OpenOutcome.Opened,
     var keyToHold: String? = TestPgpPrivateKey.ARMORED_PRIVATE,
     /** What is on disk, read without authentication; null when nothing. */
     var kindOnDisk: VaultRecordKind? = null,
+    /** What happens elsewhere while the prompt is up. */
+    var during: () -> Unit = {},
 ) : VaultOpener {
     var opened = 0
     override fun sealedKind(): VaultRecordKind? = kindOnDisk
     override suspend fun open(): OpenOutcome {
         opened++
+        during()
         if (outcome is OpenOutcome.Opened) keyToHold?.let { EnrollmentSession.put(it.toCharArray()) }
         return outcome
     }

@@ -137,6 +137,8 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
     /** [level] is load-bearing: TRIM_MEMORY_UI_HIDDEN fires on every picker trip, not real pressure. */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) org.kysecurity.mail.pgp.EnrollmentSession.clear()
+        // Only a held key: clearing nothing would still cancel an unlock the user is answering.
+        val session = org.kysecurity.mail.pgp.EnrollmentSession
+        if (level >= TRIM_MEMORY_RUNNING_LOW && session.isHeld()) session.clear()
     }
 }

@@ -22,6 +22,7 @@ import org.kysecurity.mail.pgp.ClientEncryptedSender
 import org.kysecurity.mail.pgp.ClientSendOutcome
 import org.kysecurity.mail.pgp.EnrollmentSession
 import org.kysecurity.mail.pgp.OpenOutcome
+import org.kysecurity.mail.pgp.PgpFingerprint
 import org.kysecurity.mail.pgp.PgpSignatureState
 import org.kysecurity.mail.pgp.RawSignature
 import org.kysecurity.mail.pgp.ResolveResult
@@ -87,6 +88,7 @@ class RecipientPinRetentionTest {
         transport = { message -> sent += message; MailOutcome.Success(MailSendOutcome(true, "")) },
         localKeys = RoomLocalSignerKeys { db },
         accountAddress = "me@example.invalid",
+        accountFingerprint = { OWN_FINGERPRINT },
     )
 
     private suspend fun sendTo(discoveryKey: String) = sender(discoveryKey)
@@ -186,7 +188,9 @@ class RecipientPinRetentionTest {
         const val ALICE = "alice@example.invalid"
         val KEY_A: String by lazy { armored(ring("A <alice@example.invalid>").generatePublicKeyRing().encoded) }
         val KEY_B: String by lazy { armored(ring("B <alice@example.invalid>").generatePublicKeyRing().encoded) }
-        val OWN_SECRET_KEY: String by lazy { armored(ring("Me <me@example.invalid>").generateSecretKeyRing().encoded) }
+        private val OWN: PGPKeyRingGenerator by lazy { ring("Me <me@example.invalid>") }
+        val OWN_SECRET_KEY: String by lazy { armored(OWN.generateSecretKeyRing().encoded) }
+        val OWN_FINGERPRINT: String by lazy { PgpFingerprint.of(OWN.generatePublicKeyRing().publicKey) }
 
         @Suppress("DEPRECATION")
         fun ring(uid: String): PGPKeyRingGenerator {

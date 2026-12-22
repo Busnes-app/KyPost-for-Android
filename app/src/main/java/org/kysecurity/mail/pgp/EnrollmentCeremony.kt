@@ -30,6 +30,9 @@ internal class EnrollmentCeremony(
     private val onState: (EnrollmentUiState) -> Unit,
 ) {
 
+    /** Taken before anything is asked about the account. */
+    private val turn = EnrollmentTurn()
+
     private var deviceId: String? = null
     private var fingerprint: String? = null
 
@@ -192,7 +195,13 @@ internal class EnrollmentCeremony(
 
     private fun failAndDestroy(reason: FailureReason) {
         teardown()
-        emit(EnrollmentUiState.Failed(reason))
+        // Whatever failed, it is no longer about this account.
+        emit(EnrollmentUiState.Failed(if (turn.isCurrent()) reason else FailureReason.ACCOUNT_LEFT))
+    }
+
+    /** The envelope is still there, so "Check again" can finish it, unless the account was left. */
+    private fun cancelled() {
+        if (turn.isCurrent()) emit(EnrollmentUiState.ReadyToFinish) else failAndDestroy(FailureReason.ACCOUNT_LEFT)
     }
 
     private suspend fun openAndSeal(envelopeJson: String, delivery: DeliveryMetadata?) {
@@ -247,7 +256,7 @@ internal class EnrollmentCeremony(
         val plaintext = try {
             keys.openEnvelope(fields, info)
         } catch (_: EnrollmentAuthenticationCancelled) {
-            emit(EnrollmentUiState.ReadyToFinish)
+            cancelled()
             return
         }
         if (plaintext == null) {
@@ -298,7 +307,7 @@ internal class EnrollmentCeremony(
             OpenOutcome.Opened -> true
             OpenOutcome.NotEnrolled -> false
             OpenOutcome.Cancelled -> {
-                emit(EnrollmentUiState.ReadyToFinish)
+                cancelled()
                 return
             }
             is OpenOutcome.Failed -> {
@@ -311,6 +320,8 @@ internal class EnrollmentCeremony(
             }
         }
 
+        // From here on, so a lock during the prompt below stores nothing.
+        val lastStep = turn.lastStep()
         var toSeal: ByteArray? = null
         try {
             toSeal = if (previousExpected) {
@@ -324,7 +335,7 @@ internal class EnrollmentCeremony(
             }
 
             // NonCancellable around this call only: a cancel here would zero plaintext mid-read on the sealer.
-            when (withContext(NonCancellable) { sealer.seal(toSeal, VaultRecordKind.LEGACY_ARMOR) }) {
+            when (withContext(NonCancellable) { sealer.seal(toSeal, VaultRecordKind.LEGACY_ARMOR, lastStep) }) {
                 is SealOutcome.Sealed -> {
                     // Sealed and durable by now; zero before cache deletion or report's network round trip.
                     plaintext.fill(0)
@@ -337,7 +348,7 @@ internal class EnrollmentCeremony(
                 is SealOutcome.Failed -> failAndDestroy(FailureReason.SEAL_FAILED)
                 is SealOutcome.Cancelled ->
                     // NOT back to the code: it would go stale with no window to refresh it. The envelope waits 7 days.
-                    emit(EnrollmentUiState.ReadyToFinish)
+                    cancelled()
             }
         } finally {
             plaintext.fill(0)
@@ -371,6 +382,7 @@ internal class EnrollmentCeremony(
                     previousVault = previousVault,
                     sealedKind = { previousVault.sealedKind() },
                     sealer = sealer,
+                    turn = turn,
                     onLocalComplete = {},
                     validate = { ring ->
                         ring.materialGeneration == expected.generation &&
@@ -393,7 +405,7 @@ internal class EnrollmentCeremony(
             }
             KeyringImportOutcome.InvalidRing, KeyringImportOutcome.RefusedIncomparable ->
                 failAndDestroy(FailureReason.KEYRING_REJECTED)
-            KeyringImportOutcome.Cancelled -> emit(EnrollmentUiState.ReadyToFinish)
+            KeyringImportOutcome.Cancelled -> cancelled()
             KeyringImportOutcome.NoSecureLockScreen -> failAndDestroy(FailureReason.NO_SECURE_LOCK_SCREEN)
             is KeyringImportOutcome.Failed -> failAndDestroy(FailureReason.SEAL_FAILED)
         }

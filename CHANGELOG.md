@@ -91,6 +91,15 @@
 
 ### Fixed
 
+- Before sending an encrypted message or saving an encrypted draft, the app checks that the PGP key
+  on this device is your account's current one, and again after you unlock the key. If it cannot
+  check, or the key is a different one, nothing is sent or saved and it says why. No migration.
+- Unlocking your PGP key just as the app locks, or as you unpair or remove encrypted mail from this
+  device, no longer brings the key back. Setting up encrypted mail saves nothing if that happens
+  meanwhile.
+- If data is left on this device when its pairing is removed, for example an encryption key that
+  cannot be deleted, that is now always remembered: the app finishes erasing at the next start, and
+  no account can be paired before that.
 - Bringing kept contacts into another account no longer stalls on an unusable PGP
   key when the relay supports `omitUnusableKey`. The relay imports that contact
   without a rejected key; valid keys and ordinary edits keep their behavior.

@@ -4,7 +4,7 @@ import android.content.Context
 
 /** Destroys everything that can open this device's envelope. The vault goes first, deliberately. */
 internal object EnrollmentTeardown {
-    fun destroy(context: Context): List<String> {
+    fun destroy(context: Context): List<String> = EnrollmentTurn.erase {
         val failed = mutableListOf<String>()
         val vault = EnrollmentVault(context)
         failed += vault.destroy()
@@ -13,7 +13,7 @@ internal object EnrollmentTeardown {
         // After destroy, which clears the same store. This is the one signal that lets the worker
         // tell the server "not enrolled"; an ordinary probe never may.
         if (!vault.markTeardownReport()) failed += "markTeardown"
-        return failed
+        failed
     }
 
     /** [destroy] plus the correction to the server, for "Remove from this device". */

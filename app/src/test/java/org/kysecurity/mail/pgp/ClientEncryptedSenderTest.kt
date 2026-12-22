@@ -24,12 +24,15 @@ class ClientEncryptedSenderTest {
         transport: FakeClientEncryptedTransport = FakeClientEncryptedTransport(),
         localKeys: FakePinnedKeys = FakePinnedKeys(),
         accountAddress: String = ACCOUNT,
+        accountFingerprint: String? = TEST_ACCOUNT_FINGERPRINT,
+        askAccount: suspend () -> String? = { accountFingerprint },
     ) = ClientEncryptedSender(
         opener = opener,
         resolver = resolver,
         transport = transport,
         localKeys = localKeys,
         accountAddress = accountAddress,
+        accountFingerprint = askAccount,
     )
 
     private fun draft(to: String = "alice@example.invalid", cc: String = "", bcc: String = "", subject: String = "Subject") =
@@ -50,10 +53,64 @@ class ClientEncryptedSenderTest {
         val result = sender(
             resolver = FakeRecipientKeyResolver(resolvedAll(listOf("alice@example.invalid"), TestPgpPrivateKey.ARMORED_PUBLIC)),
             transport = transport,
+            accountFingerprint = "5F11 7951 610C AF01 500F A059 CDE6 3F0E BEC9 34A2",
         ).send(draft(), sign = false)
 
         assertTrue("expected Sent, got $result", result is ClientSendOutcome.Sent)
         assertEquals(2L, transport.sent.single().materialGeneration)
+    }
+
+    /** No answer about the account's key: no prompt, nothing signed, nothing sent. */
+    @Test
+    fun anUnconfirmedAccountKeyNeitherPromptsNorSends() = runBlocking {
+        val opener = FakeVaultOpener()
+        val transport = FakeClientEncryptedTransport()
+
+        val result = sender(
+            opener = opener,
+            resolver = FakeRecipientKeyResolver(resolvedAll(listOf("alice@example.invalid"), TestPgpPrivateKey.ARMORED_PUBLIC)),
+            transport = transport,
+            accountFingerprint = null,
+        ).send(draft(), sign = true)
+
+        assertEquals(ClientSendOutcome.AccountKeyUnconfirmed, result)
+        assertEquals(0, opener.opened)
+        assertTrue(transport.sent.isEmpty())
+    }
+
+    /** The answer from before the prompt is not good enough once the prompt was answered. */
+    @Test
+    fun aKeyChangedDuringThePromptSendsNothing() = runBlocking {
+        val transport = FakeClientEncryptedTransport()
+        for ((after, expected) in listOf("CHANGED" to ClientSendOutcome.KeyNotTheAccounts, null to ClientSendOutcome.AccountKeyUnconfirmed)) {
+            EnrollmentSession.clear()
+            var account: String? = TEST_ACCOUNT_FINGERPRINT
+            val result = sender(
+                opener = FakeVaultOpener(during = { account = after }),
+                resolver = FakeRecipientKeyResolver(resolvedAll(listOf("alice@example.invalid"), TestPgpPrivateKey.ARMORED_PUBLIC)),
+                transport = transport,
+                askAccount = { account },
+            ).send(draft(), sign = true, sendAt = java.time.Instant.parse("2030-01-01T10:00:00Z"))
+
+            assertEquals(expected, result)
+        }
+        assertTrue(transport.sent.isEmpty())
+    }
+
+    /** Unsigned too: the Sent copy is encrypted to the held key. */
+    @Test
+    fun aHeldKeyThatIsNotTheAccountsSendsNothing() = runBlocking {
+        val transport = FakeClientEncryptedTransport()
+        for (sign in listOf(true, false)) {
+            val result = sender(
+                opener = FakeVaultOpener(keyToHold = TestPgpSecondKey.ARMORED_PRIVATE),
+                resolver = FakeRecipientKeyResolver(resolvedAll(listOf("alice@example.invalid"), TestPgpPrivateKey.ARMORED_PUBLIC)),
+                transport = transport,
+            ).send(draft(), sign = sign)
+
+            assertEquals("sign=$sign", ClientSendOutcome.KeyNotTheAccounts, result)
+        }
+        assertTrue(transport.sent.isEmpty())
     }
 
     /** Legacy armor has no generation, and a legacy account ignores the field. */

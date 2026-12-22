@@ -193,14 +193,23 @@ internal class FakeVaultSealer(
     /** Runs at the moment of sealing, so a test can observe what is (not yet) installed. */
     var onSeal: () -> Unit = {}
 
-    override suspend fun seal(plaintext: ByteArray, kind: VaultRecordKind, ack: EnrollmentReport.Keyring?): SealOutcome {
+    /** How many seals reached the disk, which the real sealer writes only inside the turn. */
+    var stored = 0
+        private set
+
+    override suspend fun seal(
+        plaintext: ByteArray,
+        kind: VaultRecordKind,
+        turn: EnrollmentTurn,
+        ack: EnrollmentReport.Keyring?,
+    ): SealOutcome {
         kinds += kind
         acks += ack
         onSeal()
         received += plaintext.copyOf()
         handedArrays += plaintext
         failure?.let { throw it }
-        return outcome
+        return turn.take { outcome.also { if (it is SealOutcome.Sealed) stored++ } } ?: SealOutcome.Cancelled
     }
 }
 
