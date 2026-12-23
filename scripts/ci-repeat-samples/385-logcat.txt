@@ -1,0 +1,43 @@
+12-23 12:25:26.466   624   677 I ActivityManager: Killing 4172:org.kysecurity.mail.test/u0a217 (adj 900): stop org.kysecurity.mail.test due to installPackageLI
+12-23 12:25:26.490   528   528 I adbd    : Remote process closed the socket (on MSG_PEEK)
+12-23 12:25:28.251   528   540 I adbd    : jdwp connection from 4565
+12-23 12:25:31.236  4565  4637 I TestRunner: run started: 574 tests
+12-23 12:25:32.370  4565  4637 I TestRunner: started: applicationAndLauncherLabels(org.kysecurity.mail.BrandLabelsTest)
+12-23 12:25:32.375  4565  4637 I TestRunner: finished: applicationAndLauncherLabels(org.kysecurity.mail.BrandLabelsTest)
+12-23 12:25:32.377  4565  4637 I TestRunner: started: theBrandFontsLoadFromTheApk(org.kysecurity.mail.BundledFontsTest)
+12-23 12:25:32.392  4565  4637 I TestRunner: finished: theBrandFontsLoadFromTheApk(org.kysecurity.mail.BundledFontsTest)
+12-23 12:25:32.395  4565  4637 I TestRunner: started: emojiCompatDoesNotStartWithTheApp(org.kysecurity.mail.BundledFontsTest)
+12-23 12:25:32.398  4565  4637 I TestRunner: finished: emojiCompatDoesNotStartWithTheApp(org.kysecurity.mail.BundledFontsTest)
+12-23 12:25:32.401  4565  4637 I TestRunner: started: mailtoWithOnlyAToHeader(org.kysecurity.mail.ComposeIntentParserTest)
+12-23 12:25:32.404  4565  4637 I TestRunner: finished: mailtoWithOnlyAToHeader(org.kysecurity.mail.ComposeIntentParserTest)
+12-23 12:25:32.410  4565  4637 I TestRunner: started: shareKeepsCcAndBcc(org.kysecurity.mail.ComposeIntentParserTest)
+12-23 12:25:32.412  4565  4637 I TestRunner: finished: shareKeepsCcAndBcc(org.kysecurity.mail.ComposeIntentParserTest)
+12-23 12:25:32.413  4565  4637 I TestRunner: started: fromAndItsRequirementAreReadOnlyFromInAppLaunches(org.kysecurity.mail.ComposeIntentParserTest)
+12-23 12:25:32.419  4565  4637 I TestRunner: finished: fromAndItsRequirementAreReadOnlyFromInAppLaunches(org.kysecurity.mail.ComposeIntentParserTest)
+12-23 12:25:32.420  4565  4637 I TestRunner: started: mailtoKeepsHeaderRecipients(org.kysecurity.mail.ComposeIntentParserTest)
+12-23 12:25:32.422  4565  4637 I TestRunner: finished: mailtoKeepsHeaderRecipients(org.kysecurity.mail.ComposeIntentParserTest)
+12-23 12:25:32.426  4565  4637 I TestRunner: started: keywordOrder_persistsAndAppendsNewKeywords(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.459  4565  4637 I TestRunner: finished: keywordOrder_persistsAndAppendsNewKeywords(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.463  4565  4637 I TestRunner: started: rememberKeywords_evictsOldestFirst(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.500  4565  4637 I TestRunner: finished: rememberKeywords_evictsOldestFirst(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.502  4565  4637 I TestRunner: started: rememberKeywords_writesNothingUnderHostileLocationProtection(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.541  4565  4637 I TestRunner: finished: rememberKeywords_writesNothingUnderHostileLocationProtection(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.543  4565  4637 I TestRunner: started: getOrderedKeywords_hidesSystemKeywordsAlreadyStored(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.555  4565  4637 I TestRunner: finished: getOrderedKeywords_hidesSystemKeywordsAlreadyStored(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.557  4565  4637 I TestRunner: started: rememberKeywords_capsTheRememberedSetSize(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.661  4565  4637 I TestRunner: finished: rememberKeywords_capsTheRememberedSetSize(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.663  4565  4637 I TestRunner: started: rememberKeywords_dropsOverlongLabels(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.683  4565  4637 I TestRunner: finished: rememberKeywords_dropsOverlongLabels(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.684  4565  4637 I TestRunner: started: rememberKeywords_dropsImapSystemKeywords(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.698  4565  4637 I TestRunner: finished: rememberKeywords_dropsImapSystemKeywords(org.kysecurity.mail.KeywordSettingsBoundsTest)
+12-23 12:25:32.700  4565  4637 I TestRunner: started: signOnScreenNarrowAtTheLargestFont(org.kysecurity.mail.SignInFooterTest)
+12-23 12:25:34.570   528   568 I adbd    : host-17: connection terminated: write failed
+12-23 12:25:34.573   528   528 I adbd    : BlockingConnectionAdapter(host-17): stopping
+12-23 12:25:34.573   528   567 I adbd    : host-17: read failed: Success
+12-23 12:25:34.574   528   528 I adbd    : BlockingConnectionAdapter(host-17): stopped
+12-23 12:25:34.578   528   528 I adbd    : BlockingConnectionAdapter(host-17): destructing
+12-23 12:25:34.578   528   528 I adbd    : BlockingConnectionAdapter(host-17): already stopped
+12-23 12:25:34.816   624   742 V UiAutomationManager: UiAutomation service owner died
+12-23 12:25:35.237   528  4760 I adbd    : host-18: read thread spawning
+12-23 12:25:35.237   528   528 I adbd    : authentication not required
+12-23 12:25:35.237   528  4761 I adbd    : host-18: write thread spawning
