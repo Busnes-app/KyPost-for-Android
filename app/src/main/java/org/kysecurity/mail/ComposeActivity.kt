@@ -644,8 +644,7 @@ class ComposeActivity : LockedActivity() {
 
     /** Pads for the system bars and the keyboard, so the format bar rides on the keyboard. The top
      *  inset already includes the top bar: it overlays the content, and AppCompat adds its height
-     *  to the insets the content receives, so adding actionBarSize again (as
-     *  [applyTopInsetWithHeader] does) leaves a top-bar-sized gap. The bottom bar steps aside
+     *  to the insets the content receives. The bottom bar steps aside
      *  while the keyboard is up, as Gmail's compose has none; the rail stays. */
     private fun applyComposeInsets(content: View) {
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->

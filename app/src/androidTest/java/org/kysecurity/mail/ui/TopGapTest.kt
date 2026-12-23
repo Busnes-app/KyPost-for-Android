@@ -1,0 +1,77 @@
+package org.kysecurity.mail.ui
+
+import android.app.Activity
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.kysecurity.mail.FoldersActivity
+import org.kysecurity.mail.InboxActivity
+import org.kysecurity.mail.KeywordSettingsActivity
+import org.kysecurity.mail.ScheduledActivity
+import org.kysecurity.mail.SettingsActivity
+import org.kysecurity.mail.SignatureSettingsActivity
+import org.kysecurity.mail.ThemesActivity
+import org.kysecurity.mail.afterSplash
+import org.kysecurity.mail.contacts.ContactsListActivity
+import org.kysecurity.mail.mail.MailRuntime
+import org.kysecurity.mail.pgp.PgpKeyActivity
+import org.kysecurity.mail.security.SecuritySettingsActivity
+
+/** Each screen's content starts right under the top bar: neither behind it nor a bar's height below. */
+@RunWith(AndroidJUnit4::class)
+class TopGapTest {
+    @After
+    fun releaseRuntime() = MailRuntime.invalidate()
+
+    @Test
+    fun contentStartsRightUnderTheTopBar() {
+        val wrong = SCREENS.mapNotNull { screen ->
+            ActivityScenario.launch(screen).afterSplash().use { scenario ->
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                var gap: Float? = null
+                scenario.onActivity { gap = gapDp(it) }
+                "${screen.simpleName}: $gap dp".takeIf { gap == null || gap!! !in -0.5f..24f }
+            }
+        }
+        assertTrue(wrong.joinToString(), wrong.isEmpty())
+    }
+
+    /** From the top bar's lower edge to where the view that is padded for it lets its content begin. */
+    private fun gapDp(activity: Activity): Float? {
+        val decor = activity.window.decorView
+        val bar = decor.findViewById<View>(androidx.appcompat.R.id.action_bar_container) ?: return null
+        val statusBar = ViewCompat.getRootWindowInsets(decor)!!.getInsets(WindowInsetsCompat.Type.statusBars()).top
+        val content = views(activity.findViewById(android.R.id.content))
+            .filter { it.isShown && it.paddingTop >= statusBar }
+            .maxOfOrNull { top(it) + it.paddingTop } ?: return null
+        return (content - top(bar) - bar.height) / activity.resources.displayMetrics.density
+    }
+
+    private fun top(view: View): Int = IntArray(2).also(view::getLocationInWindow)[1]
+
+    private fun views(view: View): List<View> = listOf(view) +
+        ((view as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { views(g.getChildAt(it)) } }.orEmpty())
+
+    private companion object {
+        val SCREENS: List<Class<out Activity>> = listOf(
+            InboxActivity::class.java,
+            FoldersActivity::class.java,
+            ScheduledActivity::class.java,
+            ContactsListActivity::class.java,
+            SettingsActivity::class.java,
+            ThemesActivity::class.java,
+            KeywordSettingsActivity::class.java,
+            SignatureSettingsActivity::class.java,
+            SecuritySettingsActivity::class.java,
+            PgpKeyActivity::class.java,
+        )
+    }
+}

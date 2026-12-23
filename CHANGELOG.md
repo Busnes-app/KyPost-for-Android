@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Removed the empty strip under the top bar on Inbox, message, Contacts and most settings screens.
 - Self-hosted KyPost now has a separate GitHub APK. It installs alongside Krotri Mail and requires its own pairing.
 - All builds now use ZXing for pairing and OpenPGP key scans. Play users will
   see a camera permission request after confirming the QR notice.

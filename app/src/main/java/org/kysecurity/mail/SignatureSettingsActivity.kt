@@ -38,7 +38,7 @@ class SignatureSettingsActivity : LockedActivity() {
             setPadding(dpToPx(14), dpToPx(12), dpToPx(14), dpToPx(12))
         }
         page.addViewSpaced(container)
-        applyTopInsetWithHeader(this, scrollView)
+        applyTopInsetWithHeader(scrollView)
 
         container.addViewSpaced(
             switch(R.string.signature_enabled, signature.enabled) { signature = signature.copy(enabled = it) },
