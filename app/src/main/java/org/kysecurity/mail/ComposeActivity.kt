@@ -395,8 +395,6 @@ class ComposeActivity : LockedActivity() {
         keylessWarning = findViewById(R.id.composeKeylessWarning)
         applyWarningCalloutTheme(this, keylessWarning)
 
-        resolveCustody()
-
         toInput = findViewById(R.id.composeToInput)
         ccInput = findViewById(R.id.composeCcInput)
         bccInput = findViewById(R.id.composeBccInput)
@@ -525,6 +523,9 @@ class ComposeActivity : LockedActivity() {
                 addAttachments(streamUris)
             }
         }
+
+        // After the recipients: with the account's state cached this runs at once, and looks them up.
+        resolveCustody()
 
         val appForDelay = applicationContext
         sendDelay = lifecycleScope.async(Dispatchers.IO) {
