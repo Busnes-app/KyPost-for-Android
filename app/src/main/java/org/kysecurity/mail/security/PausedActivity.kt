@@ -66,10 +66,13 @@ class PausedActivity : LockedActivity() {
             when (reason) {
                 PauseReason.OUTAGE -> R.string.access_paused_outage
                 PauseReason.SIGN_IN -> R.string.access_paused_sign_in
+                PauseReason.ORG_INACTIVE -> R.string.access_paused_org_inactive
                 PauseReason.REVOKED -> R.string.access_paused_revoked
             },
         )
-        val hosted = BuildConfig.HOSTED_SERVER.isNotEmpty() && reason != PauseReason.OUTAGE
+        // Signing in again changes nothing about an outage or an inactive organization.
+        val hosted = BuildConfig.HOSTED_SERVER.isNotEmpty() &&
+            (reason == PauseReason.SIGN_IN || reason == PauseReason.REVOKED)
         findViewById<Button>(R.id.btnPausedSignIn).visibility = if (hosted) View.VISIBLE else View.GONE
     }
 

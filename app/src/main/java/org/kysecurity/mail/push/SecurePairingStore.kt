@@ -46,7 +46,10 @@ private const val KEY_CONTACTS_OWNER_SUB = "contacts_owner_sub"
 private const val KEY_CONTACTS_OWNER_SRV = "contacts_owner_srv"
 
 /** See [AccountAccess]. */
-private const val KEY_ACCESS_FAILING_SINCE = "access_failing_since"
+private const val KEY_ACCESS_CONFIRMED_WALL = "access_confirmed_wall"
+private const val KEY_ACCESS_CONFIRMED_ELAPSED = "access_confirmed_elapsed"
+private const val KEY_ACCESS_CONFIRMED_BOOT = "access_confirmed_boot"
+private const val KEY_ACCESS_SEEN_WALL = "access_seen_wall"
 private const val KEY_ACCESS_PAUSE = "access_pause"
 
 /** Legacy: a single leaf pin. Read-only now — [readTlsPin] carries it forward, nothing writes it. */
@@ -164,7 +167,16 @@ class SecurePairingStore(context: Context) {
         _pairing.value = readPairing(credentialKeys = null)
         cachedTlsPin = readTlsPin()
         _access.value = AccessState(
-            failingSinceEpochMs = prefs.getLong(KEY_ACCESS_FAILING_SINCE, 0L).takeIf { it > 0L },
+            confirmed = if (prefs.contains(KEY_ACCESS_CONFIRMED_WALL)) {
+                PhoneTime(
+                    prefs.getLong(KEY_ACCESS_CONFIRMED_WALL, 0L),
+                    prefs.getLong(KEY_ACCESS_CONFIRMED_ELAPSED, 0L),
+                    prefs.getInt(KEY_ACCESS_CONFIRMED_BOOT, -1),
+                )
+            } else {
+                null
+            },
+            seenWallMs = prefs.getLong(KEY_ACCESS_SEEN_WALL, 0L),
             pause = PauseReason.entries.firstOrNull { it.name == prefs.getString(KEY_ACCESS_PAUSE, null) },
         )
         _everPaired.value = pairingHistory.getBoolean(KEY_EVER_PAIRED, false)
@@ -177,14 +189,30 @@ class SecurePairingStore(context: Context) {
     }
 
     fun saveAccess(access: AccessState) {
-        prefs.edit()
-            .apply {
-                access.failingSinceEpochMs?.let { putLong(KEY_ACCESS_FAILING_SINCE, it) } ?: remove(KEY_ACCESS_FAILING_SINCE)
-                access.pause?.let { putString(KEY_ACCESS_PAUSE, it.name) } ?: remove(KEY_ACCESS_PAUSE)
-            }
-            .commit()
+        val editor = prefs.edit().removeAccess()
+        access.confirmed?.let {
+            editor.putLong(KEY_ACCESS_CONFIRMED_WALL, it.wallMs)
+                .putLong(KEY_ACCESS_CONFIRMED_ELAPSED, it.elapsedMs)
+                .putInt(KEY_ACCESS_CONFIRMED_BOOT, it.boot)
+                .putLong(KEY_ACCESS_SEEN_WALL, access.seenWallMs)
+        }
+        access.pause?.let { editor.putString(KEY_ACCESS_PAUSE, it.name) }
+        // What the clocks say can be worked out again, and a screen asks for it while opening. What
+        // the server said cannot.
+        if (access.pause == null || access.pause == PauseReason.OUTAGE) {
+            editor.apply()
+        } else if (!editor.commit()) {
+            android.util.Log.e("SecurePairingStore", "Could not save the pause; the next recheck tries again")
+        }
         _access.value = access
     }
+
+    private fun SharedPreferences.Editor.removeAccess(): SharedPreferences.Editor =
+        remove(KEY_ACCESS_CONFIRMED_WALL)
+            .remove(KEY_ACCESS_CONFIRMED_ELAPSED)
+            .remove(KEY_ACCESS_CONFIRMED_BOOT)
+            .remove(KEY_ACCESS_SEEN_WALL)
+            .remove(KEY_ACCESS_PAUSE)
 
     private fun markEverPaired() {
         if (!pairingHistory.getBoolean(KEY_EVER_PAIRED, false)) {
@@ -418,7 +446,7 @@ class SecurePairingStore(context: Context) {
                 // The data is gone, so nothing is left to pause. A reconnect keeps the data and with
                 // it the pause; only the pairing that follows ends it.
                 !rememberForReconnect -> editor.remove(KEY_RECONNECT_SUB).remove(KEY_RECONNECT_SRV)
-                    .remove(KEY_ACCESS_FAILING_SINCE).remove(KEY_ACCESS_PAUSE)
+                    .removeAccess()
                 leaving != null -> editor
                     .putString(KEY_RECONNECT_SUB, leaving.subscriberId)
                     .putString(KEY_RECONNECT_SRV, leaving.serverUrl)

@@ -158,7 +158,7 @@ class PushRepository(
      *  [PushSyncCoordinator.refreshTlsPin]. */
     val access: StateFlow<AccessState> get() = securePairingStore.access
 
-    override suspend fun accessConfirmed() = withContext(Dispatchers.IO) { securePairingStore.saveAccess(AccessState()) }
+    override suspend fun accessConfirmed() = withContext(Dispatchers.IO) { securePairingStore.saveAccess(AccessState(PhoneTime.now(context))) }
 
     override suspend fun saveTlsPin(pin: TlsPin) = securePairingStore.saveTlsPin(pin)
 
@@ -536,7 +536,8 @@ class PushRepository(
     }
 
     override suspend fun appendPayload(payload: PushPayload, generation: Long?): Boolean {
-        if (access.value.pause != null) return false
+        // An overdue confirmation says nothing against the mail: it is kept, and hidden until then.
+        if (access.value.pause.let { it != null && it != PauseReason.OUTAGE }) return false
         // Checked inside the write, as storeUnifiedPushEndpoint does: the purge advances the
         // generation before its own history clear, so this lands before that clear or not at all.
         fun ended() = generation != null && !org.kysecurity.mail.ProcessState.isCurrent(generation)

@@ -2,7 +2,6 @@ package org.kysecurity.mail.push
 
 import java.io.IOException
 import java.util.Collections
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +26,7 @@ class AccountAccessTest {
     private class Answer(val code: Int, val body: String, val type: String = "application/json")
 
     private val revoked = Answer(401, """{"error":"device_revoked","code":"device_revoked"}""")
+    private val inactive = Answer(403, """{"error":"org_not_active","code":"org_not_active"}""")
     private val expired = Answer(401, """{"error":"session_expired","code":"session_expired"}""")
     private val pulled = Answer(200, """{"deliveryMode":"push","cursor":0,"notifications":[]}""")
     private val settings = Answer(200, """{"conversations":true}""")
@@ -42,7 +42,8 @@ class AccountAccessTest {
     )
     private val state = MutableStateFlow(AccessState())
     private val rechecks = Job()
-    private val now = AtomicLong(1_000_000L)
+    private var now = PhoneTime(wallMs = 1_000_000_000L, elapsedMs = 1_000_000L, boot = 7)
+    private var hosted = true
     private val ended = Collections.synchronizedList(mutableListOf<String?>())
     private var hidden = 0
 
@@ -62,7 +63,8 @@ class AccountAccessTest {
             state.value = AccessState()
         },
         onPaused = { hidden++ },
-        clock = now::get,
+        clock = { now },
+        hosted = { hosted },
         scope = CoroutineScope(rechecks + Dispatchers.Unconfined),
     )
 
@@ -74,6 +76,15 @@ class AccountAccessTest {
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(answer.code).message("")
             .body(answer.body.toResponseBody(answer.type.toMediaType())).build()
     }.build()
+
+    private fun pass(ms: Long) {
+        now = now.copy(wallMs = now.wallMs + ms, elapsedMs = now.elapsedMs + ms)
+    }
+
+    /** The phone was off for [ms] and its wall clock now says so, or whatever was set instead. */
+    private fun restart(ms: Long) {
+        now = PhoneTime(now.wallMs + ms, elapsedMs = 1_000L, boot = now.boot + 1)
+    }
 
     private fun call(path: String = "/api/inbox", device: String = "device-1") {
         val request = Request.Builder().url("https://relay.example.com$path").pairingAuthHeaders(device, "secret-1").build()
@@ -99,16 +110,16 @@ class AccountAccessTest {
             Answer(500, "device_revoked"),
             Answer(503, """{"code":"unavailable"}"""),
             Answer(200, "<html>sign in</html>", "text/html"),
+            // Good enough for a status code, but not an answer of this server.
+            Answer(200, "{}"),
         )
         for (each in unusable) {
-            state.value = AccessState()
+            state.value = AccessState(now)
             answer(each, each, each)
+            pass(AccountAccess.OUTAGE_LIMIT_MS - 1)
             call()
             assertNull("${each?.code} ${each?.body}", state.value.pause)
-            now.addAndGet(AccountAccess.OUTAGE_LIMIT_MS - 1)
-            call()
-            assertNull("${each?.code} ${each?.body}", state.value.pause)
-            now.addAndGet(1)
+            pass(1)
             call()
             assertEquals("${each?.code} ${each?.body}", PauseReason.OUTAGE, state.value.pause)
         }
@@ -116,27 +127,151 @@ class AccountAccessTest {
     }
 
     @Test
-    fun aGoodAnswerRestartsTheOutageClock() {
-        answer(null)
-        call()
-        now.addAndGet(AccountAccess.OUTAGE_LIMIT_MS - 1)
-        answer(Answer(200, "{}"))
-        call()
-        answer(null)
-        now.addAndGet(1)
-        call()
+    fun aHostedAccountOfflineForADayIsClosedWithoutAnyRequest() {
+        state.value = AccessState(now)
+        pass(25 * 60 * 60 * 1000L)
 
-        assertNull(state.value.pause)
+        assertTrue(access.isPaused)
+        assertEquals(PauseReason.OUTAGE, state.value.pause)
+        assertEquals("what is posted or open is hidden", 1, hidden)
+
+        // Back online: the screen's own check opens it again.
+        answer(null, pulled, settings)
+        runBlocking { access.recheck() }
+        assertFalse(access.isPaused)
+        assertEquals(AccessState(now), state.value)
     }
 
     @Test
-    fun aClockSetBackRestartsTheOutageRatherThanExtendingIt() {
+    fun aSelfHostedAccountStaysOpenHoweverLongItsServerIsAway() {
+        hosted = false
+        state.value = AccessState(now)
         answer(null)
+        repeat(7) {
+            pass(24 * 60 * 60 * 1000L)
+            call()
+            assertFalse(access.isPaused)
+        }
+        // What the server itself says still counts.
+        answer(expired, expired, expired)
         call()
-        now.addAndGet(-5_000)
-        call()
+        assertEquals(PauseReason.SIGN_IN, state.value.pause)
+    }
 
-        assertEquals(now.get(), state.value.failingSinceEpochMs)
+    @Test
+    fun anAccountFromAnEarlierVersionStartsItsDayNow() {
+        assertFalse(access.isPaused)
+        assertEquals(AccessState(now), state.value)
+        pass(AccountAccess.OUTAGE_LIMIT_MS)
+        assertTrue(access.isPaused)
+    }
+
+    @Test
+    fun settingTheClockBuysNoTime() {
+        // Within one start of the phone the wall clock says nothing.
+        state.value = AccessState(now)
+        now = now.copy(wallMs = now.wallMs - 5_000)
+        assertFalse(access.isPaused)
+        pass(AccountAccess.OUTAGE_LIMIT_MS)
+        now = now.copy(wallMs = state.value.confirmed!!.wallMs + 1)
+        assertTrue("set back, a day later", access.isPaused)
+
+        // After a restart it is all there is, so it may not go back.
+        state.value = AccessState(now)
+        pass(10 * 60 * 60 * 1000L)
+        assertFalse(access.isPaused)
+        val before = now
+        restart(60_000)
+        assertFalse("an ordinary restart", access.isPaused)
+        now = before
+        restart(-60_000)
+        assertTrue("set back during a restart", access.isPaused)
+
+        state.value = AccessState(before)
+        now = before
+        restart(AccountAccess.OUTAGE_LIMIT_MS)
+        assertTrue("off for a day", access.isPaused)
+
+        // Without a count of the starts, a restart can't be told from anything else.
+        state.value = AccessState(before.copy(boot = -5))
+        now = before.copy(boot = -6)
+        assertTrue(access.isPaused)
+    }
+
+    @Test
+    fun useKeepsAHostedAccountConfirmed() {
+        state.value = AccessState(now)
+        answer(Answer(200, "{}"), pulled, settings)
+        call()
+        assertEquals("confirmed a moment ago", listOf("/api/inbox"), requests)
+
+        pass(AccountAccess.CONFIRM_EVERY_MS)
+        call()
+        assertEquals(AccessState(now), state.value)
+
+        pass(AccountAccess.CONFIRM_IDLE_MS - 1)
+        requests.clear()
+        runBlocking { access.recheck(AccountAccess.CONFIRM_IDLE_MS) }
+        assertEquals("an unused phone asks less often", emptyList<String>(), requests)
+        pass(1)
+        runBlocking { access.recheck(AccountAccess.CONFIRM_IDLE_MS) }
+        assertEquals(AccessState(now), state.value)
+
+        pass(AccountAccess.OUTAGE_LIMIT_MS - 1)
+        assertFalse(access.isPaused)
+    }
+
+    @Test
+    fun aConfirmationThatFailsIsNotAskedForWithEveryRequest() {
+        state.value = AccessState(now)
+        answer(Answer(200, "{}"), Answer(200, "{}"), Answer(200, "{}"))
+        pass(AccountAccess.CONFIRM_EVERY_MS)
+        repeat(5) { call() }
+        assertEquals(1, requests.count { it.endsWith("/pull") })
+        pass(AccountAccess.ASK_AGAIN_MS)
+        call()
+        assertEquals(2, requests.count { it.endsWith("/pull") })
+    }
+
+    @Test
+    fun anInactiveOrganizationPausesUntilItIsActiveAgain() {
+        for ((pull, mail) in listOf(inactive to null, null to inactive, inactive to settings, inactive to inactive, inactive to Answer(401, ""))) {
+            state.value = AccessState(now)
+            answer(inactive, pull, mail)
+            call()
+            assertEquals(PauseReason.ORG_INACTIVE, state.value.pause)
+        }
+        // Later one route calls the phone removed: still nothing is deleted.
+        answer(null, revoked, inactive)
+        runBlocking { access.recheck() }
+        assertEquals(PauseReason.REVOKED, state.value.pause)
+        assertEquals(emptyList<String?>(), ended)
+
+        answer(null, inactive, inactive)
+        runBlocking { access.recheck() }
+        assertEquals(PauseReason.ORG_INACTIVE, state.value.pause)
+        answer(null, pulled, null)
+        runBlocking { access.recheck() }
+        assertTrue("one route is not enough to open it", access.isPaused)
+        answer(null, pulled, settings)
+        runBlocking { access.recheck() }
+        assertFalse(access.isPaused)
+        assertEquals(emptyList<String?>(), ended)
+    }
+
+    /** A confirmation nobody was paused for can bring the same news as any other answer. */
+    @Test
+    fun aDueConfirmationIsJudgedLikeARecheck() {
+        for ((news, reason) in listOf(expired to PauseReason.SIGN_IN, inactive to PauseReason.ORG_INACTIVE, revoked to PauseReason.REVOKED)) {
+            hidden = 0
+            state.value = AccessState(now)
+            pass(AccountAccess.CONFIRM_EVERY_MS)
+            answer(Answer(200, "{}"), pulled, news)
+            call()
+            assertEquals(reason, state.value.pause)
+            assertEquals(1, hidden)
+        }
+        assertEquals(emptyList<String?>(), ended)
     }
 
     /** A code of its own is an answer about the request, such as encryption setup being owed. */
@@ -147,20 +282,20 @@ class AccountAccessTest {
             call()
         }
 
-        assertEquals(AccessState(), state.value)
+        assertEquals(AccessState(now), state.value)
     }
 
     @Test
     fun revocationIsActedOnOnlyWhenTwoEndpointsAgree() {
         for ((pull, mail) in listOf(revoked to null, null to revoked, revoked to settings, pulled to revoked, revoked to Answer(401, ""))) {
-            state.value = AccessState()
+            state.value = AccessState(now)
             answer(revoked, pull, mail)
             call()
             assertEquals(PauseReason.REVOKED, state.value.pause)
         }
         assertEquals("one endpoint is not enough", emptyList<String?>(), ended)
 
-        state.value = AccessState()
+        state.value = AccessState(now)
         answer(revoked, revoked, revoked)
         call()
 
@@ -194,9 +329,9 @@ class AccountAccessTest {
         call()
         assertEquals(emptyList<String?>(), ended)
 
-        state.value = AccessState()
+        state.value = AccessState(now)
         call(device = "device-0")
-        assertEquals("an earlier device's answer", AccessState(), state.value)
+        assertEquals("an earlier device's answer", AccessState(now), state.value)
     }
 
     @Test
@@ -226,7 +361,7 @@ class AccountAccessTest {
             Triple(Answer(200, "{}"), Answer(200, "{}"), false),
             Triple(oldServer, oldServer, false),
         )) {
-            state.value = AccessState(1L, PauseReason.OUTAGE)
+            state.value = AccessState(pause = PauseReason.OUTAGE)
             answer(null, pull, mail)
             access.recheck()
             assertEquals("${pull?.body} ${mail?.body}", !resumes, access.isPaused)

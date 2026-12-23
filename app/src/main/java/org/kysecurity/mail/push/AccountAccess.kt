@@ -26,22 +26,39 @@ import org.kysecurity.mail.pairingAuthHeaders
 
 /** Why access is paused. None of these deletes anything. */
 enum class PauseReason {
-    /** No usable answer from the server for [AccountAccess.OUTAGE_LIMIT_MS]. */
+    /** The hosted server has not confirmed this device for [AccountAccess.OUTAGE_LIMIT_MS]. */
     OUTAGE,
 
     /** The server says this device's sign-in has expired. */
     SIGN_IN,
 
+    /** The server says the account's organization is not active. It may be again. */
+    ORG_INACTIVE,
+
     /** One endpoint says this device was removed. Not acted on until a second one agrees. */
     REVOKED,
 }
 
-/** [failingSinceEpochMs] is the first unusable answer since the last good one. */
-data class AccessState(val failingSinceEpochMs: Long? = null, val pause: PauseReason? = null)
+/** [confirmed] is when the server last confirmed this device, or when the count began. [seenWallMs]
+ *  is the latest wall clock seen: after a restart, an earlier one was set back. */
+data class AccessState(val confirmed: PhoneTime? = null, val seenWallMs: Long = 0L, val pause: PauseReason? = null) {
+    constructor(confirmedNow: PhoneTime) : this(confirmedNow, confirmedNow.wallMs)
+
+    /** Until the phone restarts, setting its clock changes nothing. After that only the wall clock
+     *  is left. Without a boot count on either side nothing can be said: false. */
+    internal fun confirmedWithin(limitMs: Long, now: PhoneTime): Boolean {
+        val then = confirmed ?: return false
+        return when {
+            now.boot == then.boot -> now.elapsedMs - then.elapsedMs in 0 until limitMs
+            now.boot < 0 || then.boot < 0 -> false
+            else -> now.wallMs >= seenWallMs && now.wallMs - then.wallMs in 0 until limitMs
+        }
+    }
+}
 
 /** What one answer says about this device's access. */
 internal enum class ServerAnswer {
-    VALID, EXPIRED, REVOKED,
+    VALID, EXPIRED, ORG_INACTIVE, REVOKED,
 
     /** A plain refusal, an outage or an unreadable page: nothing is known. */
     UNCLEAR,
@@ -60,7 +77,10 @@ private class AccessPausedException : IOException("Access to this account is pau
  *  Installed as an interceptor on every client that carries the device credential, so no screen or
  *  worker judges a status code alone. Pausing hides mail, contacts and notifications and stops
  *  requests; it keeps everything. Data is deleted from here in exactly one case: two different
- *  endpoints, both asked afresh, answer that the device was revoked. */
+ *  endpoints, both asked afresh, answer that the device was revoked.
+ *
+ *  A hosted account also needs the server's confirmation once in [OUTAGE_LIMIT_MS]. That is
+ *  counted on the phone's own clocks whenever [isPaused] is read, so it needs no request to fail. */
 class AccountAccess internal constructor(
     val state: StateFlow<AccessState>,
     private val save: (AccessState) -> Unit,
@@ -72,13 +92,42 @@ class AccountAccess internal constructor(
     private val endAccount: suspend (PairingData) -> Unit,
     /** Hides what is already on screen or posted. */
     private val onPaused: () -> Unit,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> PhoneTime,
+    /** Whether the data on this phone belongs to a hosted account. Self-hosted mail stays open
+     *  however long its server is away. */
+    private val hosted: () -> Boolean,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : Interceptor {
     private val writes = Any()
     private val rechecks = Mutex()
 
-    val isPaused: Boolean get() = state.value.pause != null
+    /** When [recheck] last asked, on [PhoneTime.elapsedMs]. */
+    @Volatile
+    private var askedAtMs: Long? = null
+
+    /** Whether nothing of the account may be shown now. Reading it is what ends an overdue
+     *  confirmation, so ask this and not [state] before showing anything. */
+    val isPaused: Boolean
+        get() {
+            if (state.value.pause != null) return true
+            if (!hosted()) return false
+            val now = clock()
+            synchronized(writes) {
+                val current = state.value
+                if (current.pause != null) return true
+                val next = when {
+                    current.confirmed == null -> AccessState(now)
+                    !current.confirmedWithin(OUTAGE_LIMIT_MS, now) -> current.copy(pause = PauseReason.OUTAGE)
+                    now.wallMs - current.seenWallMs >= CONFIRM_EVERY_MS -> current.copy(seenWallMs = now.wallMs)
+                    else -> return false
+                }
+                save(next)
+                if (next.pause == null) return false
+            }
+            onPaused()
+            recheckAsync()
+            return true
+        }
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -97,28 +146,38 @@ class AccountAccess internal constructor(
 
     /** An answer for a pairing that has since been replaced says nothing about this one. */
     private fun note(device: String, answer: ServerAnswer) {
-        if (answer == ServerAnswer.NEUTRAL || device != deviceId()) return
-        val paused = synchronized(writes) {
-            val current = state.value
-            // Only a recheck ends a pause: this answer may be older than the one that caused it.
-            if (current.pause != null) return
-            val next = when (answer) {
-                ServerAnswer.VALID -> AccessState()
-                ServerAnswer.EXPIRED -> current.copy(pause = PauseReason.SIGN_IN)
-                ServerAnswer.REVOKED -> current.copy(pause = PauseReason.REVOKED)
-                else -> current.afterFailure(clock())
-            }
-            if (next != current) save(next)
-            next.pause != null
-        }
-        if (paused) {
-            onPaused()
-            recheckAsync()
+        if (device != deviceId()) return
+        when (answer) {
+            ServerAnswer.EXPIRED -> pause(PauseReason.SIGN_IN)
+            ServerAnswer.ORG_INACTIVE -> pause(PauseReason.ORG_INACTIVE)
+            ServerAnswer.REVOKED -> pause(PauseReason.REVOKED)
+            // Only a hint: any proxy can say 200. The confirmation is a probe with a known body.
+            ServerAnswer.VALID -> if (confirmationDue()) recheckAsync()
+            // An open screen may have outlived the limit meanwhile.
+            ServerAnswer.UNCLEAR -> isPaused
+            ServerAnswer.NEUTRAL -> Unit
         }
     }
 
+    /** Only a recheck ends or changes a pause: this answer may be older than the one behind it. */
+    private fun pause(reason: PauseReason) {
+        synchronized(writes) {
+            if (state.value.pause != null) return
+            save(state.value.copy(pause = reason))
+        }
+        onPaused()
+        recheckAsync()
+    }
+
+    private fun confirmationDue(afterMs: Long = CONFIRM_EVERY_MS): Boolean {
+        if (!hosted()) return false
+        val now = clock()
+        val lastAsked = askedAtMs
+        return !state.value.confirmedWithin(afterMs, now) &&
+            (lastAsked == null || now.elapsedMs - lastAsked >= ASK_AGAIN_MS)
+    }
+
     fun recheckAsync() {
-        if (!isPaused) return
         scope.launch {
             try {
                 recheck()
@@ -130,28 +189,38 @@ class AccountAccess internal constructor(
         }
     }
 
-    /** Asks two different endpoints, then resumes, stays paused, or ends a revoked account. */
-    suspend fun recheck(): Unit = rechecks.withLock {
-        if (!isPaused) return
+    /** While paused, or when a hosted account's confirmation is due: asks two different endpoints,
+     *  then confirms, pauses, or ends a revoked account. */
+    suspend fun recheck(confirmAfterMs: Long = CONFIRM_EVERY_MS): Unit = rechecks.withLock {
+        if (!isPaused && !confirmationDue(confirmAfterMs)) return
         val asked = credentials()?.takeIf { it.hasCredential() } ?: return
+        val askedAt = clock()
+        askedAtMs = askedAt.elapsedMs
         val answers = PROBES.map { probe(asked, it) }
         // The device was paired again, or locked, while the answers were on their way.
         val now = credentials() ?: return
         if (now.deviceId != asked.deviceId || now.deviceSecret != asked.deviceSecret) return
+        val pause = state.value.pause
         when {
             answers.all { it == ServerAnswer.REVOKED } -> endAccount(asked)
-            ServerAnswer.REVOKED in answers -> update(AccessState(pause = PauseReason.REVOKED))
-            ServerAnswer.EXPIRED in answers -> update(AccessState(pause = PauseReason.SIGN_IN))
-            // An older server refuses paired devices on the settings route, so one good answer ends
-            // an outage. Lifting a reported expiry or revocation takes a clear answer from both.
+            ServerAnswer.REVOKED in answers -> keepPaused(PauseReason.REVOKED)
+            ServerAnswer.EXPIRED in answers -> keepPaused(PauseReason.SIGN_IN)
+            ServerAnswer.ORG_INACTIVE in answers -> keepPaused(PauseReason.ORG_INACTIVE)
+            // An older server refuses paired devices on the settings route, so one good answer is
+            // enough here. Lifting a pause the server reported takes a clear answer from both.
             ServerAnswer.VALID in answers &&
-                (state.value.pause == PauseReason.OUTAGE || ServerAnswer.UNCLEAR !in answers) -> update(AccessState())
+                (pause == null || pause == PauseReason.OUTAGE || ServerAnswer.UNCLEAR !in answers) ->
+                synchronized(writes) { save(AccessState(askedAt)) }
             else -> Unit
         }
     }
 
-    private fun update(next: AccessState) = synchronized(writes) {
-        if (next != state.value) save(next)
+    /** Saves even an unchanged reason, so a pause the disk refused earlier is written now. */
+    private fun keepPaused(reason: PauseReason) {
+        val opened = synchronized(writes) {
+            state.value.also { save(it.copy(pause = reason)) }.pause == null
+        }
+        if (opened) onPaused()
     }
 
     private suspend fun probe(pairing: PairingData, probe: Probe): ServerAnswer = withContext(Dispatchers.IO) {
@@ -178,6 +247,15 @@ class AccountAccess internal constructor(
     companion object {
         const val OUTAGE_LIMIT_MS = 24 * 60 * 60 * 1000L
 
+        /** How often a hosted account is confirmed, and its clock written, while in use. */
+        internal const val CONFIRM_EVERY_MS = 5 * 60 * 1000L
+
+        /** The same for a phone that lies unused: often enough that it opens unlocked. */
+        internal const val CONFIRM_IDLE_MS = 60 * 60 * 1000L
+
+        /** The least time between two unasked-for confirmations, so a failing one is no burden. */
+        internal const val ASK_AGAIN_MS = 60 * 1000L
+
         /** Two routes with their own handlers and access checks; both only read. */
         private val PROBES = listOf(
             Probe("/api/notifications/native/pull") {
@@ -194,16 +272,9 @@ class AccountAccess internal constructor(
                 ("/api/notifications/native/" in path && !path.endsWith("/pull"))
         }
 
-        internal fun AccessState.afterFailure(now: Long): AccessState {
-            // A clock set back would otherwise stretch the limit; one set forward pauses early,
-            // which the next answer undoes.
-            val since = failingSinceEpochMs?.takeIf { it <= now } ?: now
-            return AccessState(since, PauseReason.OUTAGE.takeIf { now - since >= OUTAGE_LIMIT_MS })
-        }
-
         internal fun answerOf(response: Response): ServerAnswer = when (response.code) {
             in 200..299 -> if (response.isWebPage()) ServerAnswer.UNCLEAR else ServerAnswer.VALID
-            // Only these two codes speak about access. Any other 401 may be a proxy, a fault or a
+            // Only these codes speak about access. Any other 401 may be a proxy, a fault or a
             // route's own rule, and is no reason to believe the device was removed.
             401 -> when (response.errorCode()) {
                 "device_revoked" -> ServerAnswer.REVOKED
@@ -211,7 +282,11 @@ class AccountAccess internal constructor(
                 else -> ServerAnswer.UNCLEAR
             }
             // With a code of its own it is an answer about the request (encryption setup owed).
-            403 -> if (response.errorCode() != null) ServerAnswer.NEUTRAL else ServerAnswer.UNCLEAR
+            403 -> when (response.errorCode()) {
+                null -> ServerAnswer.UNCLEAR
+                "org_not_active" -> ServerAnswer.ORG_INACTIVE
+                else -> ServerAnswer.NEUTRAL
+            }
             408, 429, in 300..399, in 500..599 -> ServerAnswer.UNCLEAR
             else -> ServerAnswer.NEUTRAL
         }

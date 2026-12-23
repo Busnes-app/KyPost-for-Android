@@ -112,17 +112,19 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
      *  notification altogether. */
     fun show(context: Context, payload: PushPayload) {
         val access = PushRuntime.graph(context).access
-        if (access.isPaused) {
-            // Mail is hidden while paused. A push is also the moment the server is likely back.
+        val paused = access.isPaused
+        if (paused) {
+            // A push is also the moment the server is likely back.
             access.recheckAsync()
-            return
+            // An overdue confirmation is made up by opening the app, so say that much and no more.
+            if (access.state.value.pause.let { it != null && it != PauseReason.OUTAGE }) return
         }
         ensureChannel(context)
         if (!notificationsAllowed(context)) return
 
         // The redacted form as the WHOLE notification: the framework's setPublicVersion swap keys
         // off the keyguard, and neither reason below is the keyguard. See [contentSuppressed].
-        if (contentSuppressed(context)) {
+        if (paused || contentSuppressed(context)) {
             postNotification(
                 context,
                 uniqueNotificationId("mail-${payload.messageId}"),

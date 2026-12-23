@@ -28,7 +28,7 @@ class PullWorker(
         }
 
         val graph = PushRuntime.graph(applicationContext)
-        graph.access.recheck()
+        graph.access.recheck(AccountAccess.CONFIRM_IDLE_MS)
         if (graph.access.isPaused) return Result.success()
         return when (graph.pullCoordinator.pullOnce()) {
             // Transient server/network failure — let WorkManager back off exponentially.

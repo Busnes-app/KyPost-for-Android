@@ -5,6 +5,8 @@ import org.kysecurity.mail.SingletonGraph
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.kysecurity.mail.contacts.isHostedMail
 
 class PushGraph(context: Context) {
     private val appContext = context.applicationContext
@@ -32,6 +34,12 @@ class PushGraph(context: Context) {
         deviceId = { securePairingStore.pairing.value?.deviceId },
         calls = { pinnedOrFallbackCallFactory },
         endAccount = ::endRevokedAccount,
+        clock = { PhoneTime.now(appContext) },
+        // A reconnect keeps the mail without a pairing, and with it the count.
+        hosted = {
+            val server = securePairingStore.pairing.value?.serverUrl ?: securePairingStore.reconnectExpectation()?.serverUrl
+            server?.toHttpUrlOrNull()?.isHostedMail() == true
+        },
         onPaused = {
             // The unlocked key and the posted mail; both come back with access.
             org.kysecurity.mail.pgp.EnrollmentSession.clear()

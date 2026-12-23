@@ -160,6 +160,10 @@ class PushPairingActivity : LockedActivity() {
                     }
                 }
                 launch {
+                    // A pause that starts or ends while this screen is open hides or shows its mail.
+                    PushRuntime.graph(this@PushPairingActivity).access.state.collect { render(viewModel.uiState.value) }
+                }
+                launch {
                     ReviewExchangeState.inFlight.collect {
                         render(viewModel.uiState.value)
                     }

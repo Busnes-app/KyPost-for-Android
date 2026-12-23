@@ -2,6 +2,8 @@ package org.kysecurity.mail.security
 
 import android.app.Activity
 import android.view.View
+import android.widget.ListView
+import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,8 +19,14 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.ComposeActivity
+import org.kysecurity.mail.R
+import org.kysecurity.mail.afterSplash
 import org.kysecurity.mail.push.AccessState
+import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PauseReason
+import org.kysecurity.mail.push.PhoneTime
+import org.kysecurity.mail.push.PushPairingActivity
+import org.kysecurity.mail.push.PushPayload
 import org.kysecurity.mail.push.PushRuntime
 
 /** Pausing hides a screen without ending it, and shows it again as it was. */
@@ -34,7 +42,74 @@ class PausedAccessTest {
     }
 
     @After
-    fun resume() = store.saveAccess(AccessState())
+    fun resume() = runBlocking {
+        store.saveAccess(AccessState())
+        store.clearPairing()
+        PushRuntime.graph(context).repository.clearStoredHistory()
+    }
+
+    /** No secret, so nothing is asked of the real server. */
+    private fun pairedWithTheHostedServer() = runBlocking {
+        store.savePairing(
+            PairingData(
+                subscriberId = "sub-1",
+                serverUrl = "https://mail.krotri.app",
+                registrationUrl = "https://mail.krotri.app/api/notifications/native/register",
+                pairingToken = "token",
+                deviceId = "device-1",
+                deviceSecret = null,
+                pairedAtEpochMs = 1L,
+            ),
+            gateEnabled = false,
+        )
+    }
+
+    @Test
+    fun aHostedAccountUnconfirmedForADayOpensLocked() {
+        pairedWithTheHostedServer()
+        val now = PhoneTime.now(context)
+        store.saveAccess(AccessState(now.copy(elapsedMs = now.elapsedMs - 25 * 60 * 60 * 1000L)))
+
+        ActivityScenario.launch(ComposeActivity::class.java).use {
+            waitFor { resumed() is PausedActivity }
+            onMain {
+                assertEquals(
+                    context.getString(R.string.access_paused_outage),
+                    resumed()!!.findViewById<TextView>(R.id.pausedMessage).text.toString(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun thePairingScreenHidesItsMailWhenAPauseBegins() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        pairedWithTheHostedServer()
+        runBlocking { PushRuntime.graph(context).repository.appendPayload(
+                PushPayload("m-1", "Jane", "Quarterly numbers", emptyList(), 1L),
+            ) }
+
+        ActivityScenario.launch(PushPairingActivity::class.java).afterSplash().use { scenario ->
+            fun subjectShown(): Boolean {
+                var shown = false
+                scenario.onActivity {
+                    val latest = it.findViewById<TextView>(R.id.pushPairingLatestSubject).text.contains("Quarterly numbers")
+                    val listed = it.findViewById<ListView>(R.id.pushPairingHistoryList).adapter.count > 0
+                    assertEquals("preview and list change together", latest, listed)
+                    shown = latest
+                }
+                return shown
+            }
+            waitFor { subjectShown() }
+            store.saveAccess(AccessState(pause = PauseReason.SIGN_IN))
+            waitFor { !subjectShown() }
+            store.saveAccess(AccessState())
+            waitFor { subjectShown() }
+        }
+    }
 
     @Test
     fun anOpenScreenIsCoveredThenShownAgain() {

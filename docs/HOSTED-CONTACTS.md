@@ -98,9 +98,10 @@ Use `org.kysecurity.mail.github.staging` and verify the signing certificate and 
 
 Use the Wave 3 lifecycle tests with 14-day idle expiry, a 30-day hard cap and 100-day
 revocation tombstones. A revocation that two endpoints confirm, or an unlink, wipes the key,
-credentials and local data. Every other refusal keeps them: an expired sign-in and an outage
-longer than 24 hours pause access until the person signs in again or the server answers, and an
-unclassified 401 is only a failed sync. Test setup tokens, legacy devices, mixed
+credentials and local data. Every other refusal keeps them. Access pauses for an expired sign-in
+until the person signs in again, for an inactive organization until it is active, and after 24
+hours without the server's confirmation until the server answers. An unclassified 401 is only a
+failed sync. Test setup tokens, legacy devices, mixed
 credentials, administrators, export-only identities, mismatched org and subject, expired
 and revoked devices and unclassified 401 responses. Exercise interrupted migration, retries,
 edits queued before first unlock, and demo isolation.
