@@ -6,6 +6,7 @@
 #   watch   background poller for the suite: re-enter the PIN whenever the keyguard is back
 # 1234 is the disposable emulator's PIN, set by ci.yml's `locksettings set-pin`; it guards nothing.
 set -u
+. "$(dirname "$0")/ci-adb.sh"
 PIN=1234
 
 keyguard() { adb shell dumpsys activity activities 2>/dev/null | grep -o "mKeyguardShowing=[a-z]*" | head -1; }

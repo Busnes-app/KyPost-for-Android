@@ -3,8 +3,11 @@ package org.kysecurity.mail
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import kotlin.concurrent.thread
 
 /** A token captured before a session boundary must read as expired from the moment the reset begins. */
 class SessionGenerationTest {
@@ -35,6 +38,24 @@ class SessionGenerationTest {
         ProcessState.advanceGeneration()
 
         assertFalse(ProcessState.isCurrent(token))
+    }
+
+    /** A teardown can't end the session between the check and what the check allowed. */
+    @Test
+    fun aSessionEndsOnlyAfterAStepThatItAllowed() {
+        val token = ProcessState.generation()
+        var ending: Thread? = null
+
+        val still = ProcessState.whileCurrent(token) {
+            ending = thread { ProcessState.advanceGeneration() }
+            while (ending!!.state != Thread.State.BLOCKED && ending!!.isAlive) Thread.sleep(1)
+            ProcessState.isCurrent(token)
+        }
+
+        assertEquals("the session ended during the step", true, still)
+        ending!!.join()
+        assertFalse(ProcessState.isCurrent(token))
+        assertNull(ProcessState.whileCurrent(token) { fail("the session is over") })
     }
 
     /** Holders run after the bump, so a callback racing the reset already sees its token expired. */

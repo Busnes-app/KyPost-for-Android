@@ -10,15 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** [EnrollmentKeyStore] behind the port, so the ceremony's cleanup rule is testable on the JVM. */
-internal object AndroidEnrollmentKeys : EnrollmentKeys {
-    override fun newKeyPair(): Boolean = EnrollmentKeyStore.newKeyPair()
-    override fun rawPublicKey(): ByteArray? = EnrollmentKeyStore.rawPublicKey()
-    override fun encodedPublicKey(): String? = EnrollmentKeyStore.encodedPublicKey()
-    override fun sharedSecret(epk: ByteArray): ByteArray? = EnrollmentKeyStore.sharedSecret(epk)
-    override fun deleteKeyPair(): Boolean = EnrollmentKeyStore.deleteKeyPair()
-}
-
 /** Identity from one bootstrap call. The fingerprint is hashed from the key bytes, not a field. */
 internal class AndroidIdentitySource(context: Context) : IdentitySource {
     private val appContext = context.applicationContext
