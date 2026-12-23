@@ -18,7 +18,15 @@ private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 /** [Failed] never means "everyone has a key" — a failed lookup is not `Success(emptyList())`. */
 sealed class RecipientKeyResult {
     /** A lower bound from contacts only — the send path also runs WKD/keyserver. Never promise. */
-    data class Success(val keyless: List<String>) : RecipientKeyResult()
+    data class Success(
+        val keyless: List<String>,
+        /** Have a key on a hosted server, which takes mail to them only encrypted to it. */
+        val mustEncrypt: List<String> = emptyList(),
+        /** On that server without a key this app can use, while it takes nothing readable for them. */
+        val refused: List<String> = emptyList(),
+        /** Asked about, but not in the answer. */
+        val unanswered: List<String> = emptyList(),
+    ) : RecipientKeyResult()
 
     data class Failed(val message: String) : RecipientKeyResult()
 }
@@ -34,10 +42,16 @@ private data class RecipientKeyStatusDto(
     val revoked: Boolean = false,
     val expired: Boolean = false,
     val tier: String = "",
+    /** On the server's own domains; its answer is final, not a lower bound. */
+    val hosted: Boolean = false,
 )
 
 @Serializable
-private data class RecipientCheckResponseDto(val results: List<RecipientKeyStatusDto> = emptyList())
+private data class RecipientCheckResponseDto(
+    val results: List<RecipientKeyStatusDto> = emptyList(),
+    /** The server refuses anything readable to a [RecipientKeyStatusDto.hosted] address. */
+    val encryptedOnly: Boolean = false,
+)
 
 /** Cheap contacts-only preflight; [RecipientResolveClient] returns actual key material. */
 class RecipientKeyClient(
@@ -70,6 +84,12 @@ class RecipientKeyClient(
         if (code != 200) return RecipientKeyResult.Failed("Recipient key check failed ($code)")
         val parsed = runCatching { json.decodeFromString<RecipientCheckResponseDto>(rawBody) }.getOrNull()
             ?: return RecipientKeyResult.Failed("Malformed recipient key response")
-        return RecipientKeyResult.Success(parsed.results.filter { !it.hasKey }.map { it.address })
+        val answered = parsed.results.map { it.address.trim().lowercase() }.toSet()
+        return RecipientKeyResult.Success(
+            keyless = parsed.results.filter { !it.hasKey }.map { it.address },
+            mustEncrypt = parsed.results.filter { it.hosted && it.hasKey }.map { it.address },
+            refused = parsed.results.filter { parsed.encryptedOnly && it.hosted && !it.hasKey }.map { it.address },
+            unanswered = addresses.filter { it.trim().lowercase() !in answered },
+        )
     }
 }

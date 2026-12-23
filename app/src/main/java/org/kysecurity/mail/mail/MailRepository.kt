@@ -628,6 +628,7 @@ private fun MailOutcome<*>.failureOrNull(): MailOutcome<Nothing>? = when (this) 
     is MailOutcome.BadRequest -> this
     is MailOutcome.CertificateMismatch -> this
     is MailOutcome.ClientSideNeeded -> this
+    is MailOutcome.EncryptionRequired -> this
     is MailOutcome.PickupFallbackNeeded -> this
     is MailOutcome.ActionRejected -> this
     is MailOutcome.ReplyThreadingRefused -> this

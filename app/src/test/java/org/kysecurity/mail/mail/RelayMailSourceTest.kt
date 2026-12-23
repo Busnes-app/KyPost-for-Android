@@ -844,6 +844,28 @@ class RelayMailSourceTest {
         assertTrue(outcome is MailOutcome.CertificateMismatch)
     }
 
+    /** A hosted server's rule. The plain route adds clientSideNeeded for older apps; the code wins. */
+    @Test
+    fun send409EncryptionRequired_winsOverClientSideNeeded() {
+        for ((noKey, clientSide) in listOf("""["b@example.com"]""" to "", "[]" to ""","clientSideNeeded":true""")) {
+            val body = """{"error":"Nothing was sent.","code":"encryption_required","recipients":["a@example.com","b@example.com"],"noKey":$noKey$clientSide}"""
+            val source = RelayMailSource(
+                pairingProvider = { testPairing() },
+                cursorProvider = FakeMailCursorProvider(),
+                callFactory = FakeCallFactory { request -> jsonResponse(request, body, code = 409) },
+            )
+
+            val outcome = source.sendMail(MailDraft(to = "a@example.com", subject = "s", body = "b"))
+
+            val expected = if (clientSide.isEmpty()) listOf("b@example.com") else emptyList()
+            assertEquals(
+                MailOutcome.EncryptionRequired(listOf("a@example.com", "b@example.com"), expected, "Nothing was sent."),
+                outcome,
+            )
+            assertTrue("nothing went out, so asking again is safe", outcome.refusedBeforeSending())
+        }
+    }
+
     @Test
     fun send409WithClientSideNeeded_mapsToClientSideNeeded() {
         val body = """{"error":"this account's PGP key is end-to-end protected, so the server cannot sign or encrypt on your behalf","clientSideNeeded":true}"""

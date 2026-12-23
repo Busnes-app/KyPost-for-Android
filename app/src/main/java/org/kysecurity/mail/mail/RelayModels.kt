@@ -288,6 +288,15 @@ data class RelayScheduledListDto(val scheduled: List<RelayScheduledSendDto> = em
 @Serializable
 data class RelayScheduledCancelDto(val ok: Boolean = false, val warning: String = "")
 
+/** The 409 body of a hosted server's rule: mail to its own addresses only encrypted. */
+@Serializable
+data class RelayEncryptionRequiredDto(
+    val error: String = "",
+    val code: String = "",
+    val recipients: List<String> = emptyList(),
+    val noKey: List<String> = emptyList(),
+)
+
 /** The 409 body /api/mail/send returns when recipients have no usable PGP key. Both PGP refusals
  *  are 409 and are told apart by which field is present, never by status or error prose — the
  *  prose is user-facing copy and may be reworded. */

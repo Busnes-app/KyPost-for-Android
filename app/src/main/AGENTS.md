@@ -610,17 +610,29 @@ Owns production Android app code and resources.
   which cannot see response headers.
 - Encrypted send: `MailDraft.sign`/`encrypt`/`allowPickupFallback` reach `/api/mail/send` through
   `toSendWireDto()`, deliberately *not* the shared `toWireDto()` — `/api/mail/draft` ignores them,
-  so the draft path stays flagless. `/api/mail/send` has **two** 409s, told apart by which JSON
+  so the draft path stays flagless. `/api/mail/send` has **three** 409s, told apart by which JSON
   field is present, never by status or error prose: `clientSideNeeded` (the account's key is
   client-custody; no re-send helps, hand off to webmail) and `keylessRecipients` (nothing was
   delivered; re-sending the *same* draft with `allowPickupFallback = true` is safe and cannot
-  duplicate). Only those two 409s and the 200 are JSON — every other status returns plain text, so
+  duplicate) and, before both, `code: encryption_required` (hosted rule, below). Only those 409s and the 200 are JSON — every other status returns plain text, so
   no decoder runs over it. The recipient preflight is `POST /api/pgp/recipients/check`; it reads
   contacts only, so `hasKey: false` is a lower bound and must never be worded as a promise.
   (`/resolve` still 409s for every non-client-custody account, so it remains wrong for *this* path —
   but it is no longer wrong for the app as a whole; see the client-side send bullet below.) The pickup fallback
   stores the message's plaintext on the server for seven days, which is why its confirmation copy
   is fixed in `strings.xml` and is per-message — never a remembered preference.
+- **Hosted rule: mail to an address on the server goes out encrypted or not at all.** Hosted is
+  `requiresEncryptedBook()` on the pairing's host. `ComposePgpController.hostedCheck` asks `/check`
+  on every recipient change and again at Send, for exactly those recipients; `hostedSendStep`
+  (`pgp/HostedSendRule.kt`) is the whole rule. A key on the server (`hosted`, `hasKey`) turns Encrypt
+  on and locks it. No key there while the server says `encryptedOnly` means nothing can be sent to
+  them. Someone outside without a key is named, then gets the ordinary readable send; together with
+  someone who has a key the message is refused and offered to webmail, because this app can't put
+  both kinds of copies in one send yet. A failed lookup, or one that leaves someone out, stops the
+  send: it never means "no key". `MailOutcome.EncryptionRequired` is the server's own refusal
+  (409 `encryption_required`) on either route; `noKey` lists those without a key, and webmail can't
+  help with them. Never say why an address has none: the server doesn't either, since that would give
+  masked addresses away. Self-hosted servers are unchanged.
 - **Client-side encrypted send.** A client-custody account on an **enrolled** device encrypts and
   signs on the phone and posts ciphertext to `POST /api/mail/send-pgp`; it no longer falls back to
   webmail. `pgpComposeStateOf(hasIdentity, protection, deviceEnrolled, accountAddress)` is the whole

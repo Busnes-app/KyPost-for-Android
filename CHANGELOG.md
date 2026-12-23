@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- On hosted servers, Encrypt turns on by itself when a recipient has a key there, and stays on. An
+  address on the server without a key can't be sent to yet. Compose names anyone outside who gets a
+  readable copy before it is sent. A message to both kinds of people is kept and can be finished in
+  webmail. If the keys can't be checked, nothing is sent. Self-hosted servers are unchanged.
 - Security settings no longer sometimes starts behind the top bar.
 - Removed the empty strip under the top bar on Inbox, message, Contacts and most settings screens.
 - The Krotri Mail logo and the search arrow and icon are now visible on light themes.

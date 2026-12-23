@@ -29,6 +29,12 @@ sealed class MailOutcome<out T> {
     /** Relay 409 `clientSideNeeded` — the account's PGP key is client-held; this app has none. */
     data class ClientSideNeeded(val message: String) : MailOutcome<Nothing>()
 
+    /** Relay 409 `encryption_required`: a hosted server takes mail to [recipients] only encrypted to
+     *  their key, and kept copies only encrypted. Nothing was sent or saved. [noKey] are those of
+     *  them without a key, whom nobody on the server can write to. [message] is the server's own
+     *  wording for the route that was called. */
+    data class EncryptionRequired(val recipients: List<String>, val noKey: List<String>, val message: String) : MailOutcome<Nothing>()
+
     /** Relay 409 `keylessRecipients`. Nothing was delivered; re-sending with the opt-in is safe. */
     data class PickupFallbackNeeded(
         val keylessRecipients: List<String>,
@@ -76,6 +82,7 @@ fun MailOutcome<*>.userFacingMessage(): String? = when (this) {
     // renewed cert became a wiped mailbox.
     is MailOutcome.CertificateMismatch -> "This server's certificate has changed since pairing — if you expect this (e.g. you renewed your server's certificate), scan a fresh pairing code from your server's web page, or use \"Reconnect to server\" on the pairing screen. Both keep your downloaded mail, contacts and keys."
     is MailOutcome.ClientSideNeeded -> "This account's PGP key is end-to-end protected, so signing and encryption aren't available on mobile. Send without them, or use webmail."
+    is MailOutcome.EncryptionRequired -> message.ifBlank { "This must be encrypted on your device — nothing was sent or saved. Use webmail." }
     is MailOutcome.PickupFallbackNeeded ->
         "No PGP key on file for ${keylessRecipients.joinToString(", ")} — nothing was sent."
     // The relay's own words for why this one message could not be actioned; the caller already

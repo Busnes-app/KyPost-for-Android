@@ -1,5 +1,6 @@
 package org.kysecurity.mail
 
+import org.kysecurity.mail.pgp.HostedCheck
 import org.kysecurity.mail.pgp.PgpBootstrapClient
 import org.kysecurity.mail.pgp.PgpComposeState
 import org.kysecurity.mail.pgp.RecipientKeyClient
@@ -22,6 +23,8 @@ private fun testPairing(deviceId: String = "d", deviceSecret: String = "s") = Pa
     deviceSecret = deviceSecret,
     pairedAtEpochMs = 0L,
 )
+
+private const val HOSTED = "https://mail.krotri.app"
 
 class ComposePgpControllerTest {
 
@@ -308,12 +311,43 @@ class ComposePgpControllerTest {
         assertNull(controller.composeState(), "paired accounts must always fail closed when bootstrap fails")
     }
 
+    /** The four kinds of recipient a hosted server tells apart, with and without its rule. */
+    @Test
+    fun hostedCheck_sortsRecipientsByWhatTheyMayGet() = runBlocking {
+        fun body(encryptedOnly: Boolean) = """{"encryptedOnly":$encryptedOnly,"results":[
+            {"address":"key@krotri.example","hasKey":true,"hosted":true},
+            {"address":"none@krotri.example","hasKey":false,"hosted":true},
+            {"address":"out@far.example","hasKey":false}
+        ]}"""
+        val asked = listOf("key@krotri.example", "None@krotri.example", "out@far.example")
+
+        assertEquals(
+            HostedCheck.Known(listOf("key@krotri.example"), listOf("none@krotri.example"), listOf("out@far.example")),
+            controllerWith(recipientBody = body(true), serverUrl = HOSTED).hostedCheck(asked),
+        )
+        assertEquals(
+            HostedCheck.Known(listOf("key@krotri.example"), emptyList(), listOf("none@krotri.example", "out@far.example")),
+            controllerWith(recipientBody = body(false), serverUrl = HOSTED).hostedCheck(asked),
+        )
+        assertEquals(HostedCheck.NotHosted, controllerWith(recipientBody = body(true)).hostedCheck(asked))
+    }
+
+    /** Not an answer, so never "nobody has a key". */
+    @Test
+    fun hostedCheck_isUnknownWhenTheLookupFailsOrLeavesSomeoneOut() = runBlocking {
+        val failed = controllerWith(recipientStatus = 503, recipientBody = "later", serverUrl = HOSTED)
+        assertEquals(HostedCheck.Unknown, failed.hostedCheck(listOf("a@krotri.example")))
+        val partial = controllerWith(recipientBody = """{"results":[{"address":"a@krotri.example"}]}""", serverUrl = HOSTED)
+        assertEquals(HostedCheck.Unknown, partial.hostedCheck(listOf("a@krotri.example", "b@krotri.example")))
+    }
+
     private fun controllerWith(
         bootstrapBody: String = """{"hasIdentity":true,"protection":"server"}""",
         recipientBody: String = """{"results":[]}""",
         recipientStatus: Int = 200,
+        serverUrl: String = testPairing().serverUrl,
     ) = ComposePgpController(
-        pairingProvider = { testPairing() },
+        pairingProvider = { testPairing().copy(serverUrl = serverUrl) },
         bootstrapClient = PgpBootstrapClient(callFactory = FakeCallFactory { request -> response(request, bootstrapBody, 200) }),
         recipientKeyClient = RecipientKeyClient(
             callFactory = FakeCallFactory { request -> response(request, recipientBody, recipientStatus) },

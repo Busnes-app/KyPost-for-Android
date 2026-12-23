@@ -292,6 +292,14 @@
     <string name="compose_handoff_no_webmail">Couldn\'t work out this server\'s web address.</string>
     <string name="compose_handoff_no_handler">No app on this device can open webmail.</string>
     <!-- Client-custody send: no pickup-link fallback, which stores plaintext for 7 days. -->
+    <string name="compose_hosted_title">Not sent</string>
+    <string name="compose_hosted_no_key">%1$s can\'t get mail from here: there is no encryption key this app can use, or no such address.</string>
+    <string name="compose_hosted_mixed">No encryption key for %1$s. The others get this message encrypted, and this app can\'t send both kinds in one message. Continue in webmail, or write to them separately.</string>
+    <string name="compose_hosted_readable">Readable copy for %1$s: no encryption key is available, so the server can read it while delivering.</string>
+    <string name="compose_hosted_readable_stop">Not sent yet. See who gets a readable copy, then press Send again.</string>
+    <string name="compose_hosted_unknown">Couldn\'t check who can get encrypted mail. Nothing is sent until that works. Try again.</string>
+    <string name="compose_hosted_needs_webmail">Someone here gets only encrypted mail, and this app can\'t encrypt for your account. Nothing was sent. Continue in webmail.</string>
+    <string name="compose_hosted_nothing_sent">%1$s\n\nNothing was sent.</string>
     <string name="compose_pgp_no_key_title">No key for some recipients</string>
     <string name="compose_pgp_no_key_body">We don\'t have a usable PGP key for %1$s, so nothing was sent.\n\nOn this account your key never leaves your devices, so your server can\'t send them a link on your behalf. Add their key in Contacts, or continue in webmail.</string>
     <string name="compose_pgp_no_key_webmail">Continue in webmail</string>

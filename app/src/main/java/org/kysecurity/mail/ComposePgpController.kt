@@ -1,7 +1,9 @@
 package org.kysecurity.mail
 
 import android.content.Context
+import org.kysecurity.mail.contacts.requiresEncryptedBook
 import org.kysecurity.mail.pgp.EnrollmentVault
+import org.kysecurity.mail.pgp.HostedCheck
 import org.kysecurity.mail.pgp.PgpBootstrapClient
 import org.kysecurity.mail.pgp.PgpBootstrapResult
 import org.kysecurity.mail.pgp.PgpComposeState
@@ -12,6 +14,7 @@ import org.kysecurity.mail.pgp.pgpComposeStateOf
 import org.kysecurity.mail.pgp.probeEnrollment
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PushRuntime
+import org.kysecurity.mail.push.pairingUrl
 import org.kysecurity.mail.push.pinnedPairingCallFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -90,6 +93,23 @@ class ComposePgpController(
         return when (val result = bootstrapClient.fetch(pairing.serverUrl, deviceId, deviceSecret)) {
             is PgpBootstrapResult.Success -> result.takeIf { cacheIfCurrent(it, session) }
             is PgpBootstrapResult.Failed -> null
+        }
+    }
+
+    /** What the hosted server says about [addresses]; [HostedCheck.NotHosted] without any request. */
+    internal suspend fun hostedCheck(addresses: List<String>): HostedCheck {
+        val pairing = withContext(Dispatchers.IO) { pairingProvider() }
+        if (pairing == null || pairingUrl(pairing.serverUrl)?.requiresEncryptedBook() != true) return HostedCheck.NotHosted
+        val deviceId = pairing.deviceId
+        val deviceSecret = pairing.deviceSecret
+        if (deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return HostedCheck.Unknown
+        return when (val result = recipientKeyClient.check(pairing.serverUrl, deviceId, deviceSecret, addresses)) {
+            is RecipientKeyResult.Success -> if (result.unanswered.isNotEmpty()) {
+                HostedCheck.Unknown
+            } else {
+                HostedCheck.Known(result.mustEncrypt, result.refused, result.keyless - result.refused.toSet())
+            }
+            is RecipientKeyResult.Failed -> HostedCheck.Unknown
         }
     }
 

@@ -646,6 +646,12 @@ class RelayMailSource(
     private fun mutationOutcome(code: Int, rawBody: String): MailOutcome<Unit> =
         if (code == 200) MailOutcome.Success(Unit) else mapErrorCode(code, rawBody)
 
+    /** First of the 409s: the plain send route adds `clientSideNeeded` to it for older apps. */
+    private fun encryptionRequired(rawBody: String): MailOutcome.EncryptionRequired? =
+        runCatching { json.decodeFromString<RelayEncryptionRequiredDto>(rawBody) }.getOrNull()
+            ?.takeIf { it.code == "encryption_required" }
+            ?.let { MailOutcome.EncryptionRequired(it.recipients, it.noKey, it.error) }
+
     // 429 is deliberately absent here: it needs the Retry-After header, which this signature
     // can't see, so it is short-circuited in [execute] and [downloadAttachment] instead. The
     // encryption-setup 403 is short-circuited there too, so no route's own code mapping can hide it.
@@ -661,7 +667,7 @@ class RelayMailSource(
         // Two PGP refusals share this status. clientSideNeeded is checked first to match the
         // server's own precedence: a client-custody account cannot encrypt server-side at all, so
         // its keyless recipients are beside the point and a pickup dialog would be nonsense.
-        409 -> when {
+        409 -> encryptionRequired(rawBody) ?: when {
             rawBody.contains(CLIENT_SIDE_NEEDED_MARKER, ignoreCase = true) ->
                 MailOutcome.ClientSideNeeded(rawBody)
             rawBody.contains(REENROLLMENT_REQUIRED_MARKER, ignoreCase = true) ->
