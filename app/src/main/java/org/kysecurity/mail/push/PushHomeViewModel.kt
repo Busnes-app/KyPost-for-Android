@@ -334,30 +334,30 @@ internal object ApprovalWait : org.kysecurity.mail.ProcessScopedState {
         org.kysecurity.mail.ProcessState.register(this)
     }
 
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     @Synchronized
     fun start(ui: PendingApprovalUi, scope: CoroutineScope, wait: suspend () -> NativeRegistrationResult) {
         job?.cancel()
         card.value = ui
         result.value = null
-        lateinit var started: Job
         val mine = Any()
-        started = scope.launch(runningWait.asContextElement(mine), start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        token = mine
+        // ATOMIC: [wait] wipes the pending secret on its way out, so it has to run even when it is cancelled
+        // before its thread gets to it. It then ends at its first suspension, without asking the server.
+        job = scope.launch(runningWait.asContextElement(mine), start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             var outcome: NativeRegistrationResult? = null
             try {
                 outcome = wait()
             } finally {
-                finished(started, outcome)
+                finished(mine, outcome)
             }
         }
-        job = started
-        token = mine
-        started.start()
     }
 
     @Synchronized
-    private fun finished(which: Job, outcome: NativeRegistrationResult?) {
+    private fun finished(which: Any, outcome: NativeRegistrationResult?) {
         // A cancelled or superseded wait reports nothing.
-        if (job !== which) return
+        if (token !== which) return
         job = null
         token = null
         card.value = null
