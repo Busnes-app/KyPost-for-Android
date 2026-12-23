@@ -371,6 +371,12 @@ Owns production Android app code and resources.
   `PushRepository.clearPairing` runs inside `EnrollmentTurn.whileLeaving`: from its start until the
   pairing is gone no enrollment begins or writes, because the old pairing is still readable until then.
   A reconnect (`resetPairingCredential`) doesn't: it keeps the key, which stays that account's own.
+  **The order inside an unpair is fixed:** `markLeaving` first, in the pairing's own file and with the
+  kept contacts' owner in the same commit (the purge removes the cursor that proves it), also after a
+  reconnect, when only the data is left; then everything else; the pairing and the mark last, in one
+  commit. A step that fails leaves the mark, and `finishLeaving` does all of it again at the next start.
+  Announce every new step to `purgeStepObserverForTest`: `UnpairEveryStepTest` stops the unpair and
+  fails its writes at each announced step, then starts again and pairs another account.
   A lock after the record is durable still finishes the enrollment, with nothing held. The turn is
   checked again before and after the report to the server; a key removed while the report was on its way
   is reported as removed once more (`reportRemoval`), because the older report can arrive last. If the

@@ -135,7 +135,8 @@ class KyPostUnifiedPushService : PushService() {
             is IncomingPush.Mfa ->
                 PushNotificationDispatcher.showMfaChallenge(applicationContext, incoming.payload)
             is IncomingPush.Mail -> {
-                serviceScope.launch { graph.repository.appendPayload(incoming.payload) }
+                val generation = org.kysecurity.mail.ProcessState.generation()
+                serviceScope.launch { graph.repository.appendPayload(incoming.payload, generation) }
                 PushNotificationDispatcher.show(applicationContext, incoming.payload)
             }
             null -> return
