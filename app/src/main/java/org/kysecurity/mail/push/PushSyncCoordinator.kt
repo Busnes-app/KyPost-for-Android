@@ -295,7 +295,7 @@ class PushSyncCoordinator(
             tlsPin = pending.tlsPin?.copy(relayIdentityKey = approved.relayIdentityKey),
         )
         // The server took this phone in when the person approved it, a poll earlier. A push from that time is
-        // told apart only by the account it names.
+        // told apart only by the device ID it names.
         withContext(NonCancellable) {
             whileReplacing(isReplacement) {
                 finishPairing(pending.pairing, success, pending.credential, credentialState, isReplacement, replaced)

@@ -20,8 +20,8 @@ internal object PushReceiver {
             return
         }
         val values = data()
-        if (!graph.repository.isForPairedAccount(values)) {
-            android.util.Log.w(TAG, "Dropping push: it names another account")
+        if (!graph.repository.isForThisPairing(values)) {
+            android.util.Log.w(TAG, "Dropping push: it names another pairing")
             return
         }
         // Any delivery proves the transport is alive, which is what the pull heartbeat waits on.
