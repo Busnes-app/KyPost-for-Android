@@ -51,8 +51,8 @@ internal const val UNIFIED_PUSH_TRANSPORT = "unifiedpush"
  *  dropped and the route still cut, but no account has to wait for that. */
 internal const val ONLY_QUEUED = "-queued"
 
-/** In a push's data: the subscriber ID of the account it is for. See [PushRepository.isForPairedAccount]. */
-internal const val SUBSCRIBER_FIELD = "subscriberId"
+/** In a push's data: the device ID this phone got with the pairing it is for. See [PushRepository.isForThisPairing]. */
+internal const val DEVICE_FIELD = "deviceId"
 
 internal fun onlyQueued(routes: Set<String>): Set<String> = routes.mapTo(mutableSetOf()) { it + ONLY_QUEUED }
 

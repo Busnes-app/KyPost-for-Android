@@ -40,7 +40,7 @@ class OldAccountPushTest {
     // Nothing listens there: no server is ever told.
     private fun pairing(sub: String) = PairingData(
         subscriberId = sub, serverUrl = "https://127.0.0.1:1", registrationUrl = "https://127.0.0.1:1/register",
-        pairingToken = "token", deviceId = "device", deviceSecret = "secret", pairedAtEpochMs = 1L,
+        pairingToken = "token", deviceId = "device-$sub", deviceSecret = "secret", pairedAtEpochMs = 1L,
     )
 
     @Before
@@ -207,26 +207,34 @@ class OldAccountPushTest {
 
     /** The old account is gone without a trace, and Google still holds a push of it. */
     @Test
-    fun aPushThatNamesAnotherAccountLeavesNothing(): Unit = runBlocking {
+    fun aPushThatNamesAnotherPairingLeavesNothing(): Unit = runBlocking {
         firebaseReachable = true
         unpair(serverRemovedIt = true)
         repo.savePairing(pairing("new"))
         assertTrue(repo.acceptsPushes(CHANNEL_TRANSPORT))
         val challenge = mapOf("type" to "mfa_challenge", "challengeId" to "challenge-of-the-old-account")
         for (push in listOf(oldPush, challenge)) {
-            anOldPushArrivesByFirebase(push + ("subscriberId" to "old"))
+            anOldPushArrivesByFirebase(push + ("deviceId" to "device-old"))
             assertFalse("$push", shown())
             assertNull("a push of the old account counts", repo.state.first().lastPushReceivedAtEpochMs)
             assertFalse(PushRuntime.graph(context).mfaChallengeTracker.isPending("challenge-of-the-old-account"))
         }
-        anOldPushArrivesByFirebase(oldPush + ("subscriberId" to "new"))
+        // Also while the same account is registered again.
+        PushRuntime.graph(context).syncCoordinator.whileReplacing(false) {
+            anOldPushArrivesByFirebase(oldPush + ("deviceId" to "device-new"))
+        }
         assertTrue("the paired account's own push", shown())
     }
 
-    /** An older or self-hosted server names no account. */
+    /** An older server names no device, and a pairing made with a very old one doesn't know its own ID. */
     @Test
-    fun aPushThatNamesNoAccountIsShown(): Unit = runBlocking {
-        anOldPushArrivesByFirebase(oldPush + ("subscriberId" to ""))
+    fun aPushThatCannotBeToldApartIsShown(): Unit = runBlocking {
+        anOldPushArrivesByFirebase(oldPush + ("deviceId" to ""))
+        assertTrue(shown())
+        clean()
+        ChannelTeardown.forTest = { true }
+        repo.savePairing(pairing("old").copy(deviceId = null))
+        anOldPushArrivesByFirebase(oldPush + ("deviceId" to "device-new"))
         assertTrue(shown())
     }
 

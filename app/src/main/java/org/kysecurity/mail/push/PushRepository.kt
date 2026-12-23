@@ -470,11 +470,15 @@ class PushRepository(
     fun acceptsPushes(route: String): Boolean = isPairedNow() && securePairingStore.unfinishedLeaving() == null &&
         org.kysecurity.mail.security.SecurityWipe.transportsOwed(context).none { it.removeSuffix(ONLY_QUEUED) == route }
 
-    /** Whether the account a push says it is for is the paired one. A server that is older names none, and
-     *  its pushes are taken as before. Nor does a UnifiedPush message name one: it is encrypted to the keys of
-     *  its own registration, so one for an account that is gone can't be read anyway. */
-    fun isForPairedAccount(data: Map<String, String>): Boolean =
-        data[SUBSCRIBER_FIELD].let { it.isNullOrBlank() || it == securePairingStore.storedAccount()?.subscriberId }
+    /** Whether the pairing a push says it is for is the one this phone has. The server gives every account it is
+     *  paired with an ID of its own, and the app never takes one along to another. A server that is older names
+     *  none, and its pushes are taken as before. Nor does a UnifiedPush message name one: it is encrypted to the
+     *  keys of its own registration, so one for an account that is gone can't be read anyway. */
+    fun isForThisPairing(data: Map<String, String>): Boolean {
+        val named = data[DEVICE_FIELD]?.takeIf { it.isNotBlank() } ?: return true
+        val ours = securePairingStore.pairing.value?.deviceId?.takeIf { it.isNotBlank() } ?: return true
+        return named == ours
+    }
 
     /** Nothing may be destroyed before this. A wipe goes on without it: it has its own mark. */
     private suspend fun leavingRecorded(keepContacts: Boolean): Boolean {
