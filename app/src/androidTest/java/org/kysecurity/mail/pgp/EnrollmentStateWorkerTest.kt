@@ -270,11 +270,12 @@ class EnrollmentStateWorkerTest {
         }
         val begun = launch(Dispatchers.IO) { transport.beginSetup() }
         out.await()
-        assertTrue(RemovalReports.setupRunning())
+        val running = RemovalReports.setupRunning() // asserted below: a failure here would leave the request waiting
         begun.cancel()
         transport.endSetup()
         answer.complete(Unit)
         begun.join()
+        assertTrue("not begun before the request", running)
         assertFalse(RemovalReports.setupRunning())
     }
 
