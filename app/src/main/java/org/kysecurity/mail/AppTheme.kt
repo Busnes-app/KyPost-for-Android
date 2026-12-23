@@ -251,9 +251,10 @@ fun applyThemeToActivity(activity: Activity) {
         activity.supportActionBar?.title = styledTitle(activity.title?.toString().orEmpty(), readableOn(bgColor))
     }
 
-    // The overflow icon is outside the content tree and only exists after onCreateOptionsMenu.
+    // These icons are outside the content tree and only exist after onCreateOptionsMenu.
     activity.window.decorView.post {
         tintOverflowIcon(activity, readableOn(bgColor))
+        tintCollapseIcon(activity, readableOn(bgColor))
     }
 
     val root: View = activity.findViewById(android.R.id.content)
@@ -296,13 +297,13 @@ fun applyKyPostTopBar(activity: Activity, subtitle: CharSequence) {
                 gravity = Gravity.CENTER_VERTICAL
                 orientation = LinearLayout.HORIZONTAL
                 addView(ImageView(activity).apply {
-                    setImageResource(R.mipmap.ic_launcher_foreground)
+                    setImageResource(R.drawable.header_logo)
                     setBackgroundResource(R.drawable.rounded_image_clip)
                     clipToOutline = true
                     scaleType = ImageView.ScaleType.CENTER_INSIDE
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, LinearLayout.LayoutParams(dpToPx(52), dpToPx(52)).apply {
-                    // The adaptive-icon foreground pads its tile; this shows a 28dp tile flush left.
+                    // The logo pads its tile like a launcher icon; this shows the tile flush left.
                     marginStart = -dpToPx(12)
                     marginEnd = -dpToPx(12)
                 })
@@ -837,6 +838,17 @@ fun ibmPlexMonoFontFaceCss(context: Context): String {
         cachedMonoFontFaceCss = css
         return css
     }
+}
+
+/** The arrow that closes an open search; the theme's own is white. Set anew, because the bar has no
+ *  icon to tint until the search opens. */
+private fun tintCollapseIcon(activity: Activity, color: Int) {
+    val bar = activity.window.decorView
+        .findViewById<androidx.appcompat.widget.Toolbar>(androidx.appcompat.R.id.action_bar) ?: return
+    val arrow = android.util.TypedValue()
+    if (!bar.context.theme.resolveAttribute(androidx.appcompat.R.attr.homeAsUpIndicator, arrow, true)) return
+    bar.collapseIcon = androidx.appcompat.content.res.AppCompatResources.getDrawable(bar.context, arrow.resourceId)
+        ?.mutate()?.apply { setTint(color) }
 }
 
 private fun tintOverflowIcon(activity: Activity, color: Int) {
