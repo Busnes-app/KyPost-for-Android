@@ -80,10 +80,11 @@ internal class LastReportAnswer(private val now: () -> Long = SystemClock::elaps
         limitedUntil = now() + wait.coerceIn(0L, MAX_RETRY_AFTER_S) * 1_000L
     }
 
-    /** The seconds the server still wants no report from [device], or null. */
+    /** The seconds the server still doesn't want this very [report] again, or null. Another report is
+     *  never held back: it may correct what the server believes about this device. */
     @Synchronized
-    fun notBefore(device: Any): Long? =
-        (limitedUntil - now()).takeIf { device == this.device && it > 0L }?.let { (it + 999L) / 1_000L }
+    fun notBefore(device: Any, report: EnrollmentReport): Long? =
+        (limitedUntil - now()).takeIf { device == this.device && report == this.report && it > 0L }?.let { (it + 999L) / 1_000L }
 
     /** Whether this very [report] was answered a short while ago. */
     @Synchronized
@@ -140,7 +141,7 @@ internal suspend fun reportEnrollmentState(
 
     // The pinned factory, as every client carrying the device credential uses; the default is unpinned.
     val device = pairing.serverUrl to deviceId
-    lastReportAnswer.notBefore(device)?.let { return EnrollmentCallResult.RateLimited(it) }
+    lastReportAnswer.notBefore(device, report)?.let { return EnrollmentCallResult.RateLimited(it) }
     if (!evenIfAnswered && lastReportAnswer.isRecent(device, report)) return null
     val result = EnrollmentStateWorker.sendReport(context, report) {
         sendForTest?.invoke(report)

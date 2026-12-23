@@ -549,7 +549,8 @@ Owns production Android app code and resources.
   Only that note makes the settings row and a message no key here opens say that the mail keys
   changed; the message screen asks the server first (`accountKeysChanged`), other failures never do.
   `LastReportAnswer` keeps the last answer for 15 minutes (a failure for one), so opening message after
-  message asks once, and no report leaves before a 429's Retry-After has passed. In that state the
+  message asks once, and the same report isn't sent again before a 429's Retry-After has passed. A
+  different report is never held back, since it may correct the server. In that state the
   question before Remove says older mail may be lost for good and points to Set up again, which keeps
   the record until the new one is sealed.
   Hostile Location Protection destroys the envelope and is the mode in which none of this exists.
