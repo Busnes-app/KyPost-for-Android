@@ -297,7 +297,7 @@ class EnrollmentStateWorkerTest {
             withTimeout(20_000) { test(server, transport) }
         } finally {
             transport.endSetup()
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         }
     }
 
