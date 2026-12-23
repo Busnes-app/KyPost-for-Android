@@ -939,7 +939,13 @@ class InboxActivity : LockedActivity() {
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         if (redirectedToUnlock) return false
         val ink = readableOn(Color.parseColor(getStoredThemePalette(this).bg))
-        val searchView = SearchView(this).apply {
+        // The window theme is always dark; on a light palette its white search icon would vanish.
+        val iconTheme = if (ink == Color.BLACK) {
+            androidx.appcompat.R.style.ThemeOverlay_AppCompat_Light
+        } else {
+            androidx.appcompat.R.style.ThemeOverlay_AppCompat_Dark
+        }
+        val searchView = SearchView(androidx.appcompat.view.ContextThemeWrapper(this, iconTheme)).apply {
             imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             queryHint = getString(R.string.search_hint)
             // The query is mail content; keep it out of the system-managed state Bundle.

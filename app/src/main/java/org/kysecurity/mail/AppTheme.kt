@@ -251,9 +251,12 @@ fun applyThemeToActivity(activity: Activity) {
         activity.supportActionBar?.title = styledTitle(activity.title?.toString().orEmpty(), readableOn(bgColor))
     }
 
-    // The overflow icon is outside the content tree and only exists after onCreateOptionsMenu.
+    // These icons are outside the content tree and only exist after onCreateOptionsMenu.
     activity.window.decorView.post {
         tintOverflowIcon(activity, readableOn(bgColor))
+        // The arrow that closes an open search; the theme's own is white.
+        activity.window.decorView.findViewById<androidx.appcompat.widget.Toolbar>(androidx.appcompat.R.id.action_bar)
+            ?.collapseIcon?.mutate()?.setTint(readableOn(bgColor))
     }
 
     val root: View = activity.findViewById(android.R.id.content)
@@ -296,13 +299,13 @@ fun applyKyPostTopBar(activity: Activity, subtitle: CharSequence) {
                 gravity = Gravity.CENTER_VERTICAL
                 orientation = LinearLayout.HORIZONTAL
                 addView(ImageView(activity).apply {
-                    setImageResource(R.mipmap.ic_launcher_foreground)
+                    setImageResource(R.drawable.header_logo)
                     setBackgroundResource(R.drawable.rounded_image_clip)
                     clipToOutline = true
                     scaleType = ImageView.ScaleType.CENTER_INSIDE
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, LinearLayout.LayoutParams(dpToPx(52), dpToPx(52)).apply {
-                    // The adaptive-icon foreground pads its tile; this shows a 28dp tile flush left.
+                    // The logo pads its tile like a launcher icon; this shows the tile flush left.
                     marginStart = -dpToPx(12)
                     marginEnd = -dpToPx(12)
                 })
