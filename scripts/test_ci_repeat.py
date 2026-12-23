@@ -64,17 +64,33 @@ class DecisionTest(unittest.TestCase):
     def test_no_loss_is_not_repeated(self):
         self.assert_no("stayed connected", [START, *self.without_loss()])
 
-    def test_a_test_that_failed_before_the_loss_is_not_repeated(self):
-        lines = [START, *LOG_385[:LOST], FAILED, *LOG_385[LOST:]]
-        self.assert_no("a test had already failed: drafts", lines)
-        self.assert_no("a test had already failed: drafts", [START, *self.without_loss(), FAILED], evidence="lost")
+    def test_a_failed_test_is_not_repeated(self):
+        active = "12-23 12:25:34.900  4565  4637 E TestRunner: failed: signOnScreenNarrowAtTheLargestFont(org.kysecurity.mail.SignInFooterTest)"
+        for failed in (FAILED, active):
+            for at in (LOST, LOST + 1, len(LOG_385)):
+                with self.subTest(failed, at=at):
+                    self.assert_no("a test failed: ", [START, *LOG_385[:at], failed, *LOG_385[at:]])
+        self.assert_no("a test failed: drafts", [START, *self.without_loss(), FAILED], evidence="lost")
 
     def test_a_failed_test_that_only_the_result_file_has_is_not_repeated(self):
+        """Also when it is the test that ran when the connection was lost."""
         file = self.results / "TEST-385.xml"
+        text = file.read_text()
         passed = 'name="shareKeepsCcAndBcc" classname="org.kysecurity.mail.ComposeIntentParserTest" time="0.003" />'
-        self.assertIn(passed, file.read_text())
-        file.write_text(file.read_text().replace(passed, passed[:-2] + "><failure>expected</failure></testcase>"))
-        self.assert_no("a test failed: shareKeepsCcAndBcc", [START, *LOG_385])
+        cut_off = "<failure>Test failed with status -1</failure>"
+        incomplete = "Test run failed to complete. Expected 574 tests, received 14"
+        for old, new, name in (
+            (passed, passed[:-2] + "><failure>expected</failure></testcase>", "shareKeepsCcAndBcc"),
+            (passed, passed[:-2] + f">{cut_off}</testcase>", "shareKeepsCcAndBcc"),
+            (cut_off, "<failure>java.lang.AssertionError: no footer</failure>", "signOnScreenNarrowAtTheLargestFont"),
+            (cut_off, cut_off + "<failure>java.lang.AssertionError: no footer</failure>", "signOnScreenNarrowAtTheLargestFont"),
+            (cut_off, "<error>Test failed with status -1 at x</error>", "signOnScreenNarrowAtTheLargestFont"),
+            (incomplete, "Test instrumentation process crashed", "testRunFailed"),
+        ):
+            with self.subTest(new):
+                self.assertEqual(1, text.count(old))
+                file.write_text(text.replace(old, new))
+                self.assert_no("a test failed: " + name, [START, *LOG_385])
 
     def test_a_crash_of_the_app_is_not_repeated(self):
         for crash in CRASHES:
@@ -106,6 +122,7 @@ class DecisionTest(unittest.TestCase):
         self.assert_no("stayed connected", [START, PLAY_SERVICES])
         self.assert_no("stayed connected", [START, PLAY_SERVICES.replace("org.kysecurity.mail", "com.example")], step="gate")
         self.assert_no("stayed connected", [PLAY_SERVICES, START], step="gate")
+        self.assert_no("a test failed", [START, FAILED, PLAY_SERVICES], step="gate")
 
     def test_screenshots(self):
         stopped = [
@@ -114,7 +131,7 @@ class DecisionTest(unittest.TestCase):
         ]
         finished = "12-23 13:30:27.822 16537 16578 I TestRunner: run finished: 1 tests, 0 failed, 0 ignored"
         self.assertIn("connection terminated", self.decide([START, *stopped, finished, LOG_385[LOST]], step="screenshots"))
-        self.assert_no("already failed", [START, FAILED, LOG_385[LOST]], step="screenshots")
+        self.assert_no("a test failed", [START, FAILED, LOG_385[LOST]], step="screenshots")
         for crash in CRASHES:
             with self.subTest(crash):
                 self.assert_no("the app crashed", [START, crash, LOG_385[LOST]], step="screenshots")
@@ -216,7 +233,7 @@ fi
         self.set("log", "\n".join([*LOG_385[:LOST], FAILED, *LOG_385[LOST:]]))
         result = self.repeat("exit 7")
         self.assert_result(result, 7, 1, False)
-        self.assertIn("a test had already failed", result.stderr)
+        self.assertIn("a test failed", result.stderr)
 
     def test_a_second_loss_is_final(self):
         self.assert_result(self.repeat("exit 1", "exit 1"), 1, 2, True)

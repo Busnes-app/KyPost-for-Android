@@ -19,13 +19,17 @@ CRASH = re.compile(
 )
 # Somebody stopped the app on purpose. ci-screenshots.sh does; nothing does during a test run.
 STOPPED = re.compile(rf"Killing \d+:{APP}/\S+ \(adj [-\d]+\): stop {APP} due to|Crash of app {APP} running instrumentation")
+# What Gradle writes for a test that never reported a result, and for its run. A real failure has a stack trace.
+CUT_OFF = re.compile(r"Test failed with status -1")
+INCOMPLETE = re.compile(r"Test run failed to complete\. Expected \d+ tests, received \d+")
 
 
 class No(Exception):
     """Why the step is not repeated."""
 
 
-def failed_tests(results):
+def check_results(results, running):
+    """Allows only what a cut-off run leaves: [running] without a result, and the run as incomplete."""
     files = list(pathlib.Path(results).rglob("TEST-*.xml"))
     if not files:
         raise No("there is no result file, so it is unclear whether a test failed")
@@ -33,10 +37,13 @@ def failed_tests(results):
         cases = [case for file in files for case in ET.parse(file).iter("testcase")]
     except ET.ParseError as error:
         raise No(f"the result file cannot be read ({error})") from error
-    return {
-        f"{case.get('name')}({case.get('classname')})"
-        for case in cases if case.find("failure") is not None or case.find("error") is not None
-    }
+    cut_off = {running: CUT_OFF, "testRunFailed(android-test)": INCOMPLETE}
+    for case in cases:
+        name = f"{case.get('name')}({case.get('classname')})"
+        for problem in [*case.findall("failure"), *case.findall("error")]:
+            text = " ".join([problem.get("message") or "", problem.text or ""]).strip()
+            if name not in cut_off or not cut_off[name].fullmatch(text):
+                raise No(f"a test failed: {name}: {text[:200]}")
 
 
 def decide(step, mark, log, results, evidence=""):
@@ -45,6 +52,11 @@ def decide(step, mark, log, results, evidence=""):
     if start is None:
         raise No("the device log does not reach back to the start of the step")
     lines = lines[start:]
+    # Also after the loss: whether the loss made the test fail is not clear, so it counts.
+    for line in lines:
+        event = TEST.search(line)
+        if event and event[1] == "failed":
+            raise No("a test failed: " + event[2])
     if step == "gate" and any(PLAY_SERVICES.search(line) for line in lines):
         return "Play services restarted and took the app with it (#364)"
 
@@ -63,11 +75,9 @@ def decide(step, mark, log, results, evidence=""):
         if not event:
             continue
         what, name = event.groups()
-        # What the lost connection itself broke comes after it; the result file has the last word.
+        # The test that ran when the connection was lost is the one that was cut off.
         if lost_at is not None and i > lost_at and what != "run finished":
             continue
-        if what == "failed":
-            raise No("a test had already failed: " + name)
         if what == "run started":
             in_run = True
         elif what == "run finished":
@@ -81,9 +91,7 @@ def decide(step, mark, log, results, evidence=""):
         return reason
     if not in_run:
         raise No("the connection was not lost during a test run")
-    others = failed_tests(results) - {running, "testRunFailed(android-test)"}
-    if others:
-        raise No("a test failed: " + ", ".join(sorted(others)))
+    check_results(results, running)
     return reason
 
 
