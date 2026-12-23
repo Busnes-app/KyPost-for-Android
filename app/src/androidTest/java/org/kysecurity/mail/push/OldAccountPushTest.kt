@@ -1,6 +1,7 @@
 package org.kysecurity.mail.push
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -25,6 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.pgp.EnrollmentVault
 import org.kysecurity.mail.security.SecurityWipe
 import org.kysecurity.mail.security.WipeResult
@@ -32,6 +34,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.unifiedpush.android.connector.data.PushMessage
 import java.io.File
+import kotlin.concurrent.thread
 import kotlin.coroutines.CoroutineContext
 
 /** An account that was unpaired, erased or replaced while neither its server nor Firebase could be reached can
@@ -62,6 +65,7 @@ class OldAccountPushTest {
     @After
     fun clean(): Unit = runBlocking {
         ChannelTeardown.forTest = null
+        PushNotificationDispatcher.postingForTest = null
         repo.clearPairing(routesDealtWith = true)
         // After it: from here on this phone has never had an account.
         context.getSharedPreferences(WIPE_STATE, Context.MODE_PRIVATE).edit().clear().commit()
@@ -75,6 +79,8 @@ class OldAccountPushTest {
     /** On disk: this process would also remember what never got there. */
     private fun owedOnDisk(): Boolean = "\"transports_owed\"" in
         File(context.dataDir, "shared_prefs/$WIPE_STATE.xml").takeIf { it.exists() }?.readText().orEmpty()
+
+    private val challenge = mapOf("type" to "mfa_challenge", "challengeId" to "challenge-of-the-old-account")
 
     private val oldPush = mapOf("messageId" to "m1", "senderName" to "Old Sender", "emailSubject" to "Old subject")
 
@@ -247,7 +253,6 @@ class OldAccountPushTest {
         unpair(serverRemovedIt = true)
         repo.savePairing(pairing("new"))
         assertFalse(owedOnDisk())
-        val challenge = mapOf("type" to "mfa_challenge", "challengeId" to "challenge-of-the-old-account")
         for (push in listOf(oldPush, challenge)) {
             anOldPushArrivesByFirebase(push + ("deviceId" to "device-old"))
             assertFalse("$push", shown())
@@ -278,7 +283,9 @@ class OldAccountPushTest {
     @Test
     fun aPushThatIsBeingHandledDuringAnUnpairLeavesNothing(): Unit = runBlocking {
         firebaseReachable = true
-        val challenge = mapOf("type" to "mfa_challenge", "challengeId" to "challenge-of-the-old-account")
+        // What was posted for a moment only, other apps and Android's history may keep.
+        val posted = mutableListOf<String?>()
+        PushNotificationDispatcher.postingForTest = { posted += it.extras.getString(Notification.EXTRA_TITLE) }
         for (route in listOf(CHANNEL_TRANSPORT, UNIFIED_PUSH_TRANSPORT)) for (push in listOf(oldPush, challenge)) {
             repo.savePairing(pairing("old"))
             // It is found to be the paired account's; the unpair comes before its first write.
@@ -288,10 +295,37 @@ class OldAccountPushTest {
             assertEquals("the writes didn't wait", if (push == oldPush) 2 else 1, later.held.size)
             later.release()
             Thread.sleep(500)
+            assertEquals("$route $push", emptyList<String?>(), posted)
             assertFalse("$route $push", shown())
             assertNull("a push of the old account counts", repo.state.first().lastPushReceivedAtEpochMs)
             assertFalse(PushRuntime.graph(context).mfaChallengeTracker.isPending("challenge-of-the-old-account"))
             repo.clearPairing(routesDealtWith = true)
+        }
+    }
+
+    /** The unpair begins at the last moment: when it has been decided to show the push, and before it is. */
+    @Test
+    fun anUnpairThatBeginsAsAPushIsShownEndsTheSessionAfterwards(): Unit = runBlocking {
+        firebaseReachable = true
+        for (push in listOf(oldPush, challenge)) {
+            repo.savePairing(pairing("old"))
+            val session = ProcessState.generation()
+            var unpairing: Thread? = null
+            var endedFirst = false
+            PushNotificationDispatcher.postingForTest = {
+                unpairing = thread { runBlocking { unpair(serverRemovedIt = true) } }
+                val giveUp = System.currentTimeMillis() + 4_000 // an unpair gets there in well under a second
+                while (ProcessState.isCurrent(session) && System.currentTimeMillis() < giveUp) Thread.sleep(10)
+                endedFirst = !ProcessState.isCurrent(session)
+            }
+            anOldPushArrivesByFirebase(push + ("deviceId" to "device-old"))
+
+            checkNotNull(unpairing) { "nothing was posted, so this proves nothing" }.join()
+            assertFalse("posted for an account that is gone: $push", endedFirst)
+            assertFalse("the unpair didn't end the session", ProcessState.isCurrent(session))
+            Thread.sleep(500)
+            assertFalse("$push", shown())
+            assertFalse(PushRuntime.graph(context).mfaChallengeTracker.isPending("challenge-of-the-old-account"))
         }
     }
 
