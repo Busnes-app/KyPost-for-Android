@@ -100,7 +100,7 @@ class PgpKeyActivity : LockedActivity() {
         setContentView(R.layout.activity_pgp_key)
         setTitle(R.string.pgp_key_signing_title)
         applyThemeToActivity(this)
-        applyTopInsetWithHeader(this, findViewById(R.id.pgpKeyRoot))
+        applyTopInsetWithHeader(findViewById(R.id.pgpKeyRoot))
 
         qrImage = findViewById(R.id.pgpQrImage)
         qrExpiresText = findViewById(R.id.pgpQrExpiresText)

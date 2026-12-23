@@ -141,7 +141,7 @@ class SecuritySettingsActivity : LockedActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(16), dpToPx(12), dpToPx(16), dpToPx(20))
         }
-        applyTopInsetWithHeader(this, scrollView)
+        applyTopInsetWithHeader(scrollView)
 
         val lockCard = container.addSection(R.string.security_section_app_lock)
 

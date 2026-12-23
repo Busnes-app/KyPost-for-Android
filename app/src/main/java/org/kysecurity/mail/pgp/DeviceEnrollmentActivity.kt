@@ -193,7 +193,7 @@ class DeviceEnrollmentActivity : LockedActivity() {
         setContentView(R.layout.activity_device_enrollment)
         setTitle(R.string.enrollment_title)
         applyThemeToActivity(this)
-        applyTopInsetWithHeader(this, findViewById(R.id.deviceEnrollmentRoot))
+        applyTopInsetWithHeader(findViewById(R.id.deviceEnrollmentRoot))
 
         headline = findViewById(R.id.enrollmentHeadline)
         detail = findViewById(R.id.enrollmentDetail)

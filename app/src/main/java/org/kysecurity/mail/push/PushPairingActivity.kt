@@ -125,7 +125,7 @@ class PushPairingActivity : LockedActivity() {
         intent.data = null
 
         initViews()
-        applyTopInsetWithHeader(this, findViewById(R.id.pushPairingRoot), withActionBar = false)
+        applyTopInsetWithHeader(findViewById(R.id.pushPairingRoot))
         legalFooter = findViewById(R.id.legal_footer)
         bindLegalFooter(legalFooter)
         historyAdapter = PushHistoryAdapter(this)

@@ -72,7 +72,7 @@ class FoldersActivity : LockedActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20))
         }
-        applyTopInsetWithHeader(this, container)
+        applyTopInsetWithHeader(container)
 
         val newFolder = Button(this).apply {
             id = R.id.foldersNew

@@ -42,7 +42,7 @@ class SettingsActivity : LockedActivity() {
 
     override fun onCreateUnlocked(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_settings)
-        applyTopInsetWithHeader(this, findViewById(R.id.settingsContent), withActionBar = false)
+        applyTopInsetWithHeader(findViewById(R.id.settingsContent))
         bottomNav = findViewById(R.id.bottomNavigation)
         applyPrimaryNavigationInsets(this, bottomNav)
         setupPrimaryNavigation(this, bottomNav, R.id.nav_settings)

@@ -81,7 +81,7 @@ class ContactEditActivity : LockedActivity() {
         val formRoot = findViewById<View>(R.id.contactEditRoot)
         // Keeps this form out of the saved-state Bundle; with this cleared the subtree is skipped.
         formRoot.isSaveFromParentEnabled = false
-        applyTopInsetWithHeader(this, formRoot)
+        applyTopInsetWithHeader(formRoot)
         setTitle(R.string.contacts_edit_title)
 
         avatarView = findViewById(R.id.contactEditAvatar)

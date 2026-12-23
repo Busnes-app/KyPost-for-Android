@@ -40,7 +40,7 @@ class ScheduledActivity : LockedActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20))
         }
-        applyTopInsetWithHeader(this, container)
+        applyTopInsetWithHeader(container)
         status = TextView(this).apply {
             textSize = 14f
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE

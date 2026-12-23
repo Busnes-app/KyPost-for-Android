@@ -45,7 +45,7 @@ class ContactDetailActivity : LockedActivity() {
         pendingScrollY = savedInstanceState?.getInt(STATE_SCROLL_Y, 0) ?: 0
         setContentView(R.layout.activity_contact_detail)
         applyThemeToActivity(this)
-        applyTopInsetWithHeader(this, findViewById(R.id.contactDetailRoot))
+        applyTopInsetWithHeader(findViewById(R.id.contactDetailRoot))
         applyThemedTitle(this, getString(R.string.contacts_edit_title))
         detailScrollView = findViewById(R.id.contactDetailRoot)
 
