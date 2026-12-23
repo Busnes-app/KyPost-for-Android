@@ -76,27 +76,24 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
             } catch (e: BookResponse) {
                 when {
                     e.status == 409 && e.reason == "web_migration_required" -> message(R.string.book_migrate)
-                    e.status == 401 && e.reason == "device_revoked" -> {
-                        if (graph.revokedAccount.eraseIfRevoked(pair, session)) {
-                            message(R.string.account_removed_title)
-                            activity.finishAffinity()
-                        } else {
-                            message(R.string.book_failed)
-                        }
-                    }
-                    e.status == 401 && e.reason == "session_expired" -> {
-                        graph.syncCoordinator.withRegistrationsHeld {
-                            if (ProcessState.isCurrent(session) && graph.repository.pairingForAuthenticatedCall()?.deviceId == record.device) {
-                                graph.repository.resetPairingCredential()
-                            }
-                        }
-                        message(R.string.contacts_sync_unauthorized)
-                    }
-                    e.status == 401 -> {
-                        refused = record.device
-                        activity.showBookSignIn(true)
-                        message(R.string.contacts_book_sign_in_needed)
-                    }
+                    e.status == 401 -> message(
+                        BookUnauthorized(
+                            eraseIfRevoked = {
+                                graph.revokedAccount.eraseIfRevoked(pair, session).also { if (it) activity.finishAffinity() }
+                            },
+                            endSession = {
+                                graph.syncCoordinator.withRegistrationsHeld {
+                                    if (ProcessState.isCurrent(session) && graph.repository.pairingForAuthenticatedCall()?.deviceId == record.device) {
+                                        graph.repository.resetPairingCredential()
+                                    }
+                                }
+                            },
+                            askForSignIn = {
+                                refused = record.device
+                                activity.showBookSignIn(true)
+                            },
+                        ).handle(e.reason),
+                    )
                     else -> message(R.string.book_failed)
                 }
             } catch (_: Exception) {
@@ -128,6 +125,27 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
         dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
         answer.invokeOnCancellation { activity.runOnUiThread { dialog.dismiss() } }
+    }
+}
+
+/** What a `401` for the address book leads to. Only [eraseIfRevoked] may delete anything, the key included. */
+internal class BookUnauthorized(
+    /** Asks the two other endpoints first; false if they don't both confirm. */
+    private val eraseIfRevoked: suspend () -> Boolean,
+    private val endSession: suspend () -> Unit,
+    private val askForSignIn: () -> Unit,
+) {
+    /** The message for the person. */
+    suspend fun handle(reason: String?): Int = when (reason) {
+        "device_revoked" -> if (eraseIfRevoked()) R.string.account_removed_title else R.string.book_failed
+        "session_expired" -> {
+            endSession()
+            R.string.contacts_sync_unauthorized
+        }
+        else -> {
+            askForSignIn()
+            R.string.contacts_book_sign_in_needed
+        }
     }
 }
 
