@@ -72,10 +72,11 @@ class PausedAccessTest {
 
         ActivityScenario.launch(ComposeActivity::class.java).use {
             waitFor { resumed() is PausedActivity }
+            val cover = resumed()!!
             onMain {
                 assertEquals(
                     context.getString(R.string.access_paused_outage),
-                    resumed()!!.findViewById<TextView>(R.id.pausedMessage).text.toString(),
+                    cover.findViewById<TextView>(R.id.pausedMessage).text.toString(),
                 )
             }
         }
