@@ -51,6 +51,10 @@ private const val KEY_ACCESS_CONFIRMED_ELAPSED = "access_confirmed_elapsed"
 private const val KEY_ACCESS_CONFIRMED_BOOT = "access_confirmed_boot"
 private const val KEY_ACCESS_PAUSE = "access_pause"
 
+/** An unpair began and this pairing is not to be used again; the value says whether contacts stay.
+ *  In the file the pairing is in, so the two can only be written, or fail, together. */
+private const val KEY_LEAVING_KEEPS_CONTACTS = "pair_leaving_keeps_contacts"
+
 /** Legacy: a single leaf pin. Read-only now — [readTlsPin] carries it forward, nothing writes it. */
 private const val KEY_TLS_PIN = "pair_tls_spki_pin"
 private const val KEY_TLS_PINS = "pair_tls_spki_pins"
@@ -148,6 +152,10 @@ class SecurePairingStore(context: Context) {
     /** Cached for the request hot path. Only [saveTlsPin] and [clearPairing] may write it. */
     @Volatile
     private var cachedTlsPin: TlsPin? = null
+
+    /** Null in production. Called between the two commits of [clearPairing]. */
+    @androidx.annotation.VisibleForTesting
+    internal var clearStepObserverForTest: (() -> Unit)? = null
 
     /** Plain marker that survives the encrypted file being reset — see [tlsPinState]. */
     private val tlsPinTripwire =
@@ -413,16 +421,55 @@ class SecurePairingStore(context: Context) {
         )
     }
 
-    /** Drops pairing proof and the TOFU pin.
+    /** Writes down that this pairing is being left, before anything of it is destroyed: from here on
+     *  the file no longer yields it, and the next start finishes ([unfinishedLeaving]). Without a
+     *  pairing too: after a reconnect the account's data is still here. [contactsOwner] is recorded in
+     *  the same commit, because the purge removes what it was told from. False, with nothing changed,
+     *  when that is not on disk. */
+    suspend fun markLeaving(keepContacts: Boolean, contactsOwner: ReconnectExpectation? = null): Boolean = pinWrites.withLock {
+        withContext(Dispatchers.IO + NonCancellable) {
+            val before = unfinishedLeaving()
+            val editor = prefs.edit().putBoolean(KEY_LEAVING_KEEPS_CONTACTS, keepContacts)
+            contactsOwner?.let { editor.putString(KEY_CONTACTS_OWNER_SUB, it.subscriberId).putString(KEY_CONTACTS_OWNER_SRV, it.serverUrl) }
+            val saved = editor.commit()
+            if (!saved) {
+                // A commit that failed still changed the copy in memory.
+                val undo = prefs.edit()
+                if (before == null) undo.remove(KEY_LEAVING_KEEPS_CONTACTS) else undo.putBoolean(KEY_LEAVING_KEEPS_CONTACTS, before)
+                if (contactsOwner != null) undo.remove(KEY_CONTACTS_OWNER_SUB).remove(KEY_CONTACTS_OWNER_SRV)
+                undo.commit()
+            }
+            saved
+        }
+    }
+
+    /** The account whose data is on this device, also after a reconnect and while it is being left. */
+    fun storedAccount(): ReconnectExpectation? {
+        val sub = prefs.getString(KEY_SUBSCRIBER_ID, null)?.takeIf { it.isNotBlank() } ?: return reconnectExpectation()
+        val srv = prefs.getString(KEY_SERVER_URL, null)?.takeIf { it.isNotBlank() } ?: return reconnectExpectation()
+        return ReconnectExpectation(subscriberId = sub, serverUrl = srv)
+    }
+
+    /** Whether an unfinished [markLeaving] keeps the contacts; null when none is unfinished. */
+    fun unfinishedLeaving(): Boolean? =
+        if (prefs.contains(KEY_LEAVING_KEEPS_CONTACTS)) prefs.getBoolean(KEY_LEAVING_KEEPS_CONTACTS, true) else null
+
+    /** Drops pairing proof and the TOFU pin. False when they are still on disk; nothing is forgotten then.
      *
      *  [rememberForReconnect] additionally records which account the KEPT account-scoped data
      *  belongs to — see [PushRepository.resetPairingCredential] and [isAccountReplacement]. It is
      *  written in the same commit as the removal it describes: a marker written afterwards can be
      *  lost to process death, and then the next pairing inherits this account's mail in silence.
      *  A second reconnect finds no pairing to name and must leave the first marker standing. */
-    suspend fun clearPairing(rememberForReconnect: Boolean = false): Unit = pinWrites.withLock {
+    suspend fun clearPairing(rememberForReconnect: Boolean = false): Boolean = pinWrites.withLock {
         val leaving = _pairing.value
-        withContext(Dispatchers.IO + NonCancellable) {
+        val gone = withContext(Dispatchers.IO + NonCancellable) {
+            // Deliberate unpair or reconnect: there genuinely is no pin any more, so the marker goes
+            // too and the next pairing gets a clean TOFU window rather than being refused as "lost".
+            // Before the commit that ends an unpair, or a stop in between left the marker for good.
+            // A reconnect has no mark to be finished by, so there the pin must go first.
+            if (!rememberForReconnect && !tlsPinTripwire.edit().clear().commit()) return@withContext false
+            clearStepObserverForTest?.invoke()
             val editor = prefs.edit()
                 .remove(KEY_SUBSCRIBER_ID)
                 .remove(KEY_DEVICE_SECRET)
@@ -440,22 +487,25 @@ class SecurePairingStore(context: Context) {
                 .remove(KEY_TLS_PINS_ARE_LEAVES)
             when {
                 // The data is gone, so nothing is left to pause. A reconnect keeps the data and with
-                // it the pause; only the pairing that follows ends it.
+                // it the pause; only the pairing that follows ends it. The mark of an unfinished
+                // unpair goes only here too: a reconnect doesn't finish one.
                 !rememberForReconnect -> editor.remove(KEY_RECONNECT_SUB).remove(KEY_RECONNECT_SRV)
-                    .removeAccess()
+                    .remove(KEY_LEAVING_KEEPS_CONTACTS).removeAccess()
                 leaving != null -> editor
                     .putString(KEY_RECONNECT_SUB, leaving.subscriberId)
                     .putString(KEY_RECONNECT_SRV, leaving.serverUrl)
                 else -> Unit
             }
-            editor.commit()
-            // Deliberate unpair or reconnect: there genuinely is no pin any more, so the marker goes
-            // too and the next pairing gets a clean TOFU window rather than being refused as "lost".
-            tlsPinTripwire.edit().clear().commit()
+            if (!editor.commit()) return@withContext false
+            if (rememberForReconnect) tlsPinTripwire.edit().clear().commit()
+            true
         }
-        _pairing.value = null
-        cachedTlsPin = null
-        if (!rememberForReconnect) _access.value = AccessState()
+        if (gone) {
+            _pairing.value = null
+            cachedTlsPin = null
+            if (!rememberForReconnect) _access.value = AccessState()
+        }
+        gone
     }
 
     private fun SharedPreferences.Editor.clearWrappedSecret(): SharedPreferences.Editor =
@@ -495,6 +545,7 @@ class SecurePairingStore(context: Context) {
     internal fun hasPendingSecret(): Boolean = prefs.contains(KEY_DEVICE_SECRET_PENDING_CIPHERTEXT)
 
     private fun readPairing(credentialKeys: CredentialKeys?): PairingData? {
+        if (unfinishedLeaving() != null) return null
         val subId = prefs.getString(KEY_SUBSCRIBER_ID, null).orEmpty()
         val serverUrl = prefs.getString(KEY_SERVER_URL, null).orEmpty()
         val registrationUrl = prefs.getString(KEY_REGISTRATION_URL, null).orEmpty()

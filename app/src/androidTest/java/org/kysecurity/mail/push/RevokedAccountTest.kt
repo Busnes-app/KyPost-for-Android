@@ -1,17 +1,22 @@
 package org.kysecurity.mail.push
 
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.data.ContactEntity
 import org.kysecurity.mail.data.DataRuntime
+import org.kysecurity.mail.security.PausedActivity
 import org.kysecurity.mail.security.SecurityWipe
 
 /** What a confirmed revocation removes, and that it is tied to the credential that was revoked. */
@@ -60,5 +65,40 @@ class RevokedAccountTest {
 
         assertEquals(pairing, graph.securePairingStore.pairing.value)
         assertEquals(listOf("u"), contacts.allUids())
+    }
+
+    /** The phone can't write down that the account is ending: it stays, hidden, until it can. */
+    @Test
+    fun anAccountThatCannotBeRemovedYetStaysPausedAndGoesLater() = runBlocking {
+        val file = java.io.File(context.dataDir, "shared_prefs/push_pairing_secure.xml")
+        val backup = java.io.File(file.path + ".bak")
+        ActivityScenario.launch(PausedActivity::class.java).use { screen ->
+            // No commit can replace a directory with something in it.
+            val held = file.readBytes()
+            backup.writeText("")
+            file.delete()
+            file.mkdirs()
+            java.io.File(file, "held").writeText("x")
+            try {
+                graph.endRevokedAccount(pairing)
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+
+                assertEquals("sub-1", graph.securePairingStore.pairing.value?.subscriberId)
+                assertEquals(listOf("u"), contacts.allUids())
+                assertTrue("the account is open again", graph.access.isPaused)
+                assertEquals(PauseReason.REVOKED, graph.access.state.value.pause)
+                assertEquals("the screen was closed as if removed", Lifecycle.State.RESUMED, screen.state)
+            } finally {
+                file.deleteRecursively()
+                backup.delete()
+                file.writeBytes(held)
+            }
+        }
+
+        graph.endRevokedAccount(pairing)
+
+        assertNull(graph.securePairingStore.pairing.value)
+        assertEquals(emptyList<String>(), contacts.allUids())
+        assertEquals(AccessState(), graph.access.state.value)
     }
 }

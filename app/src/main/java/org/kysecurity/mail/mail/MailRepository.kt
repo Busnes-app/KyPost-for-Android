@@ -358,7 +358,8 @@ class MailRepository(
     fun saveDraft(draft: MailDraft, onCall: (okhttp3.Call) -> Unit = {}): MailOutcome<Unit> =
         relaySource.saveDraft(draft, onCall)
 
-    fun saveClientEncryptedDraft(draft: ClientEncryptedDraft, onCall: (okhttp3.Call) -> Unit = {}): MailOutcome<Unit> =
+    /** [onCall] has no default: it comes from `ComposeSend`, which refuses a session that has ended. */
+    fun saveClientEncryptedDraft(draft: ClientEncryptedDraft, onCall: (okhttp3.Call) -> Unit): MailOutcome<Unit> =
         relaySource.saveClientEncryptedDraft(draft, onCall)
 
     fun send(

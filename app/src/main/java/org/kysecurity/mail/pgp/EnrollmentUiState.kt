@@ -45,6 +45,10 @@ internal enum class FailureReason {
      *  repeating the same claim is not tried. */
     ACKNOWLEDGEMENT_REFUSED,
 
+    /** The account was removed or replaced, or encrypted mail was removed from this device, while
+     *  the ceremony ran. Nothing was saved. */
+    ACCOUNT_LEFT,
+
     /** The Keystore would not mint or return the agreement keypair; nothing was published. */
     NO_DEVICE_KEY,
 }

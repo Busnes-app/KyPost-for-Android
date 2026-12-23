@@ -114,6 +114,7 @@ class PinnedKeyRevocationTest {
             transport = { message -> sent += message; MailOutcome.Success(MailSendOutcome(true, "")) },
             localKeys = RoomLocalSignerKeys { db },
             accountAddress = "me@example.invalid",
+            accountFingerprint = { "unused" },
         )
 
         val outcome = sender.send(MailDraft(to = ALICE, subject = "s", body = "b", mode = "plain"), sign = false)

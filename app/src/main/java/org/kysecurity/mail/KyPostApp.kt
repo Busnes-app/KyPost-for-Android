@@ -39,11 +39,11 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
             val verdict = runCatching { SecurityWipe.enforceTripwire(this@KyPostApp) }
                 .onFailure { android.util.Log.e("KyPostApp", "Startup tripwire check failed", it) }
                 .getOrElse { WipeResult.Incomplete(listOf("startupTripwireCheck")) }
-            // The same for the pairing, which every screen reads as it opens. The screens wait for the
-            // verdict, so this is off the main thread. Not after a wipe: it would open what was erased.
+            // Off the main thread, before any screen opens: the screens wait for the verdict and read
+            // the pairing as they open. Not after a wipe: it has already removed all of it.
             if (verdict == null) {
-                runCatching { PushRuntime.graph(this@KyPostApp) }
-                    .onFailure { android.util.Log.e("KyPostApp", "Failed to warm the push graph", it) }
+                runCatching { PushRuntime.graph(this@KyPostApp).repository.finishLeaving() }
+                    .onFailure { android.util.Log.e("KyPostApp", "Could not finish an unpair", it) }
             }
             SecurityWipe.startupVerdict.complete(verdict)
             if (verdict != null) return@launch
@@ -146,6 +146,8 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
     /** [level] is load-bearing: TRIM_MEMORY_UI_HIDDEN fires on every picker trip, not real pressure. */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) org.kysecurity.mail.pgp.EnrollmentSession.clear()
+        // Only a held key: clearing nothing would still cancel an unlock the user is answering.
+        val session = org.kysecurity.mail.pgp.EnrollmentSession
+        if (level >= TRIM_MEMORY_RUNNING_LOW && session.isHeld()) session.clear()
     }
 }

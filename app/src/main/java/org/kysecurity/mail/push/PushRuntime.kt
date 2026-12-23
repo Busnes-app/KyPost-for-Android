@@ -84,7 +84,8 @@ class PushGraph(context: Context) {
             org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext)
         },
         // Refuse a new pairing while an interrupted wipe is owed its resume, or that resume erases it.
-        wipeOwed = { org.kysecurity.mail.security.SecurityWipe.wipeInterrupted(appContext) },
+        // The same for an unpair that is not finished: what it left would be the new account's.
+        wipeOwed = { repository.eraseUnfinished() },
         deregisterReplaced = { previous ->
             val result = deregisterClient.deregister(previous)
             if (result !is DeregisterResult.Success) {
@@ -117,6 +118,12 @@ class PushGraph(context: Context) {
         withContext(NonCancellable) {
             // Null pairing: the server has already removed this device.
             val result = repository.unpairDevice(deregisterClient, pairing = null)
+            // Nothing was removed, so nothing may say it was. The pause that hides it all stays, and
+            // the next recheck, or the one at the next start, asks again and tries again.
+            if (result === UnpairOutcome.NotStarted) {
+                android.util.Log.e("PushGraph", "The phone could not save that the account is ending; it stays paused")
+                return@withContext
+            }
             if (result.cleanupIncomplete) {
                 android.util.Log.e("PushGraph", "Wiping: revocation could not purge ${result.residue}")
                 org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext)

@@ -33,7 +33,7 @@ class EnrollmentCeremonyXWingTest {
     }
 
     private suspend fun run(delivery: DeliveryMetadata? = this.delivery, plaintext: String = ring.toString(),
-        cancel: Boolean = false, aadId: String = "dev-1", mutate: (DeviceEnvelopeFields) -> Unit = {}) : Triple<FakeEnrollmentTransport, FakeVaultSealer, List<EnrollmentUiState>> {
+        cancel: Boolean = false, onSeal: () -> Unit = {}, aadId: String = "dev-1", mutate: (DeviceEnvelopeFields) -> Unit = {}) : Triple<FakeEnrollmentTransport, FakeVaultSealer, List<EnrollmentUiState>> {
         val keys = Keys().also { it.cancelled = cancel }
         val fields = xwingSeal(keys.rawPublicKey(), deviceEnvelopeAad(6, aadId, fingerprint), plaintext.toByteArray()).also(mutate)
         val json = buildJsonObject {
@@ -41,7 +41,7 @@ class EnrollmentCeremonyXWingTest {
             put("enc", Base64.getEncoder().encodeToString(fields.epk)); put("ct", Base64.getEncoder().encodeToString(fields.ct))
         }.toString()
         val transport = FakeEnrollmentTransport(fetchResults = mutableListOf(EnrollmentCallResult.Envelope(json, delivery)))
-        val sealer = FakeVaultSealer()
+        val sealer = FakeVaultSealer().also { it.onSeal = onSeal }
         val states = mutableListOf<EnrollmentUiState>()
         val ceremony = EnrollmentCeremony(FakeIdentitySource(IdentityCheck.ClientProtected(fingerprint)), transport, keys,
             sealer, FakeVaultOpener(outcome = OpenOutcome.NotEnrolled), FakeDecryptedMailCache(), FakeEnrollmentClock(), { false }, { true }, { states += it })
@@ -49,6 +49,17 @@ class EnrollmentCeremonyXWingTest {
         if (!cancel) assertEquals(1, keys.deletes)
         if (cancel) { assertEquals(0, keys.deletes); ceremony.teardown() }
         return Triple(transport, sealer, states)
+    }
+
+    /** Unpaired, replaced or removed while the last prompt was up: say so, and acknowledge nothing. */
+    @Test fun anAccountLeftDuringTheSealIsNamedAndNotAcknowledged() = runBlocking {
+        for (leave in listOf<() -> Unit>({ EnrollmentTurn.erase { } }, { org.kysecurity.mail.ProcessState.advanceGeneration() })) {
+            val (transport, sealer, states) = run(onSeal = leave)
+            assertEquals(EnrollmentUiState.Failed(FailureReason.ACCOUNT_LEFT), states.last())
+            assertEquals(0, sealer.stored)
+            assertTrue(transport.reported.isEmpty())
+            assertFalse(EnrollmentSession.isHeld())
+        }
     }
 
     @Test fun v2RingIsDurableBeforeItsExactV6Acknowledgement() = runBlocking {

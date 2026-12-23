@@ -47,6 +47,7 @@ private val KEY_PULL_CURSOR_SUB = stringPreferencesKey("pull_cursor_sub")
 private val KEY_TRANSPORT = stringPreferencesKey("transport")
 
 private const val HISTORY_LIMIT = 30
+private const val TEARDOWN_AT_START_MS = 10_000L
 
 private const val TAG = "PushRepository"
 
@@ -284,15 +285,6 @@ class PushRepository(
         // purge, not only after the processMemory step below.
         org.kysecurity.mail.ProcessState.advanceGeneration()
         val residue = mutableListOf<String>()
-        // Kept contacts must name their account before the cursor (the only record of an install
-        // that synced before the owner was recorded) is cleared below.
-        if (keepContacts) {
-            purgeStepObserverForTest?.invoke("contactsOwner")
-            // Never aborts the purge. Not residue either: unnamed contacts already wait for the
-            // "Bring your N contacts" answer at the next pairing, so a wipe would only destroy them.
-            runCatching { recordContactsOwnerIfSynced() }
-                .onFailure { android.util.Log.e(TAG, "Failed to record the contacts' account", it) }
-        }
 
         /** Runs [body] and records [name] if it throws or reports incomplete. */
         suspend fun step(name: String, body: suspend () -> Boolean) {
@@ -378,7 +370,10 @@ class PushRepository(
      *  and activated a DIFFERENT account over this one's mail, contacts, PGP vault and pending
      *  contact changes — none of which carries a subscriber column. */
     suspend fun resetPairingCredential() {
-        securePairingStore.clearPairing(rememberForReconnect = true)
+        if (!securePairingStore.clearPairing(rememberForReconnect = true)) {
+            android.util.Log.e(TAG, "Could not drop the pairing for a reconnect; it stays")
+            return
+        }
         editPlain { prefs ->
             prefs.remove(KEY_SYNC_ERROR)
             prefs.remove(KEY_LAST_SYNC_AT)
@@ -389,30 +384,57 @@ class PushRepository(
         }
     }
 
-    override suspend fun clearPairing(keepContacts: Boolean): List<String> {
+    /** On IO: it waits for an enrollment that is writing, and erases keys and files. */
+    override suspend fun clearPairing(keepContacts: Boolean): List<String> = withContext(Dispatchers.IO) {
         // Mail work stays held until the outgoing pairing is gone: a task started after the purge's
         // reset but before this clear would carry the new session yet send with the old credentials.
         org.kysecurity.mail.MailBackgroundExecutor.quiesce()
         try {
-            return clearPairingHeld(keepContacts)
+            // No enrollment can begin or write until the pairing is gone, so the purge below is final.
+            org.kysecurity.mail.pgp.EnrollmentTurn.whileLeaving { clearPairingHeld(keepContacts) }
         } finally {
             org.kysecurity.mail.MailBackgroundExecutor.resume()
         }
     }
 
-    /** An install that synced contacts before the owner was recorded: its cursor row proves whose they are. */
-    private suspend fun recordContactsOwnerIfSynced() {
-        if (contactsOwner() != null) return
-        val leaving = securePairingStore.pairing.value ?: return
+    /** An install that synced contacts before the owner was recorded: its cursor row proves whose they
+     *  are, and the purge clears it. A failure stops nothing: contacts nobody is named for wait for the
+     *  "Bring your N contacts" answer at the next pairing. */
+    private suspend fun unrecordedContactsOwner(): ReconnectExpectation? = runCatching {
+        val leaving = securePairingStore.storedAccount()
+        if (contactsOwner() != null || leaving == null) return@runCatching null
         val db = org.kysecurity.mail.data.DataRuntime.graph(context).database
-        if (org.kysecurity.mail.contacts.ContactCursorStore(context, db).hasSynced(leaving.subscriberId)) {
-            setContactsOwner(ReconnectExpectation(leaving.subscriberId, leaving.serverUrl))
-        }
+        leaving.takeIf { org.kysecurity.mail.contacts.ContactCursorStore(context, db).hasSynced(it.subscriberId) }
+    }.onFailure { android.util.Log.e(TAG, "Could not tell whose the contacts are", it) }.getOrNull()
+
+    /** An unpair that a stop or a failed write left unfinished; [org.kysecurity.mail.KyPostApp] runs it at
+     *  the start, before any screen. Until it is done the old pairing is not readable. */
+    suspend fun finishLeaving() {
+        val keepContacts = securePairingStore.unfinishedLeaving() ?: return
+        // It may have stopped before this too, and the old account's pushes would reach the next one.
+        // Bounded: no screen opens meanwhile, and Firebase needs the network.
+        kotlinx.coroutines.withTimeoutOrNull(TEARDOWN_AT_START_MS) { tearDownPushTransport() }
+        val residue = clearPairing(keepContacts)
+        PullScheduler.cancelPeriodic(context)
+        // What is left is written down already, as an owed wipe or as this same unfinished unpair.
+        if (residue.isNotEmpty()) android.util.Log.e(TAG, "Unpair still unfinished: $residue")
     }
 
-    private suspend fun clearPairingHeld(keepContacts: Boolean): List<String> {
-        val residue = purgeAccountScopedData(keepContacts)
-        securePairingStore.clearPairing()
+    /** A wipe is owed or [finishLeaving] is not through: no account may be paired over what is left. */
+    fun eraseUnfinished(): Boolean = securePairingStore.unfinishedLeaving() != null ||
+        org.kysecurity.mail.security.SecurityWipe.wipeInterrupted(context)
+
+    /** Nothing may be destroyed before this. A wipe goes on without it: it has its own mark. */
+    private suspend fun leavingRecorded(keepContacts: Boolean): Boolean {
+        purgeStepObserverForTest?.invoke("leaving")
+        val owner = if (keepContacts) unrecordedContactsOwner() else null
+        return securePairingStore.markLeaving(keepContacts, owner) || org.kysecurity.mail.security.SecurityWipe.wipeInterrupted(context)
+    }
+
+    /** What the pairing screen shows of the old account: senders, subjects, times. True when all of it is gone. */
+    private suspend fun clearPushState(): Boolean = runCatching {
+        // Again after the purge ended the session: a pull in flight could post until then.
+        context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
         inMemoryHistory.value = emptyList()
         editPlain { prefs ->
             prefs.remove(KEY_LAST_SYNC_AT)
@@ -425,6 +447,26 @@ class PushRepository(
             prefs.remove(KEY_TRANSPORT)
         }
         editSecure { _, editor -> SECURE_PUSH_KEYS.forEach { editor.remove(it) } }
+    }.onFailure { android.util.Log.e(TAG, "Could not clear the push state", it) }.isSuccess
+
+    private suspend fun clearPairingHeld(keepContacts: Boolean): List<String> {
+        if (!leavingRecorded(keepContacts)) return listOf("pairing")
+        val residue = purgeAccountScopedData(keepContacts)
+        // Before the pairing goes, which is the last sign of whose data was left: from here on no
+        // account can be paired until a wipe has finished, whatever the caller does with the result
+        // and even if the process dies first. If that can't be written down, the unpair stays
+        // unfinished: no account is paired before the next start has tried again.
+        if (residue.isNotEmpty() && !org.kysecurity.mail.security.SecurityWipe.markOwed(context)) {
+            android.util.Log.e(TAG, "Could not record the owed wipe; the pairing stays")
+            return residue + "wipeMarker"
+        }
+        // The pairing and its mark LAST, in one commit, after everything else. While something is left
+        // the mark is on disk, so the next start finishes this and nothing is paired before.
+        purgeStepObserverForTest?.invoke("pushState")
+        if (!clearPushState()) return residue + "pushState"
+        purgeStepObserverForTest?.invoke("pairing")
+        if (!securePairingStore.clearPairing()) return residue + "pairing"
+        purgeStepObserverForTest?.invoke("pairingGone")
         return residue
     }
 
@@ -440,6 +482,9 @@ class PushRepository(
         pairing: PairingData? = pairingForAuthenticatedCall(),
         keepContacts: Boolean = false,
     ): UnpairOutcome {
+        // Before the server is told: if this phone can't save anything, all of it stays usable.
+        if (!leavingRecorded(keepContacts)) return UnpairOutcome.NotStarted
+        purgeStepObserverForTest?.invoke("deregister")
         val networkResult = if (pairing != null) {
             deregisterClient.deregister(pairing)
         } else {
@@ -447,14 +492,13 @@ class PushRepository(
         }
         tearDownPushTransport()
         val residue = clearPairing(keepContacts)
-        // Again after the purge ended the session: a pull in flight could post during the teardown.
-        runCatching { context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll() }
         PullScheduler.cancelPeriodic(context)
         return UnpairOutcome(networkResult, residue)
     }
 
     /** Severs the delivery channel itself. Not called from [PushSyncCoordinator]'s replacement path. */
     private suspend fun tearDownPushTransport() {
+        purgeStepObserverForTest?.invoke("transport")
         runCatching {
             context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
         }

@@ -33,6 +33,11 @@ sealed class DeregisterResult {
  *  must be wiped rather than left pairable, or the next account can read what is left. */
 data class UnpairOutcome(val deregister: DeregisterResult, val residue: List<String>) {
     val cleanupIncomplete: Boolean get() = residue.isNotEmpty()
+
+    companion object {
+        /** The unpair could not be written down, so nothing was removed, here or on the server. */
+        val NotStarted = UnpairOutcome(DeregisterResult.Error("the phone could not save it"), emptyList())
+    }
 }
 
 /** `POST /api/notifications/native/deregister` using device credentials, no session cookie. */

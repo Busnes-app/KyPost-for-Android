@@ -347,6 +347,23 @@ class AccountAccessTest {
         assertEquals(3, ended.size)
     }
 
+    /** The phone's storage may refuse the deletion: then it is tried again, not forgotten. */
+    @Test
+    fun aRevokedAccountThatCouldNotBeDeletedIsDeletedAtTheNextRecheck() = runBlocking {
+        endsAccount = false
+        state.value = AccessState(now)
+        pass(AccountAccess.CONFIRM_EVERY_MS)
+        answer(null, revoked, revoked)
+        access.recheck()
+        assertEquals(PauseReason.REVOKED, state.value.pause)
+
+        endsAccount = true
+        access.recheck()
+
+        assertEquals(2, ended.size)
+        assertEquals(AccessState(), state.value)
+    }
+
     @Test
     fun aPauseFoundAtTheStartHidesWhatIsStillPosted() {
         fun start(pause: PauseReason?): Int {

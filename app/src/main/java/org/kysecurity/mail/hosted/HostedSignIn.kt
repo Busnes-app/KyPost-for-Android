@@ -126,7 +126,7 @@ class HostedCallbackActivity : LockedActivity() {
         val graph = PushRuntime.graph(this)
         val repo = graph.repository
         val transport = HostedTransport(pinnedPairingCallFactory(this), flow.origin)
-        check(!isLocked() && ProcessState.isCurrent(flow.session))
+        check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.eraseUnfinished())
         val asked = repo.phoneTime()
         val exchanged = transport.post("/api/auth/native/oidc/exchange", flow.exchange(raw))
         val binding = transport.post("/api/auth/sso/keyring-binding", kotlinx.serialization.json.buildJsonObject {},
@@ -143,7 +143,8 @@ class HostedCallbackActivity : LockedActivity() {
                 this, pair.subscriberId, requireNotNull(pair.deviceId), scope.encode(), secret,
             ))
             graph.syncCoordinator.withRegistrationsHeld {
-                check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.replacesAnotherAccount(pair))
+                check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.replacesAnotherAccount(pair) &&
+                    !repo.eraseUnfinished())
                 val credentials = repo.currentCredentialState()
                 check(credentials !is PushRepository.PairingCredentialState.Unavailable)
                 val dao = db.hostedBookDao()

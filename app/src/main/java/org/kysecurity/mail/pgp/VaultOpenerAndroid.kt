@@ -68,6 +68,8 @@ internal class AndroidVaultOpener(
     override fun sealedKind(): VaultRecordKind? = vault().stored()?.kind
 
     override suspend fun open(): OpenOutcome {
+        // Before the record is read, so a removal during any later step makes this unlock too late.
+        val epoch = EnrollmentSession.epoch
         // Blocking Keystore/disk work; the Main hop is explicit — the caller builds this from IO.
         val unlock = withContext(Dispatchers.IO) {
             val vault = vault()
@@ -129,15 +131,13 @@ internal class AndroidVaultOpener(
                                 // GCM tag failure = wrong key for this ciphertext: re-enrol.
                                 if (ready.kind == VaultRecordKind.KEYRING) authenticated.updateAAD(byteArrayOf(ready.kind.recordVersion))
                                 val plaintext = authenticated.doFinal(ciphertext)
-                                val installed = try {
+                                try {
                                     // The record's own format byte decides the parser; a keyring
                                     // that no longer validates installs nothing.
-                                    installOpenedMaterial(ready.kind, plaintext)
+                                    installOpenedMaterial(ready.kind, plaintext, epoch)
                                 } finally {
                                     plaintext.fill(0)
-                                }
-                                if (installed) OpenOutcome.Opened
-                                else OpenOutcome.Failed(activity.getString(R.string.email_pgp_unseal_failed))
+                                } ?: OpenOutcome.Failed(activity.getString(R.string.email_pgp_unseal_failed))
                             }.getOrElse {
                                 OpenOutcome.Failed(activity.getString(R.string.email_pgp_unseal_failed))
                             }

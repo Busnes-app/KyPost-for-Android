@@ -4,6 +4,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -26,6 +30,7 @@ import org.kysecurity.mail.mail.MailOutcome
 import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.pgp.EnrollmentSession
 import org.kysecurity.mail.pgp.PgpBootstrapClient
+import org.kysecurity.mail.pgp.PgpEncryptor
 import org.kysecurity.mail.pgp.RecipientKeyClient
 import org.kysecurity.mail.push.PairingData
 
@@ -42,22 +47,17 @@ class ComposeDraftSaveRotationTest {
     fun installClientCustodyAccount() {
         reset()
         MailRuntime.sourceForTest = source
-        val bootstrap = OkHttpClient.Builder().addInterceptor { chain ->
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body(BOOTSTRAP.toResponseBody("application/json".toMediaType())).build()
-        }.build()
-        ComposeActivity.pgpControllerForTest = ComposePgpController(
-            pairingProvider = {
-                PairingData(
-                    subscriberId = "sub-1", serverUrl = "https://relay.example.com", registrationUrl = "",
-                    pairingToken = "", deviceId = "d", deviceSecret = "s", pairedAtEpochMs = 0L,
-                )
-            },
-            bootstrapClient = PgpBootstrapClient(callFactory = bootstrap),
-            recipientKeyClient = RecipientKeyClient(callFactory = bootstrap),
-            enrollmentProbe = { true },
-        )
         EnrollmentSession.put(RecipientPinRetentionTest.OWN_SECRET_KEY.toCharArray())
+        // The server's key for the account is the one held here, or the save is refused.
+        val publicKey = EnrollmentSession.withSigner { it?.let(PgpEncryptor::ownPublicKey) }
+        ComposeActivity.pgpControllerForTest = controllerAnswering(
+            buildJsonObject {
+                put("hasIdentity", true)
+                put("protection", "client")
+                put("publicKey", publicKey)
+                putJsonArray("suggestedUserIDs") { add("me@example.invalid") }
+            }.toString(),
+        )
     }
 
     @After
@@ -155,8 +155,6 @@ class ComposeDraftSaveRotationTest {
     }
 
     private companion object {
-        const val BOOTSTRAP =
-            """{"hasIdentity":true,"protection":"client","suggestedUserIDs":["me@example.invalid"]}"""
         const val SERVER_BOOTSTRAP =
             """{"hasIdentity":true,"protection":"server","suggestedUserIDs":["me@example.invalid"]}"""
     }
