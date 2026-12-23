@@ -44,19 +44,18 @@ object UnifiedPushRegistrar {
         }
     }
 
-    /** A new endpoint from the same distributor; it arrives via onNewEndpoint. The old one can deliver
-     *  nothing from here on: the library drops what comes for a registration it doesn't know. */
-    fun renew(context: Context) {
-        val distributor = UnifiedPush.getSavedDistributor(context)
-        unregister(context) // forgets the distributor with its last registration
-        distributor ?: return
-        UnifiedPush.saveDistributor(context, distributor)
-        UnifiedPush.register(context, DEFAULT_INSTANCE)
+    /** Asks the distributor that [unregister] kept for an endpoint; it arrives via onNewEndpoint. */
+    fun registerAgain(context: Context) {
+        if (UnifiedPush.getSavedDistributor(context) != null) UnifiedPush.register(context, DEFAULT_INSTANCE)
     }
 
-    /** Reverts to FCM: unregisters from the distributor, freeing this app's slot with it. */
-    fun unregister(context: Context) {
+    /** Unregisters from the distributor, freeing this app's slot with it. The endpoint can deliver nothing
+     *  from here on: the library drops what comes for a registration it doesn't know. The library also
+     *  forgets the distributor with its last registration, unless [keepDistributor]. */
+    fun unregister(context: Context, keepDistributor: Boolean = false) {
+        val distributor = if (keepDistributor) UnifiedPush.getSavedDistributor(context) else null
         UnifiedPush.unregister(context, DEFAULT_INSTANCE)
+        distributor?.let { UnifiedPush.saveDistributor(context, it) }
         org.kysecurity.mail.security.SecurityWipe.transportCut(context, UNIFIED_PUSH_TRANSPORT)
     }
 }

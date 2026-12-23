@@ -60,7 +60,7 @@ class PushSyncCoordinatorOrderingTest {
         wipeOwed: () -> Boolean = { false },
         deregistered: MutableList<PairingData>? = null,
         serverTold: Boolean = true,
-        cutReplaced: suspend () -> Boolean = { true },
+        cutReplaced: suspend (serverTold: Boolean) -> Boolean = { true },
         cutOwed: suspend () -> Boolean = { true },
     ) = PushSyncCoordinator(
         repository = store,
@@ -83,10 +83,11 @@ class PushSyncCoordinatorOrderingTest {
             deregistered?.add(previous)
             serverTold
         },
-        cutReplacedTransport = {
+        cutReplacedTransport = { told ->
             assertTrue("cut after the purge", "clearPairing" !in store.events)
-            cutReplaced()
+            cutReplaced(told)
         },
+        renewUnifiedPush = { store.events += "newEndpoint" },
         cutOwed = cutOwed,
     )
 
@@ -281,7 +282,8 @@ class PushSyncCoordinatorOrderingTest {
         assertTrue(result is NativeRegistrationResult.Success)
         // No savePin: a fake Call.Factory has no handshake, so there is no chain to pin. The
         // order is the assertion — the purge lands only after the registration succeeded.
-        assertEquals(listOf("clearPairing", "persist:secret-new"), store.events)
+        // Twice: this older server answers the new push token with a new secret.
+        assertEquals(listOf("clearPairing", "persist:secret-new", "persist:secret-new"), store.events)
         assertEquals("a saved credential ends a pause, as of the request", listOf(asked to 2), store.confirmed)
     }
 
@@ -485,10 +487,10 @@ class PushSyncCoordinatorOrderingTest {
         assertEquals(listOf("cut", "registered", "cut"), steps)
     }
 
-    /** The replaced account's server could not be told, so it still has this phone's token: the new account
-     *  gets another one. */
+    /** The new account never goes on with the old one's token: a server that couldn't be told still has it,
+     *  and one that was may have a push queued, which names no account. */
     @Test
-    fun aReplacementWhoseServerWasNotToldGetsANewToken() = runBlocking {
+    fun aReplacementGetsANewToken() = runBlocking {
         for (told in listOf(true, false)) {
             val store = FakePushStore(pairing = existing)
             var token = "shared-token"
@@ -501,15 +503,30 @@ class PushSyncCoordinatorOrderingTest {
                 },
                 token = { token },
                 serverTold = told,
-                cutReplaced = { token = "fresh-token"; true },
+                cutReplaced = { assertEquals(told, it); token = "fresh-token"; true },
             )
 
             assertTrue(coordinator.attemptPairing(replacement) is NativeRegistrationResult.Success)
 
-            assertEquals(if (told) listOf("shared-token") else listOf("shared-token", "fresh-token"), registered)
+            assertEquals(listOf("shared-token", "fresh-token"), registered)
             assertEquals("sub-new", store.currentPairing()?.subscriberId)
             assertEquals("secret-${registered.size}", store.currentPairing()?.deviceSecret)
         }
+    }
+
+    /** The purge ends the session, so an endpoint asked for before it would be dropped when it arrives. */
+    @Test
+    fun aReplacementOnUnifiedPushAsksForItsEndpointLast() = runBlocking {
+        val store = FakePushStore(pairing = existing)
+        store.updateUnifiedPushRegistration("https://push.example/old", "key", "auth")
+        val coordinator = coordinator(store, { req -> response(req, body("secret-new"), 200) })
+
+        assertTrue(coordinator.attemptPairing(replacement) is NativeRegistrationResult.Success)
+        assertEquals(listOf("clearPairing", "persist:secret-new", "newEndpoint"), store.events)
+
+        store.events.clear()
+        coordinator.attemptPairing(replacement)
+        assertEquals("not a replacement", listOf("persist:secret-new"), store.events)
     }
 
     /** Neither the server nor the phone could be dealt with, and that can't be saved: the old account stays. */

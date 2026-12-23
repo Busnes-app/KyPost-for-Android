@@ -38,8 +38,10 @@ class PushSyncCoordinator(
     /** Removes the replaced account's device from its server, signed with its own credentials.
      *  Best effort, like Unpair's deregister; whether the server confirmed it. */
     private val deregisterReplaced: suspend (PairingData) -> Boolean = { true },
-    /** [PushRepository.cutReplacedTransport]: for a replaced account whose server could not be told. */
-    private val cutReplacedTransport: suspend () -> Boolean = { true },
+    /** [PushRepository.cutReplacedTransport]; told whether the replaced account's server knows. */
+    private val cutReplacedTransport: suspend (serverTold: Boolean) -> Boolean = { true },
+    /** [UnifiedPushRegistrar.registerAgain], once the new account is stored. */
+    private val renewUnifiedPush: () -> Unit = {},
     /** [PushRepository.cutOwedTransports]: false while an account that is gone can still be delivered. */
     private val cutOwed: suspend () -> Boolean = { true },
     private val capturePinBaseline: suspend (TlsPin, String) -> TlsPin = { pin, url -> captureTlsPinBaseline(pin, url) },
@@ -145,18 +147,17 @@ class PushSyncCoordinator(
         // NOTHING is destroyed until the replacement is proven. Purging first meant a
         // replacement that failed at the FCM token fetch — offline, say — had already deleted
         // the mail, contacts, keys and pairing of the account that was working a moment ago.
-        var serverTold = true
         if (isReplacement) {
             // The replaced account's device row still holds this installation's push token, so its
             // mail and MFA prompts kept arriving under the new account. Its credentials go with the
             // purge below: this is the last moment they can sign the removal. The authenticated read
             // (the state flow's copy carries no secret while the credential gate is on), taken before
             // the register call.
-            serverTold = replaced != null && runCatching { deregisterReplaced(replaced) }
+            val serverTold = replaced != null && runCatching { deregisterReplaced(replaced) }
                 .onFailure { android.util.Log.w("PushSyncCoordinator", "Could not deregister the replaced account", it) }
                 .getOrDefault(false)
             // Nothing is destroyed yet: the old account goes on when its transport can't be dealt with.
-            if (!serverTold && !cutReplacedTransport()) return NativeRegistrationResult.Error(OLD_ACCOUNT_STILL_DELIVERS)
+            if (!cutReplacedTransport(serverTold)) return NativeRegistrationResult.Error(OLD_ACCOUNT_STILL_DELIVERS)
             // Contacts stay until the user answers "Bring your N contacts into …?" (owner decision Q2).
             val residue = repository.clearPairing(keepContacts = true)
             if (residue.isNotEmpty()) {
@@ -178,8 +179,12 @@ class PushSyncCoordinator(
         persistSuccess(pairing, result, asked, credentialState)?.let { return it }
         // After the replacement purge above, which clears the endpoint along with the pairing.
         recordUnifiedPush(credential.transport, credential.token, credential.p256dh, credential.auth)
-        // The server just got a token that no longer exists. A new UnifiedPush endpoint comes by itself.
-        if (!serverTold && credential.transport != PushTransport.UNIFIED_PUSH) {
+        // The server just got the credential that was cut above.
+        if (isReplacement && credential.transport == PushTransport.UNIFIED_PUSH) {
+            // Not before the purge: that ends the session, and an endpoint that came earlier would be dropped.
+            runCatching { renewUnifiedPush() }
+                .onFailure { android.util.Log.e("PushSyncCoordinator", "Could not ask for a new UnifiedPush endpoint", it) }
+        } else if (isReplacement) {
             fetchRegistrationCredential()?.let { syncLocked(it.token, it.transport, it.p256dh, it.auth) }
                 ?: repository.updateSyncState(lastSyncAtEpochMs = null, syncError = UNAVAILABLE_CREDENTIAL)
         }

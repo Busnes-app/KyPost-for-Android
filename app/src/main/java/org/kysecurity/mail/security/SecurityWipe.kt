@@ -138,11 +138,15 @@ object SecurityWipe {
                 try {
                     runWipe(context, webViewMayBeLoaded)
                 } finally {
-                    org.kysecurity.mail.MailBackgroundExecutor.resume()
                     // The process goes on. Graphs from before still hold the deleted files' contents and
                     // the key set whose master key is gone: what they save now, a new pairing too, can't
                     // be read after a restart. Here, not only in AppRestart: not every caller relaunches.
-                    AppRestart.invalidateGraphs()
+                    // Before resume, or mail work in between uses them and creates the database again.
+                    try {
+                        AppRestart.invalidateGraphs()
+                    } finally {
+                        org.kysecurity.mail.MailBackgroundExecutor.resume()
+                    }
                 }
             }
         }
@@ -180,7 +184,9 @@ object SecurityWipe {
             .getOrNull()
 
         // Read now: the push state goes below. A resumed wipe can't tell any more, and then it is Firebase too.
-        val usesChannelTransport = PushRuntime.graph(appContext).repository.usesChannelTransport()
+        val usesChannelTransport = runCatching { PushRuntime.graph(appContext).repository.usesChannelTransport() }
+            .onFailure { android.util.Log.w(TAG, "Could not read the push transport before wiping", it) }
+            .getOrDefault(true)
 
         // ORDER IS THE POINT: local plaintext first, network last. A force-stop must lose nothing.
         step("inMemoryPlaintext") {
@@ -364,9 +370,11 @@ object SecurityWipe {
         // The server still knows this phone and Firebase would still deliver: the erased account's senders
         // and subjects would reach the next one. Not a failed wipe, see above, but nothing is paired before
         // it is cut. A wipe that stops before this line is resumed and comes here again.
-        if (usesChannelTransport && !fcmTornDown && deregistered !is org.kysecurity.mail.push.DeregisterResult.Success) {
+        if (usesChannelTransport && !fcmTornDown) {
+            val route = setOf(org.kysecurity.mail.push.CHANNEL_TRANSPORT)
+            val told = deregistered is org.kysecurity.mail.push.DeregisterResult.Success
             step("pushTransportMark") {
-                check(oweTransports(appContext, setOf(org.kysecurity.mail.push.CHANNEL_TRANSPORT))) { "could not save it" }
+                check(oweTransports(appContext, if (told) org.kysecurity.mail.push.onlyQueued(route) else route)) { "could not save it" }
             }
         }
 
@@ -466,7 +474,8 @@ object SecurityWipe {
     /** [name] can deliver nothing any more. If this can't be saved, the next start cuts it again. */
     fun transportCut(context: Context, name: String) {
         val owed = transportsOwed(context)
-        if (name in owed) saveTransportsOwed(context, owed - name)
+        val left = owed - name - (name + org.kysecurity.mail.push.ONLY_QUEUED)
+        if (left != owed) saveTransportsOwed(context, left)
     }
 
     private fun saveTransportsOwed(context: Context, owed: Set<String>): Boolean =

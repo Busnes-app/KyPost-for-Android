@@ -180,19 +180,19 @@ class UnpairEveryStepTest {
         val resumed = mutableListOf<String>()
         start.purgeStepObserverForTest = { resumed += it }
         start.finishLeaving()
-        assertEquals("old pushes still arrive", unfinished, "transport" in resumed)
+        assertEquals("the first screen waits for Firebase", false, "transport" in resumed)
 
         val next = restarted()
         assertEquals("still unfinished", false, next.eraseUnfinished())
         // The server was never told: only a transport that is cut keeps the old account out.
-        assertEquals("the old account can deliver and nobody knows", !online, SecurityWipe.transportsOwed(context).isNotEmpty())
+        assertEquals("the old account can deliver and nobody knows", unfinished || !online, SecurityWipe.transportsOwed(context).isNotEmpty())
         assertEquals(online, next.cutOwedTransports())
         if (!online) {
             online = true
             assertTrue(next.cutOwedTransports())
             online = false
-            assertEquals("still owed", emptySet<String>(), SecurityWipe.transportsOwed(context))
         }
+        assertEquals("still owed", emptySet<String>(), SecurityWipe.transportsOwed(context))
         assertEquals("a pin is missed", TlsPinState.NeverPaired, next.tlsPinState())
         assertEquals(null, next.reconnectExpectation())
         next.savePairing(pairing("other"))

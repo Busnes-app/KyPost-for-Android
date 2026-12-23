@@ -1,0 +1,48 @@
+package org.kysecurity.mail.push
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.kysecurity.mail.ProcessState
+
+/** What both push services do with a message that arrived. One place, because the two copies drifted: only
+ *  one of them tied what it stored to the account it came for. */
+internal object PushReceiver {
+    private const val TAG = "PushReceiver"
+
+    /** [route] is the transport's name in [org.kysecurity.mail.security.SecurityWipe.transportsOwed]. */
+    fun receive(context: Context, route: String, scope: CoroutineScope, data: () -> Map<String, String>) {
+        // Before the check: an unpair that begins after it ends this session, and with it all of the below.
+        val generation = ProcessState.generation()
+        val graph = PushRuntime.graph(context)
+        if (!graph.repository.acceptsPushes(route)) {
+            android.util.Log.w(TAG, "Dropping push: it is not the paired account's")
+            return
+        }
+        // Any delivery proves the transport is alive, which is what the pull heartbeat waits on.
+        scope.launch { graph.repository.markPushReceived(System.currentTimeMillis(), generation) }
+
+        val incoming = IncomingPushRouter.route(data()) ?: return
+        if (incoming is IncomingPush.Mail) scope.launch { graph.repository.appendPayload(incoming.payload, generation) }
+        show(context, incoming, generation)
+    }
+
+    /** Shows [incoming] unless session [generation], which it came for, has ended. Checked after it is
+     *  posted: an unpair ends the session first and then clears the notifications, so either that clears
+     *  this one, or the check sees the end. */
+    fun show(context: Context, incoming: IncomingPush, generation: Long) = when (incoming) {
+        is IncomingPush.Mfa -> {
+            PushNotificationDispatcher.showMfaChallenge(context, incoming.payload)
+            if (!ProcessState.isCurrent(generation)) {
+                PushNotificationDispatcher.cancelMfaChallenge(context, incoming.payload.challengeId)
+                PushRuntime.graph(context).mfaChallengeTracker.clear(incoming.payload.challengeId)
+            }
+            Unit
+        }
+        is IncomingPush.Mail -> {
+            PushNotificationDispatcher.show(context, incoming.payload)
+            if (!ProcessState.isCurrent(generation)) PushNotificationDispatcher.cancelMail(context, incoming.payload)
+            Unit
+        }
+    }
+}

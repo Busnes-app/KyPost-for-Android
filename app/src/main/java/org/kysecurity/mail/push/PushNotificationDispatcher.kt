@@ -168,6 +168,9 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             .forEach { manager.cancel(it.tag, it.id) }
     }
 
+    fun cancelMail(context: Context, payload: PushPayload) =
+        NotificationManagerCompat.from(context).cancel(uniqueNotificationId("mail-${payload.messageId}"))
+
     /** The tap target for a mail notification. Both forms of the row carry the same one — the
      *  unlock gate is on the Activity, not on which form was tapped. */
     private fun mailPendingIntent(context: Context, payload: PushPayload, notificationId: Int): PendingIntent {
