@@ -179,10 +179,12 @@ internal class EnrollmentVault(
         Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secretKey()) }
     }.getOrNull()
 
-    fun openCipher(iv: ByteArray): Cipher? = runCatching {
+    fun openCipher(iv: ByteArray): Cipher? = runCatching { openCipherOrThrow(iv) }.getOrNull()
+
+    /** For the probe: only the exception tells a key that is invalidated from a Keystore that is busy. */
+    internal fun openCipherOrThrow(iv: ByteArray): Cipher =
         Cipher.getInstance("AES/GCM/NoPadding")
             .apply { init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv)) }
-    }.getOrNull()
 
     /**
      * True only once the complete record is synced to disk, renamed into place, and the rename
@@ -299,8 +301,10 @@ internal class EnrollmentVault(
      *  probes catch failures at their own boundary; the opener maps them to OpenOutcome.Failed.
      *  Reading never rewrites: a legacy record stays where it is until [store] replaces it. */
     fun stored(): StoredRecord? {
-        if (recordFile.exists()) return parseRecord()
-        if (!legacyFile.exists()) return null
+        // notExists, not !exists(): that is true on a storage error as well.
+        if (!Files.notExists(recordFile.toPath())) return parseRecord()
+        if (Files.notExists(legacyFile.toPath())) return null
+        check(legacyFile.canRead()) { "Unreadable enrollment vault" } // preferences would just read as empty
         val iv = prefs.getString(KEY_IV, null)
         val ct = prefs.getString(KEY_CT, null)
         if (iv == null && ct == null) return null

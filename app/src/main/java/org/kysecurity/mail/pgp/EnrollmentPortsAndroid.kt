@@ -84,8 +84,10 @@ internal class AndroidEnrollmentTransport(
             val vault = EnrollmentVault(appContext)
             val removal = vault.teardownReport()
             val p = pairing()
+            val status = probeEnrollment(vault)
             when {
-                vault.hasBlob() && probeEnrollment(vault) != EnrollmentStatus.KEY_INVALIDATED -> EnrollmentCallResult.Ok
+                // Keys that work, or no telling: the server hears nothing.
+                status != EnrollmentStatus.NO_BLOB && status != EnrollmentStatus.KEY_INVALIDATED -> EnrollmentCallResult.Ok
                 p == null -> EnrollmentCallResult.Unauthorized
                 else -> send(p, EnrollmentReport.NotEnrolled).also {
                     if (removal != null && teardownReportSpent(it)) vault.clearTeardownReport(removal)

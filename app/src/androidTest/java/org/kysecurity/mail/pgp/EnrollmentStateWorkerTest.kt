@@ -1,6 +1,8 @@
 package org.kysecurity.mail.pgp
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
@@ -20,12 +22,16 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PushRuntime
+import java.io.File
+import java.security.KeyStore
+import java.security.ProviderException
 import java.util.concurrent.CountDownLatch
 
 @RunWith(AndroidJUnit4::class)
@@ -102,6 +108,73 @@ class EnrollmentStateWorkerTest {
         assertEquals(ListenableWorker.Result.success(), workerRun(server))
         assertEquals(listOf<EnrollmentReport>(EnrollmentReport.NotEnrolled), server.heard)
         assertFalse(EnrollmentVault(context).teardownReportPending())
+    }
+
+    /** A record that is there but can't be read is no removal, whatever else is noted: the server would forget
+     *  a phone that still holds its keys. */
+    @Test
+    fun aRecordThatCannotBeReadIsNotReported() = paired { server, _ ->
+        val folder = File(context.cacheDir, "vault").apply { deleteRecursively() }
+        val files = File(folder, "files").apply { mkdirs() }
+        val moved = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir() = files
+            override fun getDataDir() = folder
+        }
+        val legacy = File(folder, "shared_prefs/${EnrollmentVault.PREFS_FILE}.xml")
+        val vault = EnrollmentVault(moved)
+        suspend fun runWorker() =
+            EnrollmentStateWorker.reportNow(moved, 0, account = { pairing }) { _, report -> server.take(report) }
+        suspend fun nothingIsSaid(why: String) {
+            assertTrue(vault.markTeardownReport())
+            val transport = AndroidEnrollmentTransport(moved) { _, report -> server.take(report) }
+            runWorker()
+            assertEquals(why, EnrollmentCallResult.Ok, transport.beginSetup())
+            transport.endSetup()
+            assertEquals(why, emptyList<EnrollmentReport>(), server.heard)
+            assertTrue("$why: the removal is forgotten", vault.teardownReportPending())
+        }
+        try {
+            assertTrue(vault.ensureKey() && vault.store(ByteArray(12), ByteArray(48), VaultRecordKind.KEYRING))
+            val record = files.listFiles()!!.single()
+            assertTrue(record.setReadable(false))
+            nothingIsSaid("the record can't be read")
+            assertTrue(record.setReadable(true) && files.setExecutable(false))
+            assertFalse("the folder can be searched, so this proves nothing", record.exists())
+            nothingIsSaid("the folder can't be searched")
+            assertTrue(files.setExecutable(true))
+            val good = record.readBytes()
+            record.writeBytes(byteArrayOf(1, 2))
+            nothingIsSaid("the record is damaged")
+            record.writeBytes(good)
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(EnrollmentVault.ALIAS)
+            nothingIsSaid("the record is there, its key isn't")
+            assertTrue(record.delete() && legacy.parentFile!!.mkdirs() && legacy.createNewFile() && legacy.setReadable(false))
+            nothingIsSaid("the older store can't be read")
+
+            assertTrue(legacy.delete())
+            runWorker()
+            assertEquals("with no record left it is a removal", listOf<EnrollmentReport>(EnrollmentReport.NotEnrolled), server.heard)
+        } finally {
+            files.setExecutable(true)
+            folder.deleteRecursively()
+        }
+    }
+
+    /** Busy, as it can be for a moment after a restart, at whichever call. Only its own verdict counts. */
+    @Test
+    fun aKeystoreThatDoesNotAnswerIsNoInvalidatedKey() {
+        enroll(ack)
+        for (working in 0..1) {
+            var calls = 0
+            val busy = EnrollmentVault(context) {
+                if (calls++ < working) KeyStore.getInstance("AndroidKeyStore").apply { load(null) } else throw ProviderException("busy")
+            }
+            assertNotEquals(EnrollmentStatus.KEY_INVALIDATED, probeEnrollment(busy))
+        }
+        assertEquals(EnrollmentStatus.NO_KEY, probeEnrollment(EnrollmentVault(context) { throw ProviderException("busy") }))
+        val invalidated = EnrollmentVault(context) { throw KeyPermanentlyInvalidatedException() }
+        assertEquals(EnrollmentStatus.KEY_INVALIDATED, probeEnrollment(invalidated))
     }
 
     /** The removal's report is still on its way when encrypted mail is set up again. */
