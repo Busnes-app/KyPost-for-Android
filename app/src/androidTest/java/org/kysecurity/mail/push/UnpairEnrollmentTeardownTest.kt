@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.security.KeyStore
@@ -31,6 +32,15 @@ class UnpairEnrollmentTeardownTest {
         registrationUrl = "https://127.0.0.1:1/register", pairingToken = "token",
         deviceId = "device", deviceSecret = "secret", pairedAtEpochMs = 1L,
     )
+
+    /** An earlier class may have deleted the store's file (SecurePairingStoreTest, the wipes). The graph
+     *  then keeps the old file's copy, and what these tests read back is not what the repository wrote.
+     *  After the app's own start, which finishes an unfinished unpair too. */
+    @Before
+    fun theGraphReadsTheFileOnDisk() {
+        runBlocking { SecurityWipe.startupVerdict.await() }
+        PushRuntime.invalidate()
+    }
 
     @Test
     fun clearingThePairingDestroysTheEnrollment(): Unit = runBlocking {
