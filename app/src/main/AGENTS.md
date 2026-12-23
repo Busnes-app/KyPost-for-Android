@@ -526,7 +526,7 @@ Owns production Android app code and resources.
   `NO_BLOB` with the teardown marker `EnrollmentTeardown.destroy` leaves in the same preferences
   (`markTeardownReport`; `store` clears it, the worker clears it only when the report landed or no
   device row remains (`teardownReportSpent`: Ok, Unauthorized, NotFound), never on a transient
-  failure even past the attempt ceiling,
+  failure even past the attempt ceiling, and only the revision it reported,
   and the account-scoped purge clears it because a dropped pairing has no device row to correct;
   `clearKeyringAck` removes only the two acknowledgement keys so key regeneration and `destroy`
   leave the marker alone).

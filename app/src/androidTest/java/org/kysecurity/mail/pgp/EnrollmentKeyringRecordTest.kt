@@ -119,4 +119,18 @@ class EnrollmentKeyringRecordTest {
         assertTrue(vault.clearTeardownReport())
         assertFalse(vault.teardownReportPending())
     }
+
+    /** A report on its way when the key is removed again: its answer is about the first removal only. */
+    @Test
+    fun anAnswerAboutAnEarlierRemovalLeavesTheLaterOne() {
+        val vault = EnrollmentVault(context)
+        assertTrue(vault.markTeardownReport())
+        val reported = vault.teardownReport()!!
+        assertTrue(vault.markTeardownReport())
+
+        assertFalse(vault.clearTeardownReport(reported))
+        assertTrue(vault.teardownReportPending())
+        assertTrue(vault.clearTeardownReport(vault.teardownReport()!!))
+        assertFalse(vault.teardownReportPending())
+    }
 }

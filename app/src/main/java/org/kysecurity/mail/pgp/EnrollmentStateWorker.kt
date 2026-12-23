@@ -77,14 +77,15 @@ internal class EnrollmentStateWorker(
         }
 
         val vault = EnrollmentVault(applicationContext)
-        val tornDown = vault.teardownReportPending()
-        val report = enrollmentReportFor(probeEnrollment(vault), vault.keyringAck(), tornDown)
+        val removal = vault.teardownReport()
+        val report = enrollmentReportFor(probeEnrollment(vault), vault.keyringAck(), removal != null)
             ?: return Result.success()
 
         // The pinned factory, as every client carrying the device credential uses; the default is unpinned.
         val clients = EnrollmentClients(callFactory = pinnedPairingCallFactory(applicationContext))
         val result = clients.reportState(pairing.serverUrl, deviceId, deviceSecret, report)
-        if (tornDown && teardownReportSpent(result)) vault.clearTeardownReport()
+        // Only the removal this was about: one marked meanwhile has its own run, which must find it.
+        if (removal != null && teardownReportSpent(result)) vault.clearTeardownReport(removal)
         return when (enrollmentReportOutcome(result, runAttemptCount)) {
             EnrollmentReportOutcome.DONE -> Result.success()
             EnrollmentReportOutcome.RETRY -> Result.retry()
