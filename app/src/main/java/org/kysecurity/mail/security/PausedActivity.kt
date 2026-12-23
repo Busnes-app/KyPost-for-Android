@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.kysecurity.mail.BuildConfig
 import org.kysecurity.mail.MainActivity
@@ -52,9 +53,11 @@ class PausedActivity : LockedActivity() {
         applyThemeToActivity(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                PushRuntime.graph(this@PausedActivity).access.state.collect { state ->
-                    state.pause?.let(::show) ?: leave()
-                }
+                PushRuntime.graph(this@PausedActivity).access.state
+                    .combine(RemovedAccountCover.state) { state, cover -> state.pause to cover.covering }
+                    .collect { (pause, covering) ->
+                        if (pause != null) show(pause) else if (!covering && !isFinishing) leave()
+                    }
             }
         }
         lifecycleScope.launch {

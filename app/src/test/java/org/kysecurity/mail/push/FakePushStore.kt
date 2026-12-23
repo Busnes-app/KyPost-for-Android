@@ -47,7 +47,7 @@ internal class FakePushStore(
     override fun reconnectExpectation(): ReconnectExpectation? = reconnectMarker
 
     override suspend fun savePairing(pairing: PairingData, credentialState: PushRepository.PairingCredentialState) {
-        check(!refusesPairings) { "not saved" }
+        if (refusesPairings) throw PairingNotSavedException()
         events += "persist:${pairing.deviceSecret}"
         backing.value = backing.value.copy(pairing = pairing)
         // As in SecurePairingStore.savePairing: a pairing names the account again, marker spent.

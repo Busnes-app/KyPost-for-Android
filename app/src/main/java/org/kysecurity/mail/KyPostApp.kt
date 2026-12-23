@@ -45,6 +45,12 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
                 runCatching { PushRuntime.graph(this@KyPostApp).repository.finishLeaving() }
                     .onFailure { android.util.Log.e("KyPostApp", "Could not finish an unpair", it) }
             }
+            // Android rebuilds screens from what they saved before the process ended, a draft included.
+            if (verdict != null ||
+                runCatching { PushRuntime.graph(this@KyPostApp).repository.keepsNoAccount() }.getOrDefault(false)
+            ) {
+                org.kysecurity.mail.security.RemovedAccountCover.closeRestored()
+            }
             SecurityWipe.startupVerdict.complete(verdict)
             if (verdict != null) return@launch
 

@@ -167,7 +167,7 @@ class PushSyncCoordinator(
         // NeverPaired, and every credentialed call then goes out through the unpinned TOFU
         // window until some later resync happens to repair it.
         result.tlsPin?.let { repository.saveTlsPin(capturePinBaseline(it, pairing.serverUrl)) }
-        persistSuccess(pairing, result, asked, credentialState)
+        persistSuccess(pairing, result, asked, credentialState)?.let { return it }
         // After the replacement purge above, which clears the endpoint along with the pairing.
         recordUnifiedPush(credential.transport, credential.token, credential.p256dh, credential.auth)
         return result
@@ -270,20 +270,26 @@ class PushSyncCoordinator(
 
     private fun pollMs(seconds: Long) = seconds.coerceIn(1L, MAX_POLL_MS / 1_000L) * 1_000L
 
+    /** The error to report when the pairing could not be saved, else null. */
     private suspend fun persistSuccess(
         pairing: PairingData,
         result: NativeRegistrationResult.Success,
         asked: PhoneTime,
         credentialState: PushRepository.PairingCredentialState,
-    ) {
-        repository.saveConfirmedPairing(
-            pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
-            credentialState,
-            asked,
-        )
+    ): NativeRegistrationResult.Error? {
+        try {
+            repository.saveConfirmedPairing(
+                pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
+                credentialState,
+                asked,
+            )
+        } catch (e: PairingNotSavedException) {
+            return NativeRegistrationResult.Error(e.message.orEmpty())
+        }
         persistDelivery(pairing, result)
         repository.updateTransport(result.transport)
         repository.updateSyncState(lastSyncAtEpochMs = result.syncedAtEpochMs, syncError = null)
+        return null
     }
 
     suspend fun syncCurrentPairingToken(): NativeRegistrationResult {
@@ -434,7 +440,11 @@ class PushSyncCoordinator(
         )
         when (result) {
             is NativeRegistrationResult.Success -> {
-                persistSuccess(pairing, result, asked, credentialState)
+                persistSuccess(pairing, result, asked, credentialState)?.let { failed ->
+                    // The same disk may refuse this too; the caller has the message either way.
+                    runCatching { repository.updateSyncState(lastSyncAtEpochMs = null, syncError = failed.message) }
+                    return failed
+                }
                 refreshTlsPin(result.tlsPin, pairing.serverUrl)
                 recordUnifiedPush(transport, token, p256dh, auth)
             }

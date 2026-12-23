@@ -132,6 +132,29 @@ sealed interface SecretWrite {
     }
 }
 
+/** The new pairing is not on disk, and nothing else has changed: a pause goes on, and the data stays.
+ *  The server has replaced the old credential by then, so the message says what to do. */
+class PairingNotSavedException :
+    java.io.IOException("This phone could not save the pairing. Free some space and pair again.")
+
+private val SECRET_KEYS = listOf(
+    KEY_DEVICE_SECRET, KEY_DEVICE_SECRET_CIPHERTEXT, KEY_DEVICE_SECRET_SALT, KEY_DEVICE_SECRET_IV,
+    KEY_DEVICE_SECRET_VERSION, KEY_DEVICE_SECRET_PENDING_CIPHERTEXT, KEY_DEVICE_SECRET_PENDING_IV,
+)
+
+/** Everything [SecurePairingStore.savePairing] writes or removes. */
+private val PAIRING_KEYS = SECRET_KEYS + listOf(
+    KEY_SUBSCRIBER_ID, KEY_SERVER_URL, KEY_REGISTRATION_URL, KEY_PAIRING_TOKEN, KEY_DEVICE_ID, KEY_PAIRED_AT,
+    KEY_RECONNECT_SUB, KEY_RECONNECT_SRV,
+)
+
+/** Everything [SecurePairingStore.clearPairing] writes or removes. */
+private val CLEARED_KEYS = PAIRING_KEYS + listOf(
+    KEY_TLS_PIN, KEY_TLS_PINS, KEY_TLS_PIN_HOST, KEY_RELAY_IDENTITY_KEY, KEY_TLS_PIN_STATEMENT_AT,
+    KEY_TLS_PINS_ARE_LEAVES, KEY_LEAVING_KEEPS_CONTACTS,
+    KEY_ACCESS_CONFIRMED_WALL, KEY_ACCESS_CONFIRMED_ELAPSED, KEY_ACCESS_CONFIRMED_BOOT, KEY_ACCESS_PAUSE,
+)
+
 /** Holds pairing proof material in a Keystore-backed EncryptedSharedPreferences file.
  *
  *  CONSTRUCTION IS DISK AND KEYSTORE I/O. It was written `by lazy`, which read as "cheap to
@@ -225,7 +248,28 @@ class SecurePairingStore(context: Context) {
         _everPaired.value = true
     }
 
-    /** Writes the pairing, applying [secret] to the stored `deviceSecret`. */
+    /** False when [editor] is not on disk. A commit that failed still changed the copy in memory, and
+     *  the next one would write it: [keys], all that [editor] touches, are put back as they were. */
+    private fun commitOrUndo(keys: List<String>, editor: SharedPreferences.Editor): Boolean {
+        val before = prefs.all
+        if (editor.commit()) return true
+        val undo = prefs.edit()
+        for (key in keys) {
+            when (val value = before[key]) {
+                is String -> undo.putString(key, value)
+                is Long -> undo.putLong(key, value)
+                is Int -> undo.putInt(key, value)
+                is Boolean -> undo.putBoolean(key, value)
+                is Set<*> -> undo.putStringSet(key, value.filterIsInstance<String>().toSet())
+                else -> undo.remove(key)
+            }
+        }
+        undo.commit()
+        return false
+    }
+
+    /** Writes the pairing, applying [secret] to the stored `deviceSecret`.
+     *  @throws PairingNotSavedException when it is not on disk; the previous one is still in place. */
     suspend fun savePairing(pairing: PairingData, secret: SecretWrite) {
         withContext(Dispatchers.IO + NonCancellable) {
             val editor = prefs.edit()
@@ -259,7 +303,7 @@ class SecurePairingStore(context: Context) {
                 is SecretWrite.Plaintext ->
                     editor.clearWrappedSecret().putString(KEY_DEVICE_SECRET, secret.secret)
             }
-            editor.commit()
+            if (!commitOrUndo(PAIRING_KEYS, editor)) throw PairingNotSavedException()
             markEverPaired()
         }
         _pairing.value = readPairing(credentialKeys = null)
@@ -428,18 +472,9 @@ class SecurePairingStore(context: Context) {
      *  when that is not on disk. */
     suspend fun markLeaving(keepContacts: Boolean, contactsOwner: ReconnectExpectation? = null): Boolean = pinWrites.withLock {
         withContext(Dispatchers.IO + NonCancellable) {
-            val before = unfinishedLeaving()
             val editor = prefs.edit().putBoolean(KEY_LEAVING_KEEPS_CONTACTS, keepContacts)
             contactsOwner?.let { editor.putString(KEY_CONTACTS_OWNER_SUB, it.subscriberId).putString(KEY_CONTACTS_OWNER_SRV, it.serverUrl) }
-            val saved = editor.commit()
-            if (!saved) {
-                // A commit that failed still changed the copy in memory.
-                val undo = prefs.edit()
-                if (before == null) undo.remove(KEY_LEAVING_KEEPS_CONTACTS) else undo.putBoolean(KEY_LEAVING_KEEPS_CONTACTS, before)
-                if (contactsOwner != null) undo.remove(KEY_CONTACTS_OWNER_SUB).remove(KEY_CONTACTS_OWNER_SRV)
-                undo.commit()
-            }
-            saved
+            commitOrUndo(listOf(KEY_LEAVING_KEEPS_CONTACTS, KEY_CONTACTS_OWNER_SUB, KEY_CONTACTS_OWNER_SRV), editor)
         }
     }
 
@@ -496,7 +531,7 @@ class SecurePairingStore(context: Context) {
                     .putString(KEY_RECONNECT_SRV, leaving.serverUrl)
                 else -> Unit
             }
-            if (!editor.commit()) return@withContext false
+            if (!commitOrUndo(CLEARED_KEYS, editor)) return@withContext false
             if (rememberForReconnect) tlsPinTripwire.edit().clear().commit()
             true
         }
