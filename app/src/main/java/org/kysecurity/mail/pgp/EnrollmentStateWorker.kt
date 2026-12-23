@@ -83,7 +83,9 @@ internal class EnrollmentStateWorker(
 
         // The pinned factory, as every client carrying the device credential uses; the default is unpinned.
         val clients = EnrollmentClients(callFactory = pinnedPairingCallFactory(applicationContext))
-        val result = clients.reportState(pairing.serverUrl, deviceId, deviceSecret, report)
+        val result = sendReport(applicationContext, report) {
+            clients.reportState(pairing.serverUrl, deviceId, deviceSecret, report)
+        }
         // Only the removal this was about: one marked meanwhile has its own run, which must find it.
         if (removal != null && teardownReportSpent(result)) vault.clearTeardownReport(removal)
         return when (enrollmentReportOutcome(result, runAttemptCount)) {
@@ -103,6 +105,23 @@ internal class EnrollmentStateWorker(
             OneTimeWorkRequestBuilder<EnrollmentStateWorker>()
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
+
+        /** [send]s [report]. A key stored while "not enrolled" was on its way makes that untrue, and the
+         *  server may have taken it after the setup's own report: then the state now is sent once more,
+         *  after this request. Also when this run was replaced, which does not call the request back. */
+        internal suspend fun sendReport(
+            context: Context,
+            report: EnrollmentReport,
+            send: suspend () -> EnrollmentCallResult,
+        ): EnrollmentCallResult = try {
+            send()
+        } finally {
+            if (report == EnrollmentReport.NotEnrolled) {
+                val vault = EnrollmentVault(context)
+                val now = enrollmentReportFor(probeEnrollment(vault), vault.keyringAck())
+                if (now != null && now != EnrollmentReport.NotEnrolled) enqueue(context)
+            }
+        }
 
         fun enqueue(context: Context) {
             WorkManager.getInstance(context.applicationContext)
