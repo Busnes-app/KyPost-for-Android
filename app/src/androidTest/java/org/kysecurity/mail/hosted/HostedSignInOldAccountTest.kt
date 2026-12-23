@@ -38,7 +38,6 @@ import org.kysecurity.mail.push.ChannelTeardown
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PushReceiver
 import org.kysecurity.mail.push.PushRuntime
-import org.kysecurity.mail.push.onlyQueued
 import org.kysecurity.mail.security.SecurityWipe
 
 /** Browser sign-in on a phone that can't reach Firebase, after another account was removed. The whole way from the
@@ -66,15 +65,21 @@ class HostedSignInOldAccountTest {
     @After
     fun clean(): Unit = runBlocking {
         ChannelTeardown.forTest = null
-        context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
         repo.clearPairing(routesDealtWith = true)
+        context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
         DataRuntime.graph(context).database.hostedBookDao().forget()
     }
 
     @Test
-    fun goesThroughWhenTheServerWasTold(): Unit = runBlocking {
-        repo.unpairDevice(PushRuntime.graph(context).deregisterClient, serverRemovedIt = true)
-        assertEquals("nothing is left over, so this proves nothing", onlyQueued(setOf(CHANNEL_TRANSPORT)), SecurityWipe.transportsOwed(context))
+    fun goesThroughWhenTheServerWasTold() = goesThrough(serverTold = true)
+
+    /** That server may be gone for good, and Google never reached again: nobody is locked out for it. */
+    @Test
+    fun goesThroughWhenTheServerWasNotTold() = goesThrough(serverTold = false)
+
+    private fun goesThrough(serverTold: Boolean): Unit = runBlocking {
+        repo.unpairDevice(PushRuntime.graph(context).deregisterClient, serverRemovedIt = serverTold)
+        assertEquals("nothing is left over, so this proves nothing", setOf(CHANNEL_TRANSPORT), SecurityWipe.transportsOwed(context))
         signIn()
         assertEquals("new", repo.pairingForAuthenticatedCall()?.subscriberId)
 
@@ -87,9 +92,11 @@ class HostedSignInOldAccountTest {
         assertNull(state.lastPushReceivedAtEpochMs)
     }
 
+    /** What the old account left on the phone would be the next one's. */
     @Test
-    fun isRefusedBeforeTheCodeIsSpentWhenTheServerWasNotTold(): Unit = runBlocking {
-        repo.unpairDevice(PushRuntime.graph(context).deregisterClient)
+    fun isRefusedBeforeTheCodeIsSpentWhileAnEraseIsUnfinished(): Unit = runBlocking {
+        repo.unpairDevice(PushRuntime.graph(context).deregisterClient, serverRemovedIt = true)
+        assertTrue(SecurityWipe.markOwed(context))
         assertTrue(runCatching { signIn() }.isFailure)
         assertEquals(emptyList<String>(), asked)
         assertNull(repo.pairingForAuthenticatedCall())

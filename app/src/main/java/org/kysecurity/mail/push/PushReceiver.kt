@@ -15,14 +15,18 @@ internal object PushReceiver {
         // Before the check: an unpair that begins after it ends this session, and with it all of the below.
         val generation = ProcessState.generation()
         val graph = PushRuntime.graph(context)
-        if (graph.syncCoordinator.replacing || !graph.repository.acceptsPushes(route)) {
-            android.util.Log.w(TAG, "Dropping push: it is not the paired account's")
-            return
-        }
         val values = data()
-        if (!graph.repository.isForThisPairing(values)) {
-            android.util.Log.w(TAG, "Dropping push: it names another pairing")
-            return
+        when (graph.repository.pushVerdict(route, values[DEVICE_FIELD], graph.syncCoordinator.replacing)) {
+            PushVerdict.TAKE -> Unit
+            PushVerdict.PULL -> {
+                android.util.Log.w(TAG, "Not using a push that may be another account's; asking the server")
+                PullScheduler.pullNow(context)
+                return
+            }
+            PushVerdict.DROP -> {
+                android.util.Log.w(TAG, "Dropping push: it is not the paired account's")
+                return
+            }
         }
         // Any delivery proves the transport is alive, which is what the pull heartbeat waits on.
         scope.launch { graph.repository.markPushReceived(System.currentTimeMillis(), generation) }

@@ -86,7 +86,7 @@ internal object HostedSignIn {
                 throw e
             } catch (_: Exception) {
                 flow?.clear()
-                Toast.makeText(activity, R.string.book_signin_failed, Toast.LENGTH_LONG).show()
+                signInFailed(activity)
             }
         }
     }
@@ -116,13 +116,19 @@ class HostedCallbackActivity : LockedActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                Toast.makeText(this@HostedCallbackActivity, R.string.book_signin_failed, Toast.LENGTH_LONG).show()
+                signInFailed(this@HostedCallbackActivity)
             } finally {
                 flow.clear()
                 finish()
             }
         }
     }
+}
+
+/** An unfinished erase is the one thing that keeps an account out, and only a restart ends it: say that. */
+private fun signInFailed(context: Context) {
+    val unfinished = PushRuntime.graph(context).repository.eraseUnfinished()
+    Toast.makeText(context, if (unfinished) R.string.push_pairing_blocked_wipe else R.string.book_signin_failed, Toast.LENGTH_LONG).show()
 }
 
 /** What the callback does, apart from its screen. [wrap] asks the person to unlock. */
@@ -134,9 +140,9 @@ internal object HostedCompletion {
         val graph = PushRuntime.graph(context)
         val repo = graph.repository
         val transport = HostedTransport(calls, flow.origin)
-        check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.eraseUnfinished())
-        // Before the code is spent: the previous account's notifications must not reach this one.
-        check(graph.syncCoordinator.cutOwedTransports()) { "the previous account can still be delivered" }
+        check(!isLocked() && ProcessState.isCurrent(flow.session))
+        // Before the code is spent. It also cuts what the previous account could still come by.
+        check(graph.syncCoordinator.mayRegister()) { "an erase is unfinished" }
         val exchanged = transport.post("/api/auth/native/oidc/exchange", flow.exchange(raw))
         val binding = transport.post("/api/auth/sso/keyring-binding", kotlinx.serialization.json.buildJsonObject {},
             exchanged.string("setupToken"))
@@ -151,7 +157,7 @@ internal object HostedCompletion {
             val row = requireNotNull(wrap(pair, scope, secret))
             graph.syncCoordinator.withRegistrationsHeld {
                 check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.replacesAnotherAccount(pair) &&
-                    !repo.eraseUnfinished() && !org.kysecurity.mail.security.SecurityWipe.accountsBlocked(context))
+                    !repo.eraseUnfinished())
                 val credentials = repo.currentCredentialState()
                 check(credentials !is PushRepository.PairingCredentialState.Unavailable)
                 val dao = db.hostedBookDao()

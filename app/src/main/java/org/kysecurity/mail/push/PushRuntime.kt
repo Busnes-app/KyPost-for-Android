@@ -58,9 +58,8 @@ class PushGraph(context: Context) {
             if (result !is DeregisterResult.Success) {
                 android.util.Log.w("PushGraph", "Replaced account not deregistered: $result")
             }
-            result is DeregisterResult.Success
         },
-        cutReplacedTransport = { serverTold -> repository.cutReplacedTransport(serverTold) },
+        cutReplacedTransport = { repository.cutReplacedTransport() },
         renewUnifiedPush = { UnifiedPushRegistrar.registerAgain(appContext) },
         cutOwed = { repository.cutOwedTransports() },
     )

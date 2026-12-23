@@ -327,6 +327,25 @@ class UnpairEnrollmentTeardownTest {
         }
     }
 
+    /** From then on a push has to prove whose it is. If that can't be written down, nothing goes yet. */
+    @Test
+    fun anUnpairThatCannotNoteThatAnAccountWasHereRemovesNothing(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val vault = enroll()
+        val name = "org.kysecurity.mail.wipe_state"
+        context.getSharedPreferences(name, android.content.Context.MODE_PRIVATE).edit().clear().putBoolean("there", true).commit()
+        try {
+            whileUnsaveable(name) {
+                assertEquals(listOf("pushTransport"), repo.clearPairing(routesDealtWith = true))
+                assertTrue("the key is gone", vault.hasBlob())
+                assertEquals("sub", repo.state.first().pairing?.subscriberId)
+            }
+        } finally {
+            repo.clearPairing(routesDealtWith = true)
+        }
+    }
+
     /** What is left can't be written down, so the pairing must keep naming whose it is. */
     @Test
     fun anUnpairThatCannotRecordWhatItLeftKeepsThePairing(): Unit = runBlocking {
@@ -338,15 +357,22 @@ class UnpairEnrollmentTeardownTest {
         val prefs = context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         val file = java.io.File(context.dataDir, "shared_prefs/org.kysecurity.mail.wipe_state.xml")
-        val backup = java.io.File(file.path + ".bak").apply { writeText("") }
-        file.deleteRecursively(); file.mkdirs()
-        java.io.File(file, "held").writeText("x")
+        val backup = java.io.File(file.path + ".bak")
+        // Once the unpair is under way: it notes in the same file that an account was here, before anything goes.
+        repo.purgeStepObserverForTest = { step ->
+            if (step != "leaving" && !file.isDirectory) {
+                backup.writeText("")
+                file.delete(); file.mkdirs()
+                java.io.File(file, "held").writeText("x")
+            }
+        }
         try {
+            assertEquals(listOf("enrollment", "wipeMarker"), repo.clearPairing(routesDealtWith = true))
             assertFalse("the marker can be written, so this proves nothing", SecurityWipe.markOwed(context))
             assertFalse("a mark that is only in memory counts as written", SecurityWipe.markOwed(context))
-            assertEquals(listOf("enrollment", "wipeMarker"), repo.clearPairing(routesDealtWith = true))
             assertEquals("sub", repo.state.first().pairing?.subscriberId)
         } finally {
+            repo.purgeStepObserverForTest = null
             stuck.deleteRecursively()
             file.deleteRecursively()
             backup.delete()
