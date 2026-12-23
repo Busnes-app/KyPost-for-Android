@@ -2,9 +2,12 @@
 # Capture per-brand screen gallery (phone/tablet, light/dark) on a running CI emulator using a
 # dedicated -PallowScreenshots=true debug APK + opt-in StoreScreenshotTest instrumentation pass.
 # Never run this before unit or instrumentation tests, which assert ALLOW_SCREENSHOTS=false.
+# Ends with 3 on a failed StoreScreenshotTest or a missing picture; ci-repeat.sh never repeats that.
 # Usage: bash scripts/ci-screenshots.sh <KrotriPlay|KrotriGithub|KrotriFdroid|KyFdroid> [output-dir]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=scripts/ci-adb.sh
+. "$ROOT/scripts/ci-adb.sh"
 flavor=${1:-KrotriPlay}
 case $flavor in
     KrotriPlay)
@@ -95,7 +98,7 @@ run_capture_profile() {
     sleep 1
 
     local result
-    result=$(adb shell am instrument -w \
+    result=$(ADB_LIMIT=180 adb shell am instrument -w \
         -e class org.kysecurity.mail.StoreScreenshotTest \
         -e captureStoreScreenshots true \
         -e screenshotProfile "$profile" \
@@ -103,13 +106,13 @@ run_capture_profile() {
     printf '%s\n' "$result"
     if ! printf '%s\n' "$result" | grep -Eq 'OK \(1 test\)'; then
         echo "StoreScreenshotTest failed for profile=$profile" >&2
-        exit 1
+        exit 3
     fi
 
     mkdir -p "$out/$profile"
-    adb pull "/sdcard/Android/data/${pkg}/files/screenshots/${profile}/." "$out/${profile}/" >/dev/null
+    ADB_LIMIT=120 adb pull "/sdcard/Android/data/${pkg}/files/screenshots/${profile}/." "$out/${profile}/" >/dev/null
     for name in "${screens[@]}"; do
-        [ -s "$out/${profile}/${name}.png" ] || { echo "Missing or empty screenshot: $out/${profile}/${name}.png" >&2; exit 1; }
+        [ -s "$out/${profile}/${name}.png" ] || { echo "Missing or empty screenshot: $out/${profile}/${name}.png" >&2; exit 3; }
     done
 }
 
@@ -120,8 +123,8 @@ for cmd in "enter" "clock -e hhmm 1200" "notifications -e visible false" \
     adb shell am broadcast -a com.android.systemui.demo -e command $cmd >/dev/null
 done
 
-adb install -r "$app_apk" >/dev/null
-adb install -r "$test_apk" >/dev/null
+ADB_LIMIT=120 adb install -r "$app_apk" >/dev/null
+ADB_LIMIT=120 adb install -r "$test_apk" >/dev/null
 adb shell pm clear "$pkg" >/dev/null
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 

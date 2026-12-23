@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+. "$(dirname "$0")/ci-adb.sh"
 
 component=${1:-org.kysecurity.mail/org.kysecurity.mail.MainActivity}
 limit_ms=${KYPOST_STARTUP_LIMIT_MS:-4000}
@@ -7,7 +8,7 @@ times_file=$(mktemp)
 trap 'rm -f "$times_file"' EXIT
 
 # connectedAndroidTest removes its APKs during cleanup, so install the build being measured.
-adb install -r app/build/outputs/apk/krotriPlay/debug/app-krotri-play-debug.apk >/dev/null
+ADB_LIMIT=120 adb install -r app/build/outputs/apk/krotriPlay/debug/app-krotri-play-debug.apk >/dev/null
 
 # One warm-up absorbs emulator/package-manager startup; the next three runs are the measurement.
 i=0
