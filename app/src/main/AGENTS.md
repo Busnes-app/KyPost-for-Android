@@ -534,7 +534,8 @@ Owns production Android app code and resources.
   leave the marker alone).
   Because only a browser can deliver again, `NotEnrolled` never runs beside a setup (`RemovalReports`): the
   ceremony's `beginSetup` waits for a report on its way, says `NotEnrolled` itself when nothing this device can open
-  is stored, and publishes no key without an answer. Until `endSetup` the worker holds its own `NotEnrolled` back.
+  is stored, and publishes no key without an answer. A state report ends after 30 seconds; then setup
+  ends with `NO_ANSWER`, whose "Try again" starts over. Until `endSetup` the worker holds its own `NotEnrolled` back.
   `NO_KEY` (the catch-all probe exception) and an ordinary `NO_BLOB` say nothing: the worker runs
   on every unlock, and a device awaiting its first delivery looks exactly like `NO_BLOB`. A 409 on
   the ceremony's own acknowledgement is `ACKNOWLEDGEMENT_REFUSED`, a terminal failure whose copy

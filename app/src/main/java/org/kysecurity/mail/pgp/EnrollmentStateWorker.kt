@@ -53,13 +53,20 @@ internal fun teardownReportSpent(result: EnrollmentCallResult): Boolean = when (
 }
 
 /**
- * Keeps "not enrolled" away from a setup. The report makes the server forget what it delivered to this
- * device, and only a browser can deliver again. So it goes out before a setup publishes its key, or
- * after the setup has ended, and never while one is under way.
+ * Keeps "not enrolled" away from a setup.
  *
- * ponytail: a request the phone gave up on may still be taken by the server later than the whole setup.
- * Then the server refuses encrypted sending and the app says to set it up again. Closing that needs the
- * server to know which delivery a removal is about.
+ * Why the phone waits: the report makes the server forget what it delivered to this device. The server
+ * confirms only what it delivered, and only a browser can deliver again. A report that arrives after the
+ * delivery would leave a device that holds its keys refused. So it is answered before a setup publishes
+ * its key, or sent after the setup has ended, and never while one is under way.
+ *
+ * What stays possible: a request the phone gave up on can still be taken by the server later than the
+ * whole setup, the code typed in the browser included.
+ *
+ * How the person repairs that: encrypted sending is refused with a message to enroll again in the
+ * Security settings. Doing so makes a new delivery, and nothing is lost.
+ *
+ * ponytail: ruling it out needs the server to know which delivery a removal is about.
  */
 internal object RemovalReports {
     /** Held from the probe to the answer, also when the run that sends is replaced. */

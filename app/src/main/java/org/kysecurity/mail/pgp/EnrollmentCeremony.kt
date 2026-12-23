@@ -40,6 +40,8 @@ internal class EnrollmentCeremony(
      *  cannot report a deletion it never performed. */
     private var keyPairLive = false
 
+    private var unanswered = false
+
     private fun emit(state: EnrollmentUiState) = onState(state)
 
     /** True whenever no polling window is running; the Activity offers "Check again" on this. */
@@ -56,6 +58,7 @@ internal class EnrollmentCeremony(
     }
 
     private suspend fun runInner() {
+        unanswered = false
         // Opened while the account was being removed.
         if (!turn.isCurrent()) return failAndDestroy(FailureReason.ACCOUNT_LEFT)
         emit(EnrollmentUiState.CheckingIdentity)
@@ -110,6 +113,7 @@ internal class EnrollmentCeremony(
 
         // Answered before anything can be delivered: see RemovalReports.
         val begun = transport.beginSetup()
+        if (begun is EnrollmentCallResult.Failed) return failAndDestroy(FailureReason.NO_ANSWER)
         if (begun !is EnrollmentCallResult.Ok) return failAndDestroy(refusal(begun))
 
         // Mints a FRESH keypair, destroying any previous one. A key that outlives a ceremony is a
@@ -140,12 +144,13 @@ internal class EnrollmentCeremony(
         else -> FailureReason.PUBLISH_REJECTED
     }
 
-    /** Reopens a five-minute window against the **same** keypair: rotating would kill the code. */
+    /** Reopens a five-minute window against the **same** keypair: rotating would kill the code. Without
+     *  one, nothing has begun yet ([FailureReason.NO_ANSWER]) and everything is asked again. */
     suspend fun checkAgain() {
-        if (!keyPairLive) return
+        if (!keyPairLive && !unanswered) return
         isIdle = false
         try {
-            poll()
+            if (keyPairLive) poll() else runInner()
         } finally {
             isIdle = true
         }
@@ -199,6 +204,7 @@ internal class EnrollmentCeremony(
 
     private fun failAndDestroy(reason: FailureReason) {
         teardown()
+        unanswered = reason == FailureReason.NO_ANSWER
         // Whatever failed, it is no longer about this account.
         emit(EnrollmentUiState.Failed(if (turn.isCurrent()) reason else FailureReason.ACCOUNT_LEFT))
     }

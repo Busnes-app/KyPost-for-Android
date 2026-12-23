@@ -13,6 +13,7 @@ import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 
@@ -99,6 +100,9 @@ internal class EnrollmentClients(
     // Injected Call.Factory; see PairingAuthHeaders.kt for why every credentialed client takes one.
     private val callFactory: Call.Factory,
     private val json: Json = Json { ignoreUnknownKeys = true },
+    /** A state report holds up a setup until it has an answer, and a socket read can't be cancelled. OkHttp's
+     *  own limits are per read, so a server that sends a little at a time would never end one. */
+    private val stateTimeoutMillis: Long = 30_000,
 ) {
 
     suspend fun publishKey(
@@ -159,7 +163,7 @@ internal class EnrollmentClients(
             )
         }
         val body = json.encodeToString(request)
-        return call(serverUrl, "/api/pgp/device/enrollment-state", deviceId, deviceSecret, body) {
+        return call(serverUrl, "/api/pgp/device/enrollment-state", deviceId, deviceSecret, body, stateTimeoutMillis) {
             EnrollmentCallResult.Ok
         }
     }
@@ -170,6 +174,7 @@ internal class EnrollmentClients(
         deviceId: String,
         deviceSecret: String,
         body: String?,
+        timeoutMillis: Long? = null,
         onSuccess: (String) -> EnrollmentCallResult,
     ): EnrollmentCallResult {
         val url = pairingEndpoint(serverUrl, path)
@@ -181,7 +186,10 @@ internal class EnrollmentClients(
             .build()
 
         val result = withContext(Dispatchers.IO) {
-            callFactory.executeSync(request) { response ->
+            val calls = Call.Factory { r ->
+                callFactory.newCall(r).also { if (timeoutMillis != null) it.timeout().timeout(timeoutMillis, TimeUnit.MILLISECONDS) }
+            }
+            calls.executeSync(request) { response ->
                 Triple(response.code, response.body.string(), response.header("Retry-After"))
             }
         }
