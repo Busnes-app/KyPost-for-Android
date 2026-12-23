@@ -2,11 +2,14 @@ package org.kysecurity.mail.push
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.kysecurity.mail.ProcessState
 
 /** Drives App Pull mode and the push-mode heartbeat; the cursor is durable across both.
@@ -27,6 +30,7 @@ class PullSyncCoordinator(
     /** Restates this device's OpenPGP capabilities; see [capabilitiesRestated]. */
     private val refreshCapabilities: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    private val askPauseMs: Long = ASK_PAUSE_MS,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -49,10 +53,26 @@ class PullSyncCoordinator(
         scope.launch { runCatching { pullOnce() } }
     }
 
-    /** Safe to call when unpaired or while push is healthy; reports without touching the network. */
-    suspend fun pullOnce(): PullOutcome = pullGate.withLock { pullLocked() }
+    /** When the last pull with `evenIfHealthy` ended, by [System.nanoTime]. Guarded by [pullGate]. */
+    private var lastAskEnded: Long? = null
 
-    private suspend fun pullLocked(): PullOutcome {
+    /** Safe to call when unpaired or while push is healthy; reports without touching the network. [evenIfHealthy]
+     *  after a push that could not be used ([PushVerdict.PULL]): it says that something is there. Such pulls keep
+     *  [askPauseMs] apart. The wait can be cancelled, a pull that has begun can't: a mail could be in the history
+     *  by then and not be shown. */
+    suspend fun pullOnce(evenIfHealthy: Boolean = false): PullOutcome = pullGate.withLock {
+        if (!evenIfHealthy) return@withLock pullLocked(false)
+        lastAskEnded?.let { delay(askPauseMs - (System.nanoTime() - it) / 1_000_000) }
+        withContext(NonCancellable) {
+            try {
+                pullLocked(true)
+            } finally {
+                lastAskEnded = System.nanoTime()
+            }
+        }
+    }
+
+    private suspend fun pullLocked(evenIfHealthy: Boolean): PullOutcome {
         // Before the pairing read: an unpair while the pull is in flight ends this session, and
         // nothing from its reply may be written back (history, notifications, cursor, sync state).
         val session = ProcessState.generation()
@@ -67,7 +87,7 @@ class PullSyncCoordinator(
         if (capabilitiesRestated.compareAndSet(false, true)) refreshCapabilities()
         val now = clock()
         val heartbeat = state.deliveryMode == DeliveryMode.PUSH
-        if (heartbeat && now - pushQuietSince(state) < PUSH_QUIET_THRESHOLD_MS) return PullOutcome.PushHealthy
+        if (heartbeat && !evenIfHealthy && now - pushQuietSince(state) < PUSH_QUIET_THRESHOLD_MS) return PullOutcome.PushHealthy
 
         val endpoint = resolvePullEndpoint(pairing.serverUrl, state.pullEndpoint)
         if (endpoint.isBlank()) return PullOutcome.Failed("Server URL is not valid")
@@ -150,6 +170,9 @@ class PullSyncCoordinator(
     }
 
     companion object {
+        /** Between two pulls that pushes asked for. Short, since one of them may be a sign-in request. */
+        const val ASK_PAUSE_MS = 5_000L
+
         /** How long the push transport may be silent before the periodic worker polls instead.
          *  A constant, not a setting: the cost of guessing wrong is one 15-minute tick's latency. */
         const val PUSH_QUIET_THRESHOLD_MS = 3 * 60 * 60 * 1000L

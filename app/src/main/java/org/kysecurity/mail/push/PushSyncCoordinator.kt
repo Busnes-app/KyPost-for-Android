@@ -36,14 +36,14 @@ class PushSyncCoordinator(
     /** Where UnifiedPush callback work runs; see [enqueueUnifiedPush]. */
     private val eventScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     /** Removes the replaced account's device from its server, signed with its own credentials.
-     *  Best effort, like Unpair's deregister; whether the server confirmed it. */
-    private val deregisterReplaced: suspend (PairingData) -> Boolean = { true },
-    /** [PushRepository.cutReplacedTransport]; told whether the replaced account's server knows. */
-    private val cutReplacedTransport: suspend (serverTold: Boolean) -> Boolean = { true },
+     *  Best effort, like Unpair's deregister. */
+    private val deregisterReplaced: suspend (PairingData) -> Unit = {},
+    /** [PushRepository.cutReplacedTransport]. */
+    private val cutReplacedTransport: suspend () -> Boolean = { true },
     /** [UnifiedPushRegistrar.registerAgain], once the new account is stored. */
     private val renewUnifiedPush: () -> Unit = {},
-    /** [PushRepository.cutOwedTransports]: false while an account that is gone can still be delivered. */
-    private val cutOwed: suspend () -> Boolean = { true },
+    /** [PushRepository.cutOwedTransports]. */
+    private val cutOwed: suspend () -> Unit = {},
     private val capturePinBaseline: suspend (TlsPin, String) -> TlsPin = { pin, url -> captureTlsPinBaseline(pin, url) },
 ) {
     /** ONE registration at a time, process-wide.
@@ -98,18 +98,8 @@ class PushSyncCoordinator(
     private fun credentialGateDeferral() = NativeRegistrationResult.Error(CREDENTIAL_GATE_DEFERRAL)
 
     suspend fun attemptPairing(pairing: PairingData): NativeRegistrationResult = registrationGate.withLock {
-        // A security wipe that started but did not finish is owed a resume at the next cold start
-        // (SecurityWipe.enforceTripwire). Accepting a pairing now means that resume silently erases
-        // it: the device reads as paired, then unpairs itself on relaunch. Refuse until the wipe
-        // finishes, and tell the user to restart so it can.
-        if (wipeOwed()) {
-            return@withLock NativeRegistrationResult.Error(
-                "A security wipe must finish before this device can pair again.",
-                wipeOwed = true,
-            )
-        }
         // Before the credential is fetched: this deletes the one the old account's server still has.
-        if (!cutOwed()) return@withLock NativeRegistrationResult.Error(OLD_ACCOUNT_STILL_DELIVERS)
+        registrationRefusal()?.let { return@withLock it }
         // Read INSIDE the gate: a registration that finished while this one queued may have
         // changed which account is current, and so whether this is a replacement at all.
         val existing = repository.state.first().pairing
@@ -168,11 +158,10 @@ class PushSyncCoordinator(
             // purge below: this is the last moment they can sign the removal. The authenticated read
             // (the state flow's copy carries no secret while the credential gate is on), taken before
             // the register call.
-            val serverTold = replaced != null && runCatching { deregisterReplaced(replaced) }
+            if (replaced != null) runCatching { deregisterReplaced(replaced) }
                 .onFailure { android.util.Log.w("PushSyncCoordinator", "Could not deregister the replaced account", it) }
-                .getOrDefault(false)
-            // Nothing is destroyed yet: the old account goes on when its transport can't be dealt with.
-            if (!cutReplacedTransport(serverTold)) return NativeRegistrationResult.Error(OLD_ACCOUNT_STILL_DELIVERS)
+            // Nothing is destroyed yet: the old account goes on when its transport is neither cut nor noted.
+            if (!cutReplacedTransport()) return NativeRegistrationResult.Error(CANNOT_SAVE)
             // Contacts stay until the user answers "Bring your N contacts into …?" (owner decision Q2).
             val residue = repository.clearPairing(keepContacts = true, routesDealtWith = true)
             if (residue.isNotEmpty()) {
@@ -206,9 +195,34 @@ class PushSyncCoordinator(
         return result
     }
 
-    /** [cutOwed] at the start of the app, and before the hosted sign-in. In turn with registrations, or it
-     *  could delete the token of a pairing made meanwhile. */
-    suspend fun cutOwedTransports(): Boolean = registrationGate.withLock { cutOwed() }
+    /** Why this phone may not be registered with a server now, or null. The one place that says so, for every
+     *  kind of pairing. It also tries to cut what an account that is gone can still come by, and that deletes
+     *  this phone's own token too: fetch the credential after asking, never before. A route that can't be cut
+     *  refuses nobody, or a phone that never reaches Google again could never be paired: [pushVerdict] keeps out
+     *  what comes by it. Caller holds [registrationGate]. */
+    private suspend fun registrationRefusal(): NativeRegistrationResult.Error? {
+        // A security wipe that started but did not finish is owed a resume at the next cold start
+        // (SecurityWipe.enforceTripwire). Accepting a pairing now means that resume silently erases
+        // it: the device reads as paired, then unpairs itself on relaunch. Refuse until the wipe
+        // finishes, and tell the user to restart so it can.
+        if (wipeOwed()) return NativeRegistrationResult.Error(
+            "A security wipe must finish before this device can pair again.",
+            wipeOwed = true,
+        )
+        cutOwed()
+        return null
+    }
+
+    /** [registrationRefusal] for the hosted sign-in, before its code is spent. In turn with registrations, or it
+     *  could delete the token of a pairing made meanwhile. For an account that is paired already, call
+     *  [registerPairedAccount]: a yes may just have deleted the token that its server has. */
+    suspend fun mayRegister(): Boolean = registrationGate.withLock { registrationRefusal() == null }
+
+    /** Registers the paired account's push address, on the transport it uses, if that is allowed now. At the start
+     *  of the app after an old route was owed; safe to call at any time, also without an account. */
+    suspend fun registerPairedAccount() {
+        if (mayRegister() && repository.state.first().pairing != null) resyncActiveTransport()
+    }
 
     /** Polls `pairing-status` for [pending] until the user approves it on the web, it is denied,
      *  or it expires (KyPost-Server `docs/device-approval.md`). Approval finishes the pairing
@@ -269,14 +283,8 @@ class PushSyncCoordinator(
         approved: PairingStatus.Approved,
         nowEpochMs: Long,
     ): NativeRegistrationResult = registrationGate.withLock {
-        if (wipeOwed()) {
-            return@withLock NativeRegistrationResult.Error(
-                "A security wipe must finish before this device can pair again.",
-                wipeOwed = true,
-            )
-        }
-        // An erase since the request was made may owe this.
-        if (!cutOwed()) return@withLock NativeRegistrationResult.Error(OLD_ACCOUNT_STILL_DELIVERS)
+        // An erase since the request was made may be the reason.
+        registrationRefusal()?.let { return@withLock it }
         // Read INSIDE the gate, as attemptPairing does: the current account may have changed while we waited.
         val existing = repository.state.first().pairing
         val isReplacement = isAccountReplacement(pending.pairing, existing, repository.reconnectExpectation())
@@ -527,10 +535,8 @@ class PushSyncCoordinator(
         /** The stored sync error of a registration deferred because the app was locked. */
         const val CREDENTIAL_GATE_DEFERRAL = "Unlock with your PIN to sync push registration"
 
-        /** An unpaired or erased account's notifications could still arrive here: its server could not be
-         *  told, and neither could Firebase. */
-        const val OLD_ACCOUNT_STILL_DELIVERS =
-            "Notifications for the previous account could not be turned off yet. Connect to the internet and try again."
+        /** Nothing was changed for the account that was to be replaced. */
+        const val CANNOT_SAVE = "This phone could not save the change of account. Free some storage and try again."
 
         /** One message for both entry points, naming neither Firebase nor a distributor: which one
          *  is missing depends on the build, and the injected seam above is what decides. */

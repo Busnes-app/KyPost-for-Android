@@ -106,11 +106,13 @@
   nothing is removed and it says so; once saved, a removal that is cut short is finished at the
   next start.
 - Removing the pairing or erasing the app while offline no longer lets the old account's
-  notifications arrive later. They are not shown, and another account can be paired only once they are
-  turned off, which the app tries at each start and before pairing. Switching accounts
+  notifications arrive later. They are not shown, and the app tries to turn them off at each start and
+  before pairing. Another account can be paired meanwhile. Switching accounts
   always gives the new account its own push registration, so a notification that was still on its way
   for the old one doesn't arrive. One that arrives while a pairing is being removed isn't kept either.
-  A notification that says it is for another pairing than this phone's isn't shown.
+  A notification that says it is for another pairing than this phone's isn't shown. Once this phone
+  has had another account, one that doesn't say whose it is isn't shown either: the app asks your
+  own server for it at once.
 - An account paired right after the app erased itself, without restarting, is no longer lost at the
   next start. The pairing screen now starts over after such an erase.
 - Removing the account or its key while encrypted mail is being set up no longer ends with "set up"

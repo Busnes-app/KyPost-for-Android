@@ -186,10 +186,11 @@ class UnpairEveryStepTest {
         assertEquals("still unfinished", false, next.eraseUnfinished())
         // The server was never told: only a transport that is cut keeps the old account out.
         assertEquals("the old account can deliver and nobody knows", unfinished || !online, SecurityWipe.transportsOwed(context).isNotEmpty())
-        assertEquals(online, next.cutOwedTransports())
+        next.cutOwedTransports()
+        assertEquals(online, SecurityWipe.transportsOwed(context).isEmpty())
         if (!online) {
             online = true
-            assertTrue(next.cutOwedTransports())
+            next.cutOwedTransports()
             online = false
         }
         assertEquals("still owed", emptySet<String>(), SecurityWipe.transportsOwed(context))
