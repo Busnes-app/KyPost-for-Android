@@ -117,6 +117,11 @@
   next start. The pairing screen now starts over after such an erase.
 - Removing the account or its key while encrypted mail is being set up no longer ends with "set up"
   on the screen or on the server. If the app locks after the key was saved, setup now finishes.
+- Setting up encrypted mail right after its keys were removed, or after the screen lock was changed, no
+  longer ends with the server refusing encrypted mail from this device. Setup begins only when the
+  server has answered the report about the older keys.
+- After "Remove from this device" the server is told right away that this device has no mail keys. Before,
+  it heard so only at the next setup.
 - A draft for webmail is no longer saved to another account when the account changes meanwhile.
 - Bringing kept contacts into another account no longer stalls on an unusable PGP
   key when the relay supports `omitUnusableKey`. The relay imports that contact
