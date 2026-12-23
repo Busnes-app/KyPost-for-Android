@@ -31,6 +31,11 @@ internal interface EnrollmentTransport {
     /** Hands the report to [EnrollmentStateWorker], which re-probes live state and retries. Called
      *  when the direct report failed and the device is nonetheless enrolled. */
     fun enqueueDurableReport()
+
+    /** The key was removed while a report was on its way, which may now reach the server after the
+     *  removal's own. Says "not enrolled" once more, unless the account itself was left: then there is
+     *  no device row to correct, and nothing may speak for the next one. */
+    suspend fun reportRemoval(turn: EnrollmentTurn)
 }
 
 /** A port rather than a direct [EnrollmentKeyStore] call so "delete on every exit" is testable. */

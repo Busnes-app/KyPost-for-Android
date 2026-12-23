@@ -1311,7 +1311,13 @@ class ComposeActivity : LockedActivity() {
         opener = handoffOpener,
         accountAddress = composeFrom.ifBlank { pgpController.accountAddress() },
         accountFingerprint = pgpController::accountFingerprint,
-    ) { MailRuntime.graph(this).repository.saveClientEncryptedDraft(it) }
+    ) { encrypted ->
+        // The composition's own session, as for a send: after a change of account nothing is saved.
+        val app = application as KyPostApp
+        ComposeSend.callOnce(app.appScope, openedSession) { onCall ->
+            MailRuntime.graph(app).repository.saveClientEncryptedDraft(encrypted, onCall)
+        }
+    }
 
     /** Shared by the first attempt and the confirmed re-send, so the re-send cannot drift. */
     private fun dispatchSend(draft: MailDraft, session: Long) {

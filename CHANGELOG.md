@@ -99,7 +99,10 @@
   meanwhile.
 - If data is left on this device when its pairing is removed, for example an encryption key that
   cannot be deleted, that is now always remembered: the app finishes erasing at the next start, and
-  no account can be paired before that.
+  no account can be paired before that. If it cannot be remembered either, the pairing stays.
+- Removing the account or its key while encrypted mail is being set up no longer ends with "set up"
+  on the screen or on the server. If the app locks after the key was saved, setup now finishes.
+- A draft for webmail is no longer saved to another account when the account changes meanwhile.
 - Bringing kept contacts into another account no longer stalls on an unusable PGP
   key when the relay supports `omitUnusableKey`. The relay imports that contact
   without a rejected key; valid keys and ordinary edits keep their behavior.

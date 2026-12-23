@@ -90,6 +90,11 @@ internal class AndroidEnrollmentTransport(context: Context) : EnrollmentTranspor
         }
 
     override fun enqueueDurableReport() = EnrollmentStateWorker.enqueue(appContext)
+
+    override suspend fun reportRemoval(turn: EnrollmentTurn): Unit = withContext(Dispatchers.IO) {
+        // Marked again: the removal's own report may have spent the marker already.
+        turn.ifAccountStays { EnrollmentVault(appContext).markTeardownReport() }?.let { enqueueDurableReport() }
+    }
 }
 
 /** isDeviceSecure, not [EnrollmentVault.ensureKey]: that mutates and can destroy an enrollment. */

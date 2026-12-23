@@ -1,5 +1,6 @@
 package org.kysecurity.mail.pgp
 
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +26,37 @@ class EnrollmentTurnTest {
             assertFalse(turn.hold { error("must not hold") })
             assertTrue("the next enrollment is not affected", EnrollmentTurn().isCurrent())
         }
+    }
+
+    /** The account's pairing is readable until it is gone, so a turn taken meanwhile must not count,
+     *  neither then nor afterwards. Leaving can fail: the next enrollment must work all the same. */
+    @Test fun noTurnBeginsOrGoesOnWhileAnAccountIsLeft() = runBlocking {
+        for (fails in listOf(false, true)) {
+            val before = EnrollmentTurn()
+            lateinit var during: EnrollmentTurn
+            val left = runCatching {
+                EnrollmentTurn.whileLeaving {
+                    assertNull("begun before", before.take { "written" })
+                    during = EnrollmentTurn()
+                    assertFalse(during.isCurrent())
+                    assertNull("begun meanwhile", during.take { "written" })
+                    assertNull("the account is being left", during.ifAccountStays { "said" })
+                    if (fails) error("the purge failed")
+                }
+            }
+            assertEquals(fails, left.isFailure)
+            assertNull(before.take { "written" })
+            assertNull(during.take { "written" })
+            assertEquals("open again", "written", EnrollmentTurn().take { "written" })
+        }
+    }
+
+    @Test fun onlyTheRemovalOfAKeyLeavesTheAccount() {
+        val turn = EnrollmentTurn()
+        EnrollmentTurn.erase { }
+        assertEquals("said", turn.ifAccountStays { "said" })
+        ProcessState.advanceGeneration()
+        assertNull(turn.ifAccountStays { "said" })
     }
 
     /** Only the last step minds a lock: before it, a held key may come and go. */

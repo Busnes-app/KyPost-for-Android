@@ -76,6 +76,36 @@ class KeyringImportTest {
         assertTrue(events.isEmpty())
     }
 
+    /** A lock between the write and holding the key: the record is complete and this account's, so the
+     *  import is done, and nothing is held. */
+    @Test
+    fun aLockRightAfterTheStoreStillImports() = runBlocking {
+        val late = object : VaultSealer by sealer {
+            override suspend fun seal(
+                plaintext: ByteArray, kind: VaultRecordKind, turn: EnrollmentTurn, ack: EnrollmentReport.Keyring?,
+            ) = sealer.seal(plaintext, kind, turn, ack).also { EnrollmentSession.clear() }
+        }
+        val outcome = importKeyring(ringBytes, active, ENVELOPE_VERSION_KEYRING, opener(OpenOutcome.NotEnrolled), { null },
+            late, EnrollmentTurn(), onLocalComplete = { events += "complete" })
+
+        assertEquals(KeyringImportOutcome.Imported, outcome)
+        assertEquals(1, sealer.stored)
+        assertFalse(EnrollmentSession.isHeld())
+        assertEquals(listOf("complete"), events)
+    }
+
+    /** The same for a ring that is on disk already. */
+    @Test
+    fun aLockDuringAReplayStillCompletes() = runBlocking {
+        EnrollmentSession.putKeyring(requireNotNull(parsePgpKeyring(ringBytes, active)))
+        val outcome = importKeyring(ringBytes, active, ENVELOPE_VERSION_KEYRING, opener(OpenOutcome.Opened),
+            { EnrollmentSession.clear(); VaultRecordKind.KEYRING }, sealer, EnrollmentTurn(), onLocalComplete = { events += "complete" })
+
+        assertEquals(KeyringImportOutcome.Replayed, outcome)
+        assertEquals(1, sealer.replayedAcks.size)
+        assertFalse(EnrollmentSession.isHeld())
+    }
+
     /** Teardown and key invalidation delete the record without clearing the session, so a held
      *  ring proves nothing about the disk; only a sealed keyring record makes a replay. */
     @Test

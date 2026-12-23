@@ -368,8 +368,12 @@ Owns production Android app code and resources.
   (`EnrollmentSession.epoch`). The sealer then answers `Cancelled`, and the ceremony says
   `ACCOUNT_LEFT` when it was more than a lock. Never prompt inside `take`. The agreement key is not
   covered: it holds nothing of the account and every exit deletes it.
-  `PushRepository.clearPairing` destroys the enrollment again after the pairing is gone, because one
-  could begin behind the purge while the old pairing was still readable.
+  `PushRepository.clearPairing` runs inside `EnrollmentTurn.whileLeaving`: from its start until the
+  pairing is gone no enrollment begins or writes, because the old pairing is still readable until then.
+  A reconnect (`resetPairingCredential`) doesn't: it keeps the key, which stays that account's own.
+  A lock after the record is durable still finishes the enrollment, with nothing held. The turn is
+  checked again before and after the report to the server; a key removed while the report was on its way
+  is reported as removed once more (`reportRemoval`), because the older report can arrive last.
   The sealed record is one file, `files/device_envelope.bin` (version byte, IV, ciphertext),
   replaced by writing `device_envelope.bin.new`, syncing it, renaming over the old record, and
   then fsyncing the directory: a rename is metadata, and without the directory sync an unclean

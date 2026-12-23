@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,6 +62,20 @@ class EnrollmentCeremonyKeyringTest {
         assertEquals(1, ports.mailCache.clearCalls)
         assertEquals(1, ports.keys.deleteCalls)
         assertEquals(2L, EnrollmentSession.withKeyring { it.materialGeneration })
+    }
+
+    /** The key is on disk when the app locks: setup is finished and acknowledged, only nothing is held. */
+    @Test
+    fun aLockAfterTheKeyWasStoredStillFinishes() = runBlocking {
+        val ports = ports()
+        ports.mailCache.beforeClear = { EnrollmentSession.clear() }
+
+        ports.ceremony().run()
+
+        assertEquals(EnrollmentUiState.Enrolled, ports.states.last())
+        assertEquals(1, ports.sealer.stored)
+        assertEquals(ports.sealer.acks, ports.transport.reported)
+        assertFalse(EnrollmentSession.isHeld())
     }
 
     /** The ring inside the envelope must be the one the server says it delivered. Same active

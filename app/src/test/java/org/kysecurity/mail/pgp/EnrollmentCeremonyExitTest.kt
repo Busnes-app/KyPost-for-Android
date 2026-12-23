@@ -1,5 +1,7 @@
 package org.kysecurity.mail.pgp
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -149,6 +151,64 @@ class EnrollmentCeremonyExitTest {
         assertEquals(0, ports.sealer.stored)
         assertEquals(1, ports.keys.deleteCalls)
         assertTrue(ports.transport.reported.isEmpty())
+    }
+
+    /** Setup opened while the account is being removed: nothing is asked or published. */
+    @Test
+    fun aSetupOpenedWhileTheAccountIsLeftEndsAtOnce() = runBlocking {
+        val ports = portsWithEnvelope()
+        val ceremony = EnrollmentTurn.whileLeaving { ports.ceremony() }
+
+        ceremony.run()
+
+        assertEquals(listOf<EnrollmentUiState>(EnrollmentUiState.Failed(FailureReason.ACCOUNT_LEFT)), ports.states)
+        assertTrue(ports.transport.publishedKeys.isEmpty())
+    }
+
+    /** The key was stored and then removed again before the server was told. */
+    @Test
+    fun aKeyRemovedBeforeTheReportIsNotReported() = runBlocking {
+        val ports = portsWithEnvelope()
+        ports.mailCache.beforeClear = { EnrollmentTurn.erase { } }
+
+        ports.ceremony().run()
+
+        assertEquals(1, ports.sealer.stored)
+        assertEquals(EnrollmentUiState.Failed(FailureReason.ACCOUNT_LEFT), ports.states.last())
+        assertTrue(ports.transport.reported.isEmpty())
+        assertEquals(1, ports.keys.deleteCalls)
+    }
+
+    /** The report may reach the server after the removal's "not enrolled", so that is said once more,
+     *  whatever the report's own answer is, and also when the screen was closed meanwhile. */
+    @Test
+    fun aKeyRemovedDuringTheReportIsReportedAsRemoved() = runBlocking {
+        for (answer in listOf(EnrollmentCallResult.Ok, EnrollmentCallResult.Failed("timeout"), EnrollmentCallResult.Conflict)) {
+            for (closed in listOf(false, true)) {
+                val ports = portsWithEnvelope()
+                ports.transport.reportResult = answer
+                val run = launch(start = CoroutineStart.LAZY) { ports.ceremony().run() }
+                ports.transport.onReport = { EnrollmentTurn.erase { }; if (closed) run.cancel() }
+
+                run.join()
+
+                assertEquals(EnrollmentUiState.Failed(FailureReason.ACCOUNT_LEFT), ports.states.last())
+                assertEquals("$answer closed=$closed", 1, ports.transport.removalReports)
+                assertEquals(0, ports.transport.durableReports)
+            }
+        }
+    }
+
+    /** With the account gone there is nothing to correct, and nothing may speak for the next one. */
+    @Test
+    fun anAccountLeftDuringTheReportIsNotReportedAgain() = runBlocking {
+        val ports = portsWithEnvelope()
+        ports.transport.onReport = { org.kysecurity.mail.ProcessState.advanceGeneration() }
+
+        ports.ceremony().run()
+
+        assertEquals(EnrollmentUiState.Failed(FailureReason.ACCOUNT_LEFT), ports.states.last())
+        assertEquals(0, ports.transport.removalReports)
     }
 
     @Test

@@ -41,7 +41,8 @@ internal class ClientEncryptedDraftSaver(
     private val accountAddress: String,
     /** As in [ClientEncryptedSender]: it can only refuse. */
     private val accountFingerprint: suspend () -> String?,
-    private val transport: (ClientEncryptedDraft) -> MailOutcome<Unit>,
+    /** Refuses a draft whose account was left meanwhile: see [org.kysecurity.mail.ComposeSend.callOnce]. */
+    private val transport: suspend (ClientEncryptedDraft) -> MailOutcome<Unit>,
 ) {
     suspend fun save(draft: MailDraft): DraftSaveOutcome {
         val encrypted = when (val result = encrypt(draft, OffsetDateTime.now(ZoneOffset.UTC))) {

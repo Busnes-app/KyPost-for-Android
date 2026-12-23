@@ -1,7 +1,11 @@
 package org.kysecurity.mail.pgp
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 internal sealed class KeyringImportOutcome {
-    /** Validated, durably sealed, and installed as the session, in that order. */
+    /** Validated, durably sealed, and installed as the session, in that order. Not installed when the
+     *  app locked after the record was on disk: it is complete, and the next unlock reads it. */
     object Imported : KeyringImportOutcome()
 
     /** The exact bytes already sealed on this device; nothing was rewritten. */
@@ -73,7 +77,8 @@ internal suspend fun importKeyring(
             VaultRecordKind.KEYRING -> {
                 // A dual-active v2 ring may arrive under its other active fingerprint or a new
                 // transport version. Restating an old acknowledgement would be incorrect.
-                val remembered = lastStep.take { sealer.rememberAcknowledgement(ack) }
+                // On IO: a turn waits for an erase in progress. A lock doesn't matter, no key is written.
+                val remembered = withContext(Dispatchers.IO) { turn.take { sealer.rememberAcknowledgement(ack) } }
                     ?: return ring.dropWith(KeyringImportOutcome.Cancelled)
                 if (!remembered) return ring.dropWith(KeyringImportOutcome.Failed("The acknowledgement could not be stored"))
                 ring.wipe()
@@ -89,7 +94,11 @@ internal suspend fun importKeyring(
 
     return when (val sealed = sealer.seal(ring.original, VaultRecordKind.KEYRING, lastStep, ack)) {
         SealOutcome.Sealed -> {
-            if (!lastStep.hold { EnrollmentSession.putKeyring(ring) }) return ring.dropWith(KeyringImportOutcome.Cancelled)
+            if (!withContext(Dispatchers.IO) { lastStep.hold { EnrollmentSession.putKeyring(ring) } }) {
+                // Only a lock: the record is this account's and stays. Otherwise the erase took it.
+                if (!turn.isCurrent()) return ring.dropWith(KeyringImportOutcome.Cancelled)
+                ring.wipe()
+            }
             onLocalComplete()
             KeyringImportOutcome.Imported
         }

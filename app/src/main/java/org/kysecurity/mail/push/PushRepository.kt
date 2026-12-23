@@ -383,12 +383,14 @@ class PushRepository(
         }
     }
 
-    override suspend fun clearPairing(keepContacts: Boolean): List<String> {
+    /** On IO: it waits for an enrollment that is writing, and erases keys and files. */
+    override suspend fun clearPairing(keepContacts: Boolean): List<String> = withContext(Dispatchers.IO) {
         // Mail work stays held until the outgoing pairing is gone: a task started after the purge's
         // reset but before this clear would carry the new session yet send with the old credentials.
         org.kysecurity.mail.MailBackgroundExecutor.quiesce()
         try {
-            return clearPairingHeld(keepContacts)
+            // No enrollment can begin or write until the pairing is gone, so the purge below is final.
+            org.kysecurity.mail.pgp.EnrollmentTurn.whileLeaving { clearPairingHeld(keepContacts) }
         } finally {
             org.kysecurity.mail.MailBackgroundExecutor.resume()
         }
@@ -405,25 +407,18 @@ class PushRepository(
     }
 
     private suspend fun clearPairingHeld(keepContacts: Boolean): List<String> {
-        var residue = purgeAccountScopedData(keepContacts)
+        val residue = purgeAccountScopedData(keepContacts)
         // Before the pairing goes, which is the last sign of whose data was left: from here on no
         // account can be paired until a wipe has finished, whatever the caller does with the result
-        // and even if the process dies first.
-        if (residue.isNotEmpty()) org.kysecurity.mail.security.SecurityWipe.markOwed(context)
+        // and even if the process dies first. If that can't be written down, the pairing stays: then
+        // another account still counts as a replacement, and what is left is purged first.
+        if (residue.isNotEmpty() && !org.kysecurity.mail.security.SecurityWipe.markOwed(context)) {
+            android.util.Log.e(TAG, "Could not record the owed wipe; the pairing stays")
+            return residue + "wipeMarker"
+        }
         purgeStepObserverForTest?.invoke("pairing")
         securePairingStore.clearPairing()
-        // Once more: until this line the outgoing pairing was readable, so an enrollment could begin
-        // behind the purge. From here on a new one finds no pairing, and this ends an older one's turn.
-        // ponytail: a process death between these two lines leaves such a key without a mark. It takes
-        // an enrollment that also finished during the end of the purge; a mark set first would close it.
-        val gone = runCatching {
-            org.kysecurity.mail.pgp.EnrollmentTeardown.destroy(context).isEmpty() &&
-                org.kysecurity.mail.pgp.EnrollmentVault(context).clearTeardownReport()
-        }.getOrDefault(false)
-        if (!gone && "enrollment" !in residue) {
-            org.kysecurity.mail.security.SecurityWipe.markOwed(context)
-            residue = residue + "enrollment"
-        }
+        purgeStepObserverForTest?.invoke("pairingGone")
         inMemoryHistory.value = emptyList()
         editPlain { prefs ->
             prefs.remove(KEY_LAST_SYNC_AT)

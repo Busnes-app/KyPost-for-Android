@@ -2,7 +2,9 @@ package org.kysecurity.mail.push
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.kysecurity.mail.pgp.AndroidEnrollmentTransport
 import org.kysecurity.mail.pgp.EnrollmentKeyStore
+import org.kysecurity.mail.pgp.EnrollmentTeardown
 import org.kysecurity.mail.pgp.EnrollmentTurn
 import org.kysecurity.mail.pgp.EnrollmentVault
 import org.kysecurity.mail.security.SecurityWipe
@@ -45,7 +47,7 @@ class UnpairEnrollmentTeardownTest {
         assertFalse("sealed envelope survived the unpair", EnrollmentVault(context).hasBlob())
     }
 
-    /** The outgoing pairing is readable until the purge is over, so an enrollment can begin behind it. */
+    /** The outgoing pairing is readable until the purge is over; an enrollment begun behind it writes nothing. */
     @Test
     fun anEnrollmentBegunBehindThePurgeLeavesNothing(): Unit = runBlocking {
         val repo = PushRuntime.graph(context).repository
@@ -55,7 +57,7 @@ class UnpairEnrollmentTeardownTest {
             if (name == "pairing") {
                 val vault = EnrollmentVault(context)
                 late = EnrollmentTurn()
-                assertTrue(late!!.take { vault.ensureKey() && vault.store(ByteArray(12), ByteArray(48)) } == true)
+                assertNull(late!!.take { vault.ensureKey() && vault.store(ByteArray(12), ByteArray(48)) })
             }
         }
         try {
@@ -67,6 +69,119 @@ class UnpairEnrollmentTeardownTest {
         assertFalse("the late envelope stayed for the next account", EnrollmentVault(context).hasBlob())
         assertNull("the late enrollment can still store", late!!.take { true })
         assertFalse(EnrollmentVault(context).teardownReportPending())
+        assertEquals("the next account can enroll", true, EnrollmentTurn().take { true })
+    }
+
+    private class Stopped : Error()
+
+    /** Runs an unpair that ends the moment the pairing is gone, with an enrollment storing behind the purge. */
+    private suspend fun unpairStoppedOnceThePairingIsGone() {
+        val repo = PushRuntime.graph(context).repository
+        repo.purgeStepObserverForTest = { name ->
+            if (name == "pairing" || name == "pairingGone") {
+                val vault = EnrollmentVault(context)
+                EnrollmentTurn().take { vault.ensureKey() && vault.store(ByteArray(12), ByteArray(48)) }
+            }
+            if (name == "pairingGone") throw Stopped()
+        }
+        try {
+            repo.clearPairing(keepContacts = true)
+            org.junit.Assert.fail("the unpair was not stopped")
+        } catch (_: Stopped) {
+        } finally {
+            repo.purgeStepObserverForTest = null
+        }
+        assertNull("the pairing is not gone, so this proves nothing", SecurePairingStore(context).pairing.value)
+    }
+
+    /** The process may die right after the pairing went: the next start then finds no key, and owes nothing. */
+    @Test
+    fun aStopOnceThePairingIsGoneLeavesNoKeyForTheNextStart(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val vault = EnrollmentVault(context)
+        EnrollmentKeyStore.newKeyPair()
+        assertTrue(vault.ensureKey() && vault.store(ByteArray(12), ByteArray(48)))
+
+        unpairStoppedOnceThePairingIsGone()
+
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        assertFalse("a sealed envelope waits for the next account", EnrollmentVault(context).hasBlob())
+        assertFalse("a vault key waits for the next account", ks.containsAlias(EnrollmentVault.ALIAS))
+        assertFalse("an agreement key waits for the next account", ks.containsAlias(EnrollmentKeyStore.ALIAS))
+        // A wipe would delete the contacts the person chose to keep.
+        assertFalse("a clean unpair owes a wipe", SecurityWipe.wipeInterrupted(context))
+    }
+
+    /** The same stop when something was left: the mark is on disk before the pairing goes. */
+    @Test
+    fun aStopOnceThePairingIsGoneStillOwesWhatWasLeft(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val stuck = java.io.File(context.filesDir, EnrollmentVault.RECORD_FILE).apply { deleteRecursively(); mkdirs() }
+        java.io.File(stuck, "held").writeText("x")
+        try {
+            unpairStoppedOnceThePairingIsGone()
+
+            // From the file: this process would also remember a mark that never reached the disk.
+            val file = java.io.File(context.dataDir, "shared_prefs/org.kysecurity.mail.wipe_state.xml")
+            assertTrue("no wipe is owed after a restart", Regex("wipe_in_progress\"\\s+value=\"true\"").containsMatchIn(file.readText()))
+        } finally {
+            stuck.deleteRecursively()
+            context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit()
+            repo.clearPairing()
+        }
+    }
+
+    /** "Not enrolled" once more after a removal, but never when the account itself was left. */
+    @Test
+    fun aRemovalIsMarkedAgainOnlyWhileTheAccountStays(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        val transport = AndroidEnrollmentTransport(context)
+        val vault = EnrollmentVault(context)
+        repo.savePairing(pairing)
+        try {
+            val turn = EnrollmentTurn()
+            EnrollmentTeardown.destroy(context)
+            vault.clearTeardownReport()
+            transport.reportRemoval(turn)
+            assertTrue(vault.teardownReportPending())
+
+            repo.clearPairing()
+            transport.reportRemoval(turn)
+            assertFalse(vault.teardownReportPending())
+        } finally {
+            repo.clearPairing()
+        }
+    }
+
+    /** What is left can't be written down, so the pairing must keep naming whose it is. */
+    @Test
+    fun anUnpairThatCannotRecordWhatItLeftKeepsThePairing(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val stuck = java.io.File(context.filesDir, EnrollmentVault.RECORD_FILE).apply { deleteRecursively(); mkdirs() }
+        java.io.File(stuck, "held").writeText("x")
+        // Loaded first; then its file is a directory with something in it, which no commit can replace.
+        val prefs = context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val file = java.io.File(context.dataDir, "shared_prefs/org.kysecurity.mail.wipe_state.xml")
+        val backup = java.io.File(file.path + ".bak").apply { writeText("") }
+        file.deleteRecursively(); file.mkdirs()
+        java.io.File(file, "held").writeText("x")
+        try {
+            assertFalse("the marker can be written, so this proves nothing", SecurityWipe.markOwed(context))
+            assertFalse("a mark that is only in memory counts as written", SecurityWipe.markOwed(context))
+            assertEquals(listOf("enrollment", "wipeMarker"), repo.clearPairing())
+            assertEquals("sub", repo.state.first().pairing?.subscriberId)
+        } finally {
+            stuck.deleteRecursively()
+            file.deleteRecursively()
+            backup.delete()
+            prefs.edit().clear().commit()
+            repo.clearPairing()
+        }
     }
 
     /** The pairing goes even when the envelope did not, so what is left must be remembered: a wipe is

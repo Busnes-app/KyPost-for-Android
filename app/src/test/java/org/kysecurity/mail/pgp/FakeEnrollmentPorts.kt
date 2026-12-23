@@ -147,7 +147,19 @@ internal class FakeEnrollmentTransport(
 
     override suspend fun report(report: EnrollmentReport): EnrollmentCallResult {
         reported += report
+        onReport()
+        kotlinx.coroutines.yield() // as the network call: a cancelled caller ends here
         return reportResult
+    }
+
+    /** Runs while a report is on its way. */
+    var onReport: () -> Unit = {}
+
+    var removalReports = 0
+        private set
+
+    override suspend fun reportRemoval(turn: EnrollmentTurn) {
+        turn.ifAccountStays { removalReports++ }
     }
 
     override fun enqueueDurableReport() {

@@ -430,12 +430,14 @@ object SecurityWipe {
             .getBoolean(KEY_WIPE_IN_PROGRESS, false)
 
     /** Owes this device a wipe that has not started: an unpair left data behind. The next start runs
-     *  it ([enforceTripwire]), and no account is paired before that. */
-    fun markOwed(context: Context) {
+     *  it ([enforceTripwire]), and no account is paired before that. False when that is not on disk. */
+    fun markOwed(context: Context): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_WIPE_IN_PROGRESS, false)) return
+        val editor = prefs.edit().putBoolean(KEY_WIPE_IN_PROGRESS, true)
         // A new episode: the last one's attempts must not count against it.
-        prefs.edit().putBoolean(KEY_WIPE_IN_PROGRESS, true).putInt(KEY_WIPE_ATTEMPTS, 0).commit()
+        if (!prefs.getBoolean(KEY_WIPE_IN_PROGRESS, false)) editor.putInt(KEY_WIPE_ATTEMPTS, 0)
+        // Also when it is set already: that may be only in memory, from a commit that failed.
+        return editor.commit()
     }
 
     private fun wipeAttempts(appContext: Context): Int =
