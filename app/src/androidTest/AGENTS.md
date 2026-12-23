@@ -28,6 +28,9 @@ Owns Android instrumentation tests executed on emulator/device.
 - `ActivityScenario.close()` waits 45s whenever androidx.test's EmptyActivity is already on top.
   A test that ends in `CREATED` moves back to `RESUMED` first; a for-result launch whose screen
   finished calls `awaitDestroyed()` (`ScenarioClose.kt`) after its last assertion.
+- A test that must not let queued work run uses the `FakeWorkManager` rule. Never call
+  `WorkManagerTestInitHelper` directly: the suite shares one process, and the fake would stay for every
+  later test, where queued work then never starts.
 - `KeyguardGuard` (a JUnit `RunListener`, registered as the `listener` runner argument in
   `app/build.gradle.kts`) runs before every test class. It applies CI stay-awake settings once per
   run, checks `PowerManager.isInteractive` and `KeyguardManager.isKeyguardLocked` in-process first,

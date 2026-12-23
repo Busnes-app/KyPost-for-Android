@@ -3,11 +3,9 @@ package org.kysecurity.mail.pgp
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.work.Configuration
 import androidx.work.WorkManager
-import androidx.work.testing.WorkManagerTestInitHelper
 import org.junit.Assert.assertEquals
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -16,15 +14,8 @@ class EnrollmentStateWorkerTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    @Before
-    fun initWorkManager() {
-        // An executor that never runs anything. The point of this test is what was *enqueued*;
-        // letting the real worker run would make a live, credentialed network call from a test.
-        WorkManagerTestInitHelper.initializeTestWorkManager(
-            context,
-            Configuration.Builder().setExecutor { }.build(),
-        )
-    }
+    @get:Rule
+    val workManager = org.kysecurity.mail.FakeWorkManager()
 
     /** WorkManager stores input data in plaintext on disk, so the request must carry nothing. */
     @Test
