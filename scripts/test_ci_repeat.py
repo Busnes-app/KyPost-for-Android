@@ -85,6 +85,8 @@ class DecisionTest(unittest.TestCase):
             (cut_off, "<failure>java.lang.AssertionError: no footer</failure>", "signOnScreenNarrowAtTheLargestFont"),
             (cut_off, cut_off + "<failure>java.lang.AssertionError: no footer</failure>", "signOnScreenNarrowAtTheLargestFont"),
             (cut_off, "<error>Test failed with status -1 at x</error>", "signOnScreenNarrowAtTheLargestFont"),
+            (cut_off, "<failure/>", "signOnScreenNarrowAtTheLargestFont"),
+            (cut_off, "<failure>Test failed with status -2</failure>", "signOnScreenNarrowAtTheLargestFont"),
             (incomplete, "Test instrumentation process crashed", "testRunFailed"),
         ):
             with self.subTest(new):
