@@ -13,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -33,6 +34,7 @@ import java.io.File
 import java.security.KeyStore
 import java.security.ProviderException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class EnrollmentStateWorkerTest {
@@ -217,7 +219,7 @@ class EnrollmentStateWorkerTest {
             }
         }
         val begun = try {
-            withContext(Dispatchers.IO) { sending.await() }
+            assertTrue("nothing was sent", withContext(Dispatchers.IO) { sending.await(10, TimeUnit.SECONDS) })
             run.cancel()
             async(Dispatchers.IO) { transport.beginSetup() }.also {
                 delay(300)
@@ -241,6 +243,11 @@ class EnrollmentStateWorkerTest {
         server.answer = EnrollmentCallResult.Ok
         assertEquals("the worker must not wait for a setup that never began", ListenableWorker.Result.success(), workerRun(server))
         assertFalse(vault.teardownReportPending())
+
+        assertTrue(vault.markTeardownReport())
+        assertEquals(EnrollmentCallResult.Ok, transport.beginSetup())
+        assertFalse("told by the setup, so nothing is owed", vault.teardownReportPending())
+        transport.endSetup()
     }
 
     /** Setting it up again over a key that works must not take that key's enrollment away. */
@@ -252,13 +259,18 @@ class EnrollmentStateWorkerTest {
         assertTrue(server.heard.isEmpty() && server.enrolled)
     }
 
-    /** The screen closes while the setup is about to begin. */
+    /** The screen closes while the setup is about to begin. Its request goes on, as OkHttp's does. */
     @Test
-    fun aSetupThatWasGivenUpHoldsNothingBack() = paired { server, transport ->
-        assertTrue(EnrollmentVault(context).markTeardownReport())
+    fun aSetupThatWasGivenUpHoldsNothingBack() = paired { server, _ ->
+        val out = CompletableDeferred<Unit>()
         val answer = CompletableDeferred<Unit>()
-        server.hold = answer
-        val begun = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { transport.beginSetup() }
+        val transport = AndroidEnrollmentTransport(context) { _, report ->
+            withContext(NonCancellable) { out.complete(Unit); answer.await() }
+            server.take(report)
+        }
+        val begun = launch(Dispatchers.IO) { transport.beginSetup() }
+        out.await()
+        assertTrue(RemovalReports.setupRunning())
         begun.cancel()
         transport.endSetup()
         answer.complete(Unit)
