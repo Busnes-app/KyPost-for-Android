@@ -138,11 +138,15 @@ object SecurityWipe {
                 try {
                     runWipe(context, webViewMayBeLoaded)
                 } finally {
-                    org.kysecurity.mail.MailBackgroundExecutor.resume()
                     // The process goes on. Graphs from before still hold the deleted files' contents and
                     // the key set whose master key is gone: what they save now, a new pairing too, can't
                     // be read after a restart. Here, not only in AppRestart: not every caller relaunches.
-                    AppRestart.invalidateGraphs()
+                    // Before resume, or mail work in between uses them and creates the database again.
+                    try {
+                        AppRestart.invalidateGraphs()
+                    } finally {
+                        org.kysecurity.mail.MailBackgroundExecutor.resume()
+                    }
                 }
             }
         }
