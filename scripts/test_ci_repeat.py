@@ -1,8 +1,9 @@
 """ci-repeat.sh repeats a device step once after a fault of the emulator, never after a failure of the app.
 
-The samples are the logs of two real runs: #385 lost its adb connection for 0.7 s during the suite
-(run 51330824423), #384's emulator froze (run 51314558260). 385-logcat.txt keeps only the lines about
-adb, the test runner and the app, up to the moment Gradle gave up.
+The samples are from three real runs: #385 lost its adb connection for 0.7 s during the suite
+(run 51330824423), #384's emulator froze (run 51314558260), and in #364 Play services took the app
+down (run 49400372908). 385-logcat.txt keeps only the lines about adb, the test runner and the app, up
+to the moment Gradle gave up. #364's device log is gone, except for the kill that the issue quotes.
 """
 import importlib.util
 import os
@@ -27,6 +28,15 @@ PLAY_SERVICES = (
     "12-14 21:48:27.252   520   535 I ActivityManager: Killing 6262:org.kysecurity.mail/u0a192 (adj 0): depends on provider"
     " com.google.android.gms/.fonts.provider.FontsProvider in dying proc com.google.android.gms.persistent (adj -10000)"
 )
+GATE = "org.kysecurity.mail.ui.ComposeDraftEditTest"
+LOG_364 = [
+    "12-14 21:48:25.000  6262  6300 I TestRunner: run started: 3 tests",
+    f"12-14 21:48:25.100  6262  6300 I TestRunner: started: sendingTheEditDeletesTheOldDraft({GATE})",
+    f"12-14 21:48:26.900  6262  6300 I TestRunner: finished: sendingTheEditDeletesTheOldDraft({GATE})",
+    f"12-14 21:48:26.925  6262  6300 I TestRunner: started: aLateEmptyReportFromTheEditorStillSendsTheEdit({GATE})",
+    PLAY_SERVICES,
+    "12-14 21:48:27.260   520   535 W ActivityManager: Crash of app org.kysecurity.mail running instrumentation ComponentInfo{x}",
+]
 FAILED = "12-23 12:25:33.000  4565  4637 E TestRunner: failed: drafts(org.kysecurity.mail.DraftTest)"
 CRASHES = (
     "12-23 12:25:33.000  4565  4565 E AndroidRuntime: Process: org.kysecurity.mail, PID: 4565",
@@ -102,7 +112,7 @@ class DecisionTest(unittest.TestCase):
 
     def test_a_loss_before_or_after_the_test_run_is_not_repeated(self):
         started = next(i for i, line in enumerate(LOG_385) if "run started" in line)
-        self.assert_no("not lost during a test run", [START, LOG_385[LOST], *LOG_385[started:LOST]])
+        self.assert_no("not happen during a test run", [START, LOG_385[LOST], *LOG_385[started:LOST]])
         finished = "12-23 12:25:34.000  4565  4637 I TestRunner: run finished: 574 tests, 0 failed, 0 ignored"
         self.assert_no("complete", [START, *LOG_385[:LOST], finished, *LOG_385[LOST:]])
 
@@ -119,12 +129,36 @@ class DecisionTest(unittest.TestCase):
         shutil.copy(SAMPLES / "384-results.xml", self.results / "TEST-385.xml")
         self.assert_no("does not reach back", [], step="gate", evidence="lost")
 
-    def test_play_services_repeat_only_the_gate(self):
-        self.assertIn("#364", self.decide([START, PLAY_SERVICES], step="gate"))
-        self.assert_no("stayed connected", [START, PLAY_SERVICES])
-        self.assert_no("stayed connected", [START, PLAY_SERVICES.replace("org.kysecurity.mail", "com.example")], step="gate")
-        self.assert_no("stayed connected", [PLAY_SERVICES, START], step="gate")
-        self.assert_no("a test failed", [START, FAILED, PLAY_SERVICES], step="gate")
+    def test_364_play_services_kill_repeats_only_the_gate(self):
+        shutil.copy(SAMPLES / "364-results.xml", self.results / "TEST-385.xml")
+        self.assertIn("#364", self.decide([START, *LOG_364], step="gate"))
+        self.assert_no("stayed connected", [START, *LOG_364])
+        self.assert_no("stayed connected", [START, *(line.replace("org.kysecurity.mail", "com.example") for line in LOG_364)], step="gate")
+        self.assert_no("stayed connected", [*LOG_364, START], step="gate")
+        self.assert_no("not happen during a test run", [START, PLAY_SERVICES], step="gate")
+
+    def test_a_play_services_kill_hides_no_failure(self):
+        file = self.results / "TEST-385.xml"
+        self.assert_no("a test failed: ", [START, *LOG_364], step="gate")  # #385's results: another run
+        text = (SAMPLES / "364-results.xml").read_text()
+        file.write_text(text)
+        self.assert_no("a test failed: drafts", [START, *LOG_364[:4], FAILED, *LOG_364[4:]], step="gate")
+        for crash in CRASHES[:3]:
+            for at in (4, len(LOG_364)):
+                with self.subTest(crash, at=at):
+                    self.assert_no("the app crashed", [START, *LOG_364[:at], crash, *LOG_364[at:]], step="gate")
+        self.assert_no("the app crashed", [START, *LOG_364[:4], CRASHES[3], *LOG_364[4:]], step="gate")
+        for old, new in (
+            ("<failure>Test failed with status -1</failure>", "<failure>java.lang.AssertionError: no draft</failure>"),
+            ("<failure>Test failed with status -1</failure>", "<failure/>"),
+            ("due to Process crashed.", "due to a bug"),
+        ):
+            with self.subTest(new):
+                self.assertEqual(1, text.count(old))
+                file.write_text(text.replace(old, new))
+                self.assert_no("a test failed: ", [START, *LOG_364], step="gate")
+        file.unlink()
+        self.assert_no("no result file", [START, *LOG_364], step="gate")
 
     def test_screenshots(self):
         stopped = [
@@ -184,12 +218,12 @@ class RepeatTest(unittest.TestCase):
         path = self.dir / name
         return path.read_text().splitlines() if path.exists() else []
 
-    def repeat(self, first, second="exit 0", step="suite"):
-        """Runs [step] with a command that does [first], then [second], and leaves #385's result file."""
+    def repeat(self, first, second="exit 0", step="suite", results="385"):
+        """Runs [step] with a command that does [first], then [second], and leaves that run's result file."""
         self.put("step", f"""#!/bin/bash
 echo "$*" >>"$S/runs"
 results=app/build/outputs/androidTest-results/connected
-mkdir -p $results && cp "{SAMPLES}/385-results.xml" $results/TEST-x.xml
+mkdir -p $results && cp "{SAMPLES}/{results}-results.xml" $results/TEST-x.xml
 if [ "$(wc -l <"$S/runs")" -eq 1 ]; then {first}
 else {second}
 fi
@@ -241,8 +275,8 @@ fi
         self.assert_result(self.repeat("exit 1", "exit 1"), 1, 2, True)
 
     def test_one_repeat_for_the_whole_leg(self):
-        self.set("log", PLAY_SERVICES)
-        self.assert_result(self.repeat("exit 1", step="gate"), 0, 2, True)
+        self.set("log", "\n".join(LOG_364))
+        self.assert_result(self.repeat("exit 1", step="gate", results="364"), 0, 2, True)
         self.set("log", "\n".join(LOG_385))
         (self.dir / "runs").unlink()
         (self.dir / "summary").unlink()
