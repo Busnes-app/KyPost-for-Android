@@ -201,6 +201,34 @@ class OldAccountPushTest {
         }
     }
 
+    /** The account changes just as the push is being accepted: it belongs to the session it arrived in. */
+    @Test
+    fun aPushThatIsAcceptedDuringAReplacementLeavesNothing(): Unit = runBlocking {
+        firebaseReachable = true
+        var replace: (() -> Unit)? = null
+        val watched = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int) = super.getSharedPreferences(name, mode).also {
+                if (name == WIPE_STATE) replace?.also { replace = null }?.invoke() // the check's last read
+            }
+        }
+        PushRuntime.invalidate()
+        PushRuntime.graph(watched)
+        replace = {
+            runBlocking {
+                unpair(serverRemovedIt = true)
+                repo.cutOwedTransports()
+                repo.savePairing(pairing("new"))
+            }
+        }
+        anOldPushArrivesByFirebase()
+        assertNull("nothing was replaced, so this proves nothing", replace)
+        assertTrue(repo.acceptsPushes(CHANNEL_TRANSPORT))
+        assertFalse(shown())
+        assertNull("a push of the old account counts", repo.state.first().lastPushReceivedAtEpochMs)
+        PushRuntime.invalidate()
+    }
+
     /** Starts nothing before [release]. */
     private class Later : CoroutineDispatcher() {
         val held = mutableListOf<Runnable>()
