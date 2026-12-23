@@ -34,10 +34,14 @@ class RevokedAccount(
     private val currentPairing: suspend () -> PairingData?,
     /** Runs a block with no registration in flight ([PushSyncCoordinator.withRegistrationsHeld]). */
     private val held: suspend (suspend () -> Boolean) -> Boolean,
-    private val unpair: suspend () -> UnpairOutcome,
-    /** For what [unpair] could not delete: the next account must not find it. */
-    private val wipe: suspend () -> Unit,
-    private val tellPerson: () -> Unit,
+    /** Every screen of the account goes, whoever asked: it still shows mail, contacts or a draft. */
+    private val closeScreens: suspend () -> Unit,
+    /** Runs its argument once the deletion is certain and before anything is deleted. */
+    private val unpair: suspend (begun: suspend () -> Unit) -> UnpairOutcome,
+    /** For what [unpair] could not delete: the next account must not find it. True when all of it is gone;
+     *  otherwise the next start tries again, and no account is paired before that. */
+    private val wipe: suspend () -> Boolean,
+    private val tellPerson: (allDeleted: Boolean) -> Unit,
     private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val asking = Mutex()
@@ -73,10 +77,13 @@ class RevokedAccount(
                 if (!ProcessState.isCurrent(session) || now?.deviceId != pairing.deviceId || now?.deviceSecret != pairing.deviceSecret) {
                     return@held false
                 }
-                val outcome = unpair()
+                val outcome = unpair(closeScreens)
                 if (outcome === UnpairOutcome.NotStarted) return@held false
-                if (outcome.cleanupIncomplete) wipe()
-                tellPerson()
+                val allDeleted = !outcome.cleanupIncomplete || runCatching { wipe() }
+                    .onFailure { android.util.Log.e("RevokedAccount", "The wipe did not finish", it) }
+                    .getOrDefault(false)
+                closeScreens() // one that was opened meanwhile
+                tellPerson(allDeleted)
                 true
             }
         }

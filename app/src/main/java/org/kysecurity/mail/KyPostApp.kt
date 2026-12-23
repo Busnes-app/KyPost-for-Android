@@ -29,6 +29,7 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
     override fun onCreate() {
         super<Application>.onCreate()
         installStrictModeInDebug()
+        registerActivityLifecycleCallbacks(AccountScreens)
         PushNotificationDispatcher.ensureChannel(this)
 
         appScope.launch {

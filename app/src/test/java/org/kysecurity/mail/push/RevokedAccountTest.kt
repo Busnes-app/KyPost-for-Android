@@ -33,6 +33,7 @@ class RevokedAccountTest {
     private var current: PairingData? = pairing
     private var outcome = UnpairOutcome(DeregisterResult.Success, emptyList())
     private var unpairing: suspend () -> Unit = {}
+    private var wiping: () -> Boolean = { true }
     private var now = 0L
 
     private fun calls(bootstrap: Pair<Int, String>?, version: Pair<Int, String>?) = FakeCallFactory { request ->
@@ -48,9 +49,15 @@ class RevokedAccountTest {
         callFactory = calls,
         currentPairing = { current },
         held = { block -> done += "held"; block() },
-        unpair = { unpairing(); done += "unpair"; outcome },
-        wipe = { done += "wipe" },
-        tellPerson = { done += "tell" },
+        closeScreens = { done += "close" },
+        unpair = { begun ->
+            if (outcome !== UnpairOutcome.NotStarted) begun()
+            unpairing()
+            done += "unpair"
+            outcome
+        },
+        wipe = { done += "wipe"; wiping() },
+        tellPerson = { allDeleted -> done += if (allDeleted) "tell" else "tell: not all" },
         elapsedMs = { now },
     )
 
@@ -62,7 +69,7 @@ class RevokedAccountTest {
     fun twoConfirmationsDeleteTheAccountAndTellThePerson() {
         val calls = calls(revoked, revoked)
         assertTrue(erases(calls))
-        assertEquals(listOf("held", "unpair", "tell"), done)
+        assertEquals(listOf("held", "close", "unpair", "close", "tell"), done)
         assertEquals(listOf("/api/pgp/bootstrap", "/api/client/version"), calls.requests.map { it.url.encodedPath })
         for (request in calls.requests) {
             assertEquals("dev-1", request.header(HEADER_DEVICE_ID))
@@ -126,7 +133,18 @@ class RevokedAccountTest {
     fun whatCouldNotBeDeletedIsWiped() {
         outcome = UnpairOutcome(DeregisterResult.Success, listOf("mail"))
         assertTrue(erases(calls(revoked, revoked)))
-        assertEquals(listOf("held", "unpair", "wipe", "tell"), done)
+        assertEquals(listOf("held", "close", "unpair", "wipe", "close", "tell"), done)
+    }
+
+    @Test
+    fun whatIsStillThereAfterTheWipeIsNotCalledDeleted() {
+        outcome = UnpairOutcome(DeregisterResult.Success, listOf("mail"))
+        for (failure in listOf<() -> Boolean>({ false }, { error("no storage") })) {
+            done.clear()
+            wiping = failure
+            assertTrue(erases(calls(revoked, revoked)))
+            assertEquals(listOf("held", "close", "unpair", "wipe", "close", "tell: not all"), done)
+        }
     }
 
     @Test
@@ -139,7 +157,7 @@ class RevokedAccountTest {
         job.cancel()
         goOn.complete(Unit)
         job.cancelAndJoin()
-        assertEquals(listOf("held", "unpair", "tell"), done)
+        assertEquals(listOf("held", "close", "unpair", "close", "tell"), done)
     }
 
     @Test
@@ -176,7 +194,7 @@ class RevokedAccountTest {
 
         bootstrap = revoked
         account.ask()
-        assertEquals(listOf("held", "unpair", "tell"), done)
+        assertEquals(listOf("held", "close", "unpair", "close", "tell"), done)
         current = null
         asks = 0
         account.ask()

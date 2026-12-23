@@ -753,6 +753,8 @@
     <!-- Shown when a PIN check anywhere in the app reaches the wrong-attempt threshold and the
          destructive reset runs. Every PIN entry point can trigger it, not just the unlock screen,
          so the user must be told what happened rather than seeing "Incorrect PIN". -->
+    <string name="security_start_wiped_notice">Local data on this device has been erased.</string>
+    <string name="security_start_wipe_incomplete_notice">Erasing local data did not finish; it will be retried when the app next starts.</string>
     <string name="security_wiped_notice">Too many wrong PIN attempts. Local data on this device has been erased.</string>
     <string name="security_wipe_incomplete_notice">Too many wrong PIN attempts. Erasing local data did not finish; it will be retried when the app next starts.</string>
     <string name="security_wipe_incomplete_final_notice">Erasing local data did not finish and will not be retried automatically. Some data may still be on this device — reinstall the app to remove it.</string>
@@ -927,6 +929,7 @@
     <string name="book_signin_failed">Could not unlock this account. Check the account and device lock, then sign in again.</string>
     <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
     <string name="account_removed_title">This phone was removed from your account</string>
+    <string name="account_removed_text_incomplete">Not everything of this account could be deleted from this phone yet. Restart the phone and open the app: it then tries again. Until that is done, no account can be added.</string>
     <string name="account_removed_text">Mail, contacts and keys on this phone were deleted. To use it again, pair it or sign in again.</string>
     <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
     <string name="book_conflict">Choose which version to keep</string>

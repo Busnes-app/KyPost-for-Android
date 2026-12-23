@@ -23,7 +23,7 @@ class PushGraph(context: Context) {
     )
 
     // Shares one pinned-or-fallback factory; unpinned only before the first pairing. See [TlsPinState].
-    private val pinnedOrFallbackCallFactory: Call.Factory = PinnedOrFallbackCallFactory(
+    private val pinnedOrFallbackCallFactory: Call.Factory = PushRuntime.callFactoryForTest ?: PinnedOrFallbackCallFactory(
         pinnedProvider = PinnedCallFactoryProvider(tlsPinProvider = { repository.currentTlsPin() }, rollover = tlsPinRollover),
         pinStateProvider = { repository.tlsPinState() },
     )
@@ -85,9 +85,12 @@ class PushGraph(context: Context) {
         callFactory = pinnedOrFallbackCallFactory,
         currentPairing = { repository.pairingForAuthenticatedCall() },
         held = { syncCoordinator.withRegistrationsHeld(it) },
-        unpair = { repository.unpairDevice(deregisterClient, serverRemovedIt = true) },
-        wipe = { org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext) },
-        tellPerson = { PushNotificationDispatcher.showAccountRemoved(appContext) },
+        closeScreens = { org.kysecurity.mail.AccountScreens.closeAll(appContext) },
+        unpair = { begun -> repository.unpairDevice(deregisterClient, serverRemovedIt = true, begun = begun) },
+        wipe = {
+            org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext) is org.kysecurity.mail.security.WipeResult.Complete
+        },
+        tellPerson = { allDeleted -> PushNotificationDispatcher.showAccountRemoved(appContext, allDeleted) },
     )
 
     internal companion object {
@@ -98,6 +101,11 @@ class PushGraph(context: Context) {
 
 object PushRuntime {
     private val holder = SingletonGraph(::PushGraph)
+
+    /** Answers for the server in a graph that is built while this is set. */
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    internal var callFactoryForTest: Call.Factory? = null
 
     fun graph(context: Context): PushGraph = holder.get(context)
 

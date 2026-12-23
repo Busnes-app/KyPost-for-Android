@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- If the server says that this phone was removed from the account, the app checks with a second request before it deletes mail, contacts and keys, and then shows a notification. Any other refusal keeps them. It asks each time you open the app, at most every 15 minutes.
+- If the server says that this phone was removed from the account, the app checks with a second request before it deletes mail, contacts and keys, closes every open screen of the account and then shows a notification. If something could not be deleted, the notification says so, the next start of the phone or app tries again, and no account can be added before that. Any other refusal keeps everything. It asks each time you open the app, at most every 15 minutes.
 - Security settings no longer sometimes starts behind the top bar.
 - Removed the empty strip under the top bar on Inbox, message, Contacts and most settings screens.
 - The Krotri Mail logo and the search arrow and icon are now visible on light themes.

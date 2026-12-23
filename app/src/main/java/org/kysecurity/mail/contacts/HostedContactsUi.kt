@@ -78,9 +78,7 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                     e.status == 409 && e.reason == "web_migration_required" -> message(R.string.book_migrate)
                     e.status == 401 -> message(
                         BookUnauthorized(
-                            eraseIfRevoked = {
-                                graph.revokedAccount.eraseIfRevoked(pair, session).also { if (it) activity.finishAffinity() }
-                            },
+                            eraseIfRevoked = { graph.revokedAccount.eraseIfRevoked(pair, session) },
                             endSession = {
                                 graph.syncCoordinator.withRegistrationsHeld {
                                     if (ProcessState.isCurrent(session) && graph.repository.pairingForAuthenticatedCall()?.deviceId == record.device) {

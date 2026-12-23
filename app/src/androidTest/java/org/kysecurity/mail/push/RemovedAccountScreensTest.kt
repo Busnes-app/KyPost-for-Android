@@ -1,0 +1,169 @@
+package org.kysecurity.mail.push
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.kysecurity.mail.ComposeActivity
+import org.kysecurity.mail.ComposeDraftCache
+import org.kysecurity.mail.Email
+import org.kysecurity.mail.InboxActivity
+import org.kysecurity.mail.ProcessState
+import org.kysecurity.mail.R
+import org.kysecurity.mail.contacts.BookUnauthorized
+import org.kysecurity.mail.contacts.ContactsListActivity
+import org.kysecurity.mail.security.AppRestart
+import org.kysecurity.mail.security.SecurityWipe
+
+/** The server removed this phone while its mail is on the screen: every way the app learns it ends the screens. */
+@RunWith(AndroidJUnit4::class)
+class RemovedAccountScreensTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val notifications = context.getSystemService(NotificationManager::class.java)
+    private val asked = CopyOnWriteArrayList<String>()
+    /** Until then the app's own questions at the start get no clear answer. */
+    @Volatile private var removed = false
+    private val graph get() = PushRuntime.graph(context)
+
+    private val pairing = PairingData(
+        subscriberId = "sub", serverUrl = "https://127.0.0.1:1", registrationUrl = "https://127.0.0.1:1/register",
+        pairingToken = "token", deviceId = "device", deviceSecret = "secret", pairedAtEpochMs = 1L,
+    )
+
+    @Before
+    fun start(): Unit = runBlocking {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        SecurityWipe.startupVerdict.await()
+        ChannelTeardown.forTest = { true }
+        PushRuntime.callFactoryForTest = OkHttpClient.Builder().addInterceptor { chain ->
+            asked += chain.request().url.encodedPath
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (removed) 401 else 503).message("no")
+                .body("""{"code":"device_revoked"}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        AppRestart.invalidateGraphs() // the pull starts over too
+        graph.repository.savePairing(pairing)
+    }
+
+    @After
+    fun clean(): Unit = runBlocking {
+        org.kysecurity.mail.AccountScreens.closeAll(context)
+        graph.repository.purgeStepObserverForTest = null
+        graph.repository.clearPairing(routesDealtWith = true)
+        context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
+        notifications.cancelAll()
+        PushRuntime.callFactoryForTest = null
+        ChannelTeardown.forTest = null
+        PushRuntime.invalidate()
+        ComposeDraftCache.take() // resetAll seals it; later classes need it open.
+    }
+
+    @Test
+    fun theAppsOwnQuestionEndsThem() = endsTheScreens { graph.revokedAccount.ask() }
+
+    @Test
+    fun aRefusedPullEndsThem() = endsTheScreens { graph.pullCoordinator.pullOnce(evenIfHealthy = true) }
+
+    @Test
+    fun aRefusedAddressBookEndsThem() = endsTheScreens {
+        val session = ProcessState.generation()
+        val message = BookUnauthorized(
+            eraseIfRevoked = { graph.revokedAccount.eraseIfRevoked(pairing, session) },
+            endSession = { error("not this") },
+            askForSignIn = { error("not this") },
+        ).handle("device_revoked")
+        assertEquals(R.string.account_removed_title, message)
+    }
+
+    @Test
+    fun theNoticeEndsBeforeTheNextPairing(): Unit = runBlocking {
+        for (allDeleted in listOf(true, false)) {
+            PushNotificationDispatcher.showAccountRemoved(context, allDeleted)
+            val text = context.getString(if (allDeleted) R.string.account_removed_text else R.string.account_removed_text_incomplete)
+            waitUntil("the notice is there") { notice()?.extras?.getCharSequence("android.text")?.toString() == text }
+        }
+        graph.repository.savePairing(pairing.copy(deviceId = "device-2"))
+        waitUntil("the notice is gone") { notice() == null }
+    }
+
+    private fun endsTheScreens(route: suspend () -> Unit) {
+        open(InboxActivity::class.java)
+        val inbox = screens().filterIsInstance<InboxActivity>().single()
+        instrumentation.runOnMainSync {
+            inbox.setFolderForTest("Test", "All")
+            inbox.applyRefreshedEmails("Test", listOf(mail()), isFinal = true, errorMessage = null)
+            inbox.startActivity(Intent(inbox, ContactsListActivity::class.java))
+        }
+        waitUntil("the contacts are open") { screens().any { it is ContactsListActivity } }
+        open(ComposeActivity::class.java)
+
+        val stillOpen = CopyOnWriteArrayList<String>()
+        var deleting = false
+        graph.repository.purgeStepObserverForTest = { step ->
+            if (step == "database") {
+                deleting = true
+                instrumentation.runOnMainSync { stillOpen += live().filterNot { it.isFinishing }.map { it.javaClass.simpleName } }
+            }
+        }
+        asked.clear()
+        removed = true
+        runBlocking { route() }
+
+        assertTrue("nothing was deleted; asked $asked", deleting)
+        assertEquals("open while the account is deleted", emptyList<String>(), stillOpen)
+        waitUntil("every screen has ended") { screens().isEmpty() }
+        assertNull(runBlocking { graph.repository.pairingForAuthenticatedCall() })
+        waitUntil("the notice is there") { notice() != null }
+        assertFalse(SecurityWipe.wipeInterrupted(context))
+    }
+
+    private fun mail() = Email(id = "1", subject = "Subject", sender = "Sender", preview = "Preview", folder = "Test")
+
+    private fun open(screen: Class<*>) {
+        context.startActivity(Intent(context, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitUntil("${screen.simpleName} is open") { screens().any { it.javaClass == screen } }
+    }
+
+    private fun notice() = notifications.activeNotifications.firstOrNull { it.id == PushNotificationDispatcher.ACCOUNT_REMOVED_ID }?.notification
+
+    /** On the main thread. */
+    private fun live() = Stage.entries.filter { it != Stage.DESTROYED && it != Stage.PRE_ON_CREATE }
+        .flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }
+
+    private fun screens(): List<android.app.Activity> {
+        var found = emptyList<android.app.Activity>()
+        instrumentation.runOnMainSync { found = live() }
+        return found
+    }
+
+    private fun waitUntil(what: String, done: () -> Boolean) {
+        repeat(150) {
+            if (done()) return
+            Thread.sleep(100)
+        }
+        error("$what: never happened. Open: ${screens()}, asked: $asked")
+    }
+}
