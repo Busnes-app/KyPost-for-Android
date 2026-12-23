@@ -194,7 +194,7 @@ class EmailDetailActivity : LockedActivity() {
         lastAppliedTheme = getStoredThemeChoice(this)
 
         val root = findViewById<android.view.View>(R.id.emailDetailRoot)
-        applyTopInsetWithHeader(this, root)
+        applyTopInsetWithHeader(root)
         setupSplitRail()
 
         val emailId = emailId()

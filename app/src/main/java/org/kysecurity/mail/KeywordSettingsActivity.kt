@@ -23,7 +23,7 @@ class KeywordSettingsActivity : LockedActivity() {
             setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20))
         }
 
-        applyTopInsetWithHeader(this, container)
+        applyTopInsetWithHeader(container)
 
         val intro = TextView(this).apply {
             text = getString(R.string.keyword_settings_intro)

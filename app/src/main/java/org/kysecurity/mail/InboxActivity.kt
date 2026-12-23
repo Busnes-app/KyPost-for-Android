@@ -187,7 +187,7 @@ class InboxActivity : LockedActivity() {
 
         initViews()
         applyFolderTitle()
-        applyTopInsetWithHeader(this, inboxContent)
+        applyTopInsetWithHeader(inboxContent)
         applyPrimaryNavigationInsets(this, bottomNav)
         applyInboxThemeChrome()
         setupRecyclerView()

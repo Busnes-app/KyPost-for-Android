@@ -59,7 +59,7 @@ class KyIdentitySignOnActivity : LockedActivity() {
     override fun onCreateUnlocked(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_kyidentity_signon)
         setTitle(R.string.kyidentity_signon_title)
-        applyTopInsetWithHeader(this, findViewById(R.id.kyIdentitySignOnRoot))
+        applyTopInsetWithHeader(findViewById(R.id.kyIdentitySignOnRoot))
         button = findViewById(R.id.btnKyIdentitySignOn)
         status = findViewById(R.id.kyIdentitySignOnStatus)
         serverField = findViewById(R.id.kyIdentitySignOnServer)

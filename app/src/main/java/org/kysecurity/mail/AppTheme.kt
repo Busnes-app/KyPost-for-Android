@@ -390,10 +390,9 @@ fun applySideInsets(activity: Activity) {
     ViewCompat.requestApplyInsets(content)
 }
 
-/** Pads [root] by the status bar plus the action bar. [withActionBar] false pads by the status bar
- *  only: AppCompat already places the content under the action bar, so its height again is a gap
- *  (Compose and Settings; other screens still carry it). */
-fun applyTopInsetWithHeader(activity: Activity, root: View, withActionBar: Boolean = true) {
+/** Pads [root] clear of the bars at the top and of the keyboard. The top inset already includes the
+ *  action bar: AppCompat adds its height to what the content receives. */
+fun applyTopInsetWithHeader(root: View) {
     val basePaddingLeft = root.paddingLeft
     val basePaddingTop = root.paddingTop
     val basePaddingRight = root.paddingRight
@@ -405,7 +404,7 @@ fun applyTopInsetWithHeader(activity: Activity, root: View, withActionBar: Boole
         val imeInset = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
         view.setPadding(
             basePaddingLeft,
-            basePaddingTop + topInset + if (withActionBar) actionBarSize(activity) else 0,
+            basePaddingTop + topInset,
             basePaddingRight,
             basePaddingBottom + imeInset,
         )
@@ -1102,13 +1101,3 @@ private fun isGrayscale(color: Int): Boolean {
     val b = Color.blue(color)
     return (maxOf(r, g, b) - minOf(r, g, b)) <= 10
 }
-
-private fun actionBarSize(activity: Activity): Int {
-    val typedArray = activity.theme.obtainStyledAttributes(intArrayOf(android.R.attr.actionBarSize))
-    return try {
-        typedArray.getDimensionPixelSize(0, 0)
-    } finally {
-        typedArray.recycle()
-    }
-}
-

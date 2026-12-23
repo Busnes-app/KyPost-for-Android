@@ -99,7 +99,7 @@ class ContactsListActivity : LockedActivity() {
             pickMode = intent.getBooleanExtra(EXTRA_PICK_MODE, false)
             setContentView(R.layout.activity_contacts_list)
             applyThemeToActivity(this)
-            applyTopInsetWithHeader(this, findViewById(R.id.contactsContent))
+            applyTopInsetWithHeader(findViewById(R.id.contactsContent))
             applyKyPostTopBar(this, getString(if (pickMode) R.string.contacts_pick_title else R.string.contacts_title))
 
             recyclerView = findViewById(R.id.recyclerViewContacts)
