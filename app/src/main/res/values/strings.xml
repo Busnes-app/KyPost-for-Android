@@ -882,6 +882,7 @@
     <string name="security_section_notifications">Notifications</string>
     <string name="security_section_crypto">Encryption strength</string>
     <string name="security_refuse_legacy_title">Refuse legacy encryption</string>
+    <string name="encryption_keys_changed">Your mail keys changed. Set up encryption on this phone again.</string>
     <string name="security_encryption_section">Encrypted mail</string>
     <string name="security_encryption_hostile_location">Not available while Hostile Location Protection is on.</string>
     <string name="security_encryption_no_lock_screen">Set a screen lock before this device can hold a key for your encrypted mail.</string>

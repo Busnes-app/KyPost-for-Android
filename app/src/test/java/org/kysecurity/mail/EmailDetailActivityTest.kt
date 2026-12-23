@@ -701,8 +701,9 @@ class EmailDetailActivityTest {
     )
 
     @Test
-    fun showsRetryButton_isTrueOnlyForFetchFailed() {
+    fun showsRetryButton_isTrueForAFailedFetchAndForChangedKeys() {
         assertTrue(showsRetryButton(ReadOutcome.FetchFailed("network error")))
+        assertTrue(showsRetryButton(ReadOutcome.KeysChanged))
     }
 
     @Test
@@ -727,6 +728,7 @@ class EmailDetailActivityTest {
         ReadOutcome.UnsealFailed("could not open"),
         ReadOutcome.FetchFailed("network error"),
         ReadOutcome.DecryptFailed("bad padding"),
+        ReadOutcome.KeysChanged,
     )
 
     @Test

@@ -55,6 +55,13 @@ private data class DeviceEnvelopeResponse(
     @SerialName("keyring") val keyring: KeyringStateDto? = null,
 )
 
+@Serializable
+private data class ConflictResponse(
+    @SerialName("materialGeneration") val materialGeneration: Long? = null,
+    /** The account has a keyring, and the claim was for the one key it had before. */
+    @SerialName("generationRequired") val generationRequired: Boolean = false,
+)
+
 /** What the server recorded when it delivered the envelope; the ring that opens must match it. */
 internal data class DeliveryMetadata(
     val version: Int,
@@ -84,8 +91,9 @@ internal sealed class EnrollmentCallResult {
     /** [delivery] is null when the reply does not name the recorded delivery; the ceremony refuses it. */
     data class Envelope(val envelope: String, val delivery: DeliveryMetadata?) : EnrollmentCallResult()
 
-    /** 409: the server compared the claim with its own record and refused. Never retried. */
-    object Conflict : EnrollmentCallResult()
+    /** 409: the server compared the claim with its own record and refused. Never retried.
+     *  [materialGeneration] is the account's current one, null when the reply doesn't say. */
+    data class Conflict(val materialGeneration: Long? = null, val generationRequired: Boolean = false) : EnrollmentCallResult()
     /** 404 covers both "never sealed" and "expired" — indistinguishable by design, and both mean
      *  re-run the ceremony. One result so a caller cannot accidentally split them. */
     object NotFound : EnrollmentCallResult()
@@ -192,7 +200,8 @@ internal class EnrollmentClients(
             200 -> onSuccess(raw)
             401 -> EnrollmentCallResult.Unauthorized
             404 -> EnrollmentCallResult.NotFound
-            409 -> EnrollmentCallResult.Conflict
+            409 -> runCatching { json.decodeFromString<ConflictResponse>(raw) }.getOrDefault(ConflictResponse())
+                .let { EnrollmentCallResult.Conflict(it.materialGeneration, it.generationRequired) }
             429 -> EnrollmentCallResult.RateLimited(retryAfter?.toLongOrNull())
             else -> EnrollmentCallResult.Failed("Request failed ($code)")
         }

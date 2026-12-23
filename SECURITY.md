@@ -234,10 +234,11 @@ If an encrypted send or draft is refused after upgrading, ask the recipient to r
 their obsolete key, or rotate your own active identity on the server as appropriate.
 Compare the new fingerprint out of band and deliberately update the local contact pin;
 contact sync alone cannot replace it. Keep the old private keys and vault for old mail.
-Enroll the new identity only through a path that preserves that history. The current v3
-keyring importer refuses an incomparable replacement: do not remove the old vault or
-unpair to force a rotation. A separately enrolled device can use the new identity while
-the old device retains its archive pending a supported keyring migration.
+Enroll the new identity only through a path that preserves that history. Setting up encryption
+again on a device replaces its keys only if the newer keyring contains every key and every
+revocation the device has. Otherwise nothing is changed: do not remove the old vault or unpair to
+force a rotation. A separately enrolled device can use the new identity while the old device
+retains its archive.
 
 Received mail that names plaintext, single DES or an unknown session cipher is refused.
 Old mail encrypted to a short historical key or with IDEA, 3DES, CAST5 or Blowfish still

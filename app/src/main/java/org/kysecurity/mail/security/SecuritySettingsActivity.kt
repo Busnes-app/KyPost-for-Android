@@ -82,6 +82,7 @@ class SecuritySettingsActivity : LockedActivity() {
     private val panelCards = mutableListOf<LinearLayout>()
     private lateinit var encryptionRowText: TextView
     private lateinit var encryptionActionButton: Button
+    private lateinit var encryptionRemoveButton: Button
     private var suppressLockToggleListener = false
     private var suppressCredentialGateListener = false
     private var suppressHostileLocationListener = false
@@ -331,6 +332,12 @@ class SecuritySettingsActivity : LockedActivity() {
         encryptionCard.addViewSpaced(encryptionRowText, bottomDp = 10)
         encryptionActionButton = Button(this).apply { visibility = View.GONE }
         encryptionCard.addViewSpaced(encryptionActionButton, bottomDp = 0)
+        encryptionRemoveButton = Button(this).apply {
+            visibility = View.GONE
+            setText(R.string.security_encryption_remove)
+            setOnClickListener { confirmRemoveEnrollment() }
+        }
+        encryptionCard.addViewSpaced(encryptionRemoveButton, bottomDp = 0)
 
         scrollView.addView(container)
         setContentView(scrollView)
@@ -387,8 +394,8 @@ class SecuritySettingsActivity : LockedActivity() {
                 )
             }
             val (paired, hostileLocation, lockScreen) = local
-            val status = withContext(SecurityWork) {
-                probeEnrollment(EnrollmentVault(activity))
+            val (status, keysChanged) = withContext(SecurityWork) {
+                EnrollmentVault(activity).let { probeEnrollment(it) to it.keysChanged() }
             }
             // SecurityWork, like the reads above: this pairing read is several decrypts plus AES.
             val statusDecides = status == EnrollmentStatus.KEY_INVALIDATED ||
@@ -406,6 +413,7 @@ class SecuritySettingsActivity : LockedActivity() {
                     hasSecureLockScreen = lockScreen,
                     status = status,
                     identity = identity,
+                    keysChanged = keysChanged,
                 ),
             )
         }
@@ -419,6 +427,7 @@ class SecuritySettingsActivity : LockedActivity() {
             encryptionCard.visibility = View.GONE
             encryptionRowText.visibility = View.GONE
             encryptionActionButton.visibility = View.GONE
+            encryptionRemoveButton.visibility = View.GONE
             return
         }
         encryptionSectionLabel.visibility = View.VISIBLE
@@ -426,6 +435,9 @@ class SecuritySettingsActivity : LockedActivity() {
         applySectionEyebrowLabel(this, encryptionSectionLabel)
         encryptionRowText.visibility = View.VISIBLE
         encryptionRowText.setText(encryptionRowCopy(row))
+
+        encryptionRemoveButton.visibility = if (row is EnrollmentRow.KeysChanged) View.VISIBLE else View.GONE
+        applyDangerButtonTheme(this, encryptionRemoveButton)
 
         val action: Pair<Int, () -> Unit>? = when (row) {
             EnrollmentRow.ServerHeldKey,
@@ -435,7 +447,7 @@ class SecuritySettingsActivity : LockedActivity() {
             EnrollmentRow.NotEnrolled ->
                 R.string.security_encryption_set_up to { launchEnrollmentCeremony() }
 
-            EnrollmentRow.KeyInvalidated ->
+            EnrollmentRow.KeyInvalidated, EnrollmentRow.KeysChanged ->
                 R.string.security_encryption_set_up_again to { launchEnrollmentCeremony() }
 
             EnrollmentRow.Enrolled ->
@@ -469,6 +481,7 @@ class SecuritySettingsActivity : LockedActivity() {
         EnrollmentRow.NoSecureLockScreen -> R.string.security_encryption_no_lock_screen
         EnrollmentRow.KeyInvalidated -> R.string.security_encryption_invalidated
         EnrollmentRow.Enrolled -> R.string.security_encryption_enrolled
+        EnrollmentRow.KeysChanged -> R.string.encryption_keys_changed
         EnrollmentRow.ServerHeldKey -> R.string.security_encryption_server_held
         EnrollmentRow.NoIdentity -> R.string.security_encryption_no_identity
         EnrollmentRow.CouldNotCheck -> R.string.security_encryption_could_not_check

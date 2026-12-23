@@ -314,6 +314,14 @@
                     android:text="@string/email_pgp_decrypt_button" />
 
                 <Button
+                    android:id="@+id/btnSetUpKeysAgain"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="72dp"
+                    android:visibility="gone"
+                    android:text="@string/security_encryption_set_up_again" />
+
+                <Button
                     android:id="@+id/btnRetryPayload"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

@@ -30,6 +30,7 @@ private const val KEY_CT = "envelope_ct"
 private const val ACK_GENERATION = "ack_generation"
 private const val ACK_FINGERPRINT = "ack_fingerprint"
 private const val ACK_VERSION = "ack_version"
+private const val NEWER_GENERATION = "newer_generation"
 private const val TEARDOWN_REPORT = "teardown_report"
 private const val TEARDOWN_REVISION = "teardown_report_revision"
 
@@ -244,11 +245,21 @@ internal class EnrollmentVault(
         return EnrollmentReport.Keyring(ackPrefs.getLong(ACK_GENERATION, 0L), fingerprint, version)
     }
 
+    /** The server said the account's keys are at [generation], newer than this record. Kept beside the
+     *  acknowledgement and dropped with it, so it is about this record and this account only. */
+    fun markKeysChanged(generation: Long): Boolean = ackPrefs.edit().putLong(NEWER_GENERATION, generation).commit()
+
+    fun clearKeysChanged(): Boolean =
+        !ackPrefs.contains(NEWER_GENERATION) || ackPrefs.edit().remove(NEWER_GENERATION).commit()
+
+    fun keysChanged(): Boolean = ackPrefs.getLong(NEWER_GENERATION, 0L) > (keyringAck()?.materialGeneration ?: 0L)
+
     /** Only the acknowledgement keys, never the whole store: the teardown marker shares the file
      *  and must survive [destroy] and key regeneration. False on a failed write, which `commit()`
      *  reports without throwing. */
     private fun clearKeyringAck(): Boolean =
-        ackPrefs.edit().remove(ACK_GENERATION).remove(ACK_FINGERPRINT).remove(ACK_VERSION).commit()
+        ackPrefs.edit().remove(ACK_GENERATION).remove(ACK_FINGERPRINT).remove(ACK_VERSION)
+            .remove(NEWER_GENERATION).commit()
 
     /** Set by `EnrollmentTeardown` after [destroy], read by the worker. [store] clears it: a new
      *  record is a new enrollment and the old teardown no longer describes the device. Dropping

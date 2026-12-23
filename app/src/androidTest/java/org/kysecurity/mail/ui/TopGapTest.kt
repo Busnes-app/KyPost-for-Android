@@ -9,8 +9,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.FoldersActivity
@@ -25,10 +27,17 @@ import org.kysecurity.mail.contacts.ContactsListActivity
 import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.pgp.PgpKeyActivity
 import org.kysecurity.mail.security.SecuritySettingsActivity
+import org.kysecurity.mail.security.SecurityWipe
 
 /** Each screen's content starts right under the top bar: neither behind it nor a bar's height below. */
 @RunWith(AndroidJUnit4::class)
 class TopGapTest {
+    /** Until then the first screen is built empty and once more, which would end the measuring. */
+    @Before
+    fun startupIsDone() {
+        runBlocking { SecurityWipe.startupVerdict.await() }
+    }
+
     @After
     fun releaseRuntime() = MailRuntime.invalidate()
 

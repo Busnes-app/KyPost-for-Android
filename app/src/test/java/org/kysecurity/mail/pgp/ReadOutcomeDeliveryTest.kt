@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,6 +23,17 @@ class ReadOutcomeDeliveryTest {
         PgpSignatureState.UNSIGNED,
         "",
     )
+
+    /** Only a message no key here opens may ask; the rest never reaches the network for it. */
+    @Test
+    fun onlyAMissingKeyAsksAboutNewerKeys() = runBlocking {
+        val noKey = ReadOutcome.DecryptFailed("no key", noKey = true)
+        assertEquals(ReadOutcome.KeysChanged, noKey.orKeysChanged { true })
+        assertEquals(noKey, noKey.orKeysChanged { false })
+        for (other in listOf(ReadOutcome.DecryptFailed("bad padding"), ReadOutcome.FetchFailed("offline"), ReadOutcome.NotEnrolled)) {
+            assertEquals(other, other.orKeysChanged { error("asked for $other") })
+        }
+    }
 
     @Test
     fun cancelledDeliveryWipesACompletedResultBeforeTheConsumerCanAdoptIt() {
