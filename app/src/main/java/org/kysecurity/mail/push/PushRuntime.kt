@@ -35,6 +35,7 @@ class PushGraph(context: Context) {
         notifier = { incoming, session -> PushReceiver.show(appContext, incoming, session) },
         ensurePeriodic = { PullScheduler.ensurePeriodic(appContext) },
         refreshCapabilities = { org.kysecurity.mail.pgp.EnrollmentStateWorker.enqueue(appContext) },
+        eraseIfRevoked = { pairing, session -> revokedAccount.eraseIfRevoked(pairing, session) },
     )
     val syncCoordinator = PushSyncCoordinator(
         repository = repository,
@@ -78,6 +79,15 @@ class PushGraph(context: Context) {
                 callTimeoutMillis = DEREGISTER_CALL_TIMEOUT_MS,
             ),
         ),
+    )
+
+    val revokedAccount = RevokedAccount(
+        callFactory = pinnedOrFallbackCallFactory,
+        currentPairing = { repository.pairingForAuthenticatedCall() },
+        held = { syncCoordinator.withRegistrationsHeld(it) },
+        unpair = { repository.unpairDevice(deregisterClient, serverRemovedIt = true) },
+        wipe = { org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext) },
+        tellPerson = { PushNotificationDispatcher.showAccountRemoved(appContext) },
     )
 
     internal companion object {

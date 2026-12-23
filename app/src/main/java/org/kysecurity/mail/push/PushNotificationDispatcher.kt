@@ -149,6 +149,30 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
         postNotification(context, notificationId, notification)
     }
 
+    /** The account's data is already gone, so there is nothing to withhold and nothing to open but the app. */
+    fun showAccountRemoved(context: Context) {
+        ensureChannel(context)
+        if (!notificationsAllowed(context)) return
+        val id = uniqueNotificationId("account-removed")
+        val open = PendingIntent.getActivity(
+            context,
+            id,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = context.getString(R.string.account_removed_text)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.account_removed_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(open)
+            .build()
+        postNotification(context, id, notification)
+    }
+
     fun cancelMail(context: Context, payload: PushPayload) =
         NotificationManagerCompat.from(context).cancel(uniqueNotificationId("mail-${payload.messageId}"))
 

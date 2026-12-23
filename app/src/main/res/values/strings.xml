@@ -926,6 +926,8 @@
     <string name="book_browser">Install a supported version of Chrome or Firefox to sign in.</string>
     <string name="book_signin_failed">Could not unlock this account. Check the account and device lock, then sign in again.</string>
     <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
+    <string name="account_removed_title">This phone was removed from your account</string>
+    <string name="account_removed_text">Mail, contacts and keys on this phone were deleted. To use it again, pair it or sign in again.</string>
     <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
     <string name="book_conflict">Choose which version to keep</string>
     <string name="book_deleted_groups">Keeping the phone version will leave out groups deleted in webmail.</string>

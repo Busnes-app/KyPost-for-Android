@@ -19,6 +19,9 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
     private var running: Job? = null
     private val freshness = BookFreshness()
 
+    /** The device whose sign-in the server refused without saying that it was removed. Its data and key stay. */
+    private var refused: String? = null
+
     fun stop() { running?.cancel() }
 
     fun refresh(automatic: Boolean) {
@@ -36,6 +39,10 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 if (!automatic) HostedSignIn.begin(activity)
                 return@launch
             }
+            if (!automatic && refused == record.device) {
+                HostedSignIn.begin(activity)
+                return@launch
+            }
             activity.showBookSignIn(false)
             if (automatic && freshness.isFresh(record.device, android.os.SystemClock.elapsedRealtime()) &&
                 db.pendingContactChangeDao().getAllPending().isEmpty()) return@launch
@@ -51,6 +58,7 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                     val complete = HostedBookSync(db, repo, graph.repository::pairingForAuthenticatedCall,
                         graph.repository::contactsOwner, remote.origin, remote::book, ::active).run(record, key, ::resolve)
                     if (complete) {
+                        refused = null
                         freshness.synced(record.device, android.os.SystemClock.elapsedRealtime())
                         if (!automatic) message(R.string.contacts_sync_success)
                     }
@@ -68,29 +76,26 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
             } catch (e: BookResponse) {
                 when {
                     e.status == 409 && e.reason == "web_migration_required" -> message(R.string.book_migrate)
-                    e.status == 401 -> {
+                    e.status == 401 && e.reason == "device_revoked" -> {
+                        if (graph.revokedAccount.eraseIfRevoked(pair, session)) {
+                            message(R.string.account_removed_title)
+                            activity.finishAffinity()
+                        } else {
+                            message(R.string.book_failed)
+                        }
+                    }
+                    e.status == 401 && e.reason == "session_expired" -> {
                         graph.syncCoordinator.withRegistrationsHeld {
                             if (ProcessState.isCurrent(session) && graph.repository.pairingForAuthenticatedCall()?.deviceId == record.device) {
-                                when (e.reason) {
-                                    "device_revoked" -> {
-                                        graph.repository.unpairDevice(graph.deregisterClient, serverRemovedIt = true)
-                                        activity.finishAffinity()
-                                    }
-                                    "session_expired" -> graph.repository.resetPairingCredential()
-                                    else -> {
-                                        MailVault.forget()
-                                        dao.save(record.copy(wrapped = byteArrayOf()))
-                                    }
-                                }
+                                graph.repository.resetPairingCredential()
                             }
                         }
-                        // Only a lost pairing needs re-pairing; a refused key needs a fresh sign-in.
-                        if (e.reason == "device_revoked" || e.reason == "session_expired") {
-                            message(R.string.contacts_sync_unauthorized)
-                        } else {
-                            activity.showBookSignIn(true)
-                            message(R.string.contacts_book_sign_in_needed)
-                        }
+                        message(R.string.contacts_sync_unauthorized)
+                    }
+                    e.status == 401 -> {
+                        refused = record.device
+                        activity.showBookSignIn(true)
+                        message(R.string.contacts_book_sign_in_needed)
                     }
                     else -> message(R.string.book_failed)
                 }
