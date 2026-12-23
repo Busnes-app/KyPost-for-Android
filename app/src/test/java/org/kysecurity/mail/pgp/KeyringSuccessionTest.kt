@@ -13,6 +13,7 @@ import org.bouncycastle.bcpg.ArmoredOutputStream
 import org.bouncycastle.bcpg.HashAlgorithmTags
 import org.bouncycastle.bcpg.S2K
 import org.bouncycastle.bcpg.SecretKeyPacket
+import org.bouncycastle.bcpg.SecretSubkeyPacket
 import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
 import org.bouncycastle.openpgp.PGPPrivateKey
 import org.bouncycastle.openpgp.PGPPublicKey
@@ -246,10 +247,14 @@ class KeyringSuccessionTest {
 
     /** The primary keeps its place but has no secret part ("gnu-dummy"). */
     private fun PGPSecretKeyRing.emptied(subkeysToo: Boolean = false): PGPSecretKeyRing = withSecret { key ->
-        if (!key.isMasterKey && !subkeysToo) key else PGPSecretKey(
-            SecretKeyPacket(key.publicKey.publicKeyPacket, SymmetricKeyAlgorithmTags.AES_256, SecretKeyPacket.USAGE_SHA1,
-                S2K.gnuDummyS2K(S2K.GNUDummyParams.noPrivateKey()), null, ByteArray(0)), key.publicKey,
-        )
+        val public = key.publicKey.publicKeyPacket
+        val none = S2K.gnuDummyS2K(S2K.GNUDummyParams.noPrivateKey())
+        val aes = SymmetricKeyAlgorithmTags.AES_256
+        when {
+            key.isMasterKey -> PGPSecretKey(SecretKeyPacket(public, aes, SecretKeyPacket.USAGE_SHA1, none, null, ByteArray(0)), key.publicKey)
+            subkeysToo -> PGPSecretKey(SecretSubkeyPacket(public, aes, SecretKeyPacket.USAGE_SHA1, none, null, ByteArray(0)), key.publicKey)
+            else -> key
+        }
     }
 
     private fun Member.revoked(type: Int): Member {
