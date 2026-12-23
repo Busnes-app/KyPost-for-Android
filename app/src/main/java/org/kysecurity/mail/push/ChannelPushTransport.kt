@@ -23,12 +23,11 @@ interface ChannelPushTransport {
     suspend fun registrationCredential(context: Context, store: PushStore): PushRegistrationCredential?
 
     /** Severs this transport's own delivery state, after the transport-neutral teardown has run.
-     *  Called on unpair and on wipe.
+     *  Called on unpair and on wipe, through [ChannelTeardown].
      *
-     *  Returns whether it actually succeeded. This is not decoration: [SecurityWipe] warns the
-     *  user that the device "may stay subscribed and linkable" when teardown does not complete,
-     *  and an implementation that swallows its own failure turns that warning off for exactly the
-     *  cases it exists to cover. */
+     *  Returns whether nothing sent to the old registration can arrive any more, and only that: while
+     *  it is false and the server was not told either, no account is paired
+     *  ([PushRepository.cutOwedTransports]). */
     suspend fun tearDown(context: Context): Boolean
 
     /** Whether a failed or abandoned UnifiedPush registration can revert to this transport.
@@ -41,4 +40,23 @@ interface ChannelPushTransport {
     /** Whether Firebase can deliver push on this phone right now: always false without the
      *  library, and false on a Play build whose phone has no working Google Play services. */
     fun firebaseAvailable(context: Context): Boolean
+}
+
+/** The names in [org.kysecurity.mail.security.SecurityWipe.transportsOwed]: this build's own transport
+ *  (Firebase on play), and UnifiedPush. */
+internal const val CHANNEL_TRANSPORT = "channel"
+internal const val UNIFIED_PUSH_TRANSPORT = "unifiedpush"
+
+/** [ChannelPush.tearDown], bounded: false when it failed or took longer. Once it is through, nothing is
+ *  owed for this route any more. */
+internal object ChannelTeardown {
+    /** Null in production. The Google-free builds the device tests run on have nothing that can fail. */
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    var forTest: (suspend () -> Boolean)? = null
+
+    suspend fun run(context: Context, timeoutMs: Long): Boolean = runCatching {
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { forTest?.invoke() ?: ChannelPush.tearDown(context) } == true
+    }.onFailure { android.util.Log.e("ChannelTeardown", "push teardown threw", it) }.getOrDefault(false)
+        .also { if (it) org.kysecurity.mail.security.SecurityWipe.transportCut(context, CHANNEL_TRANSPORT) }
 }
