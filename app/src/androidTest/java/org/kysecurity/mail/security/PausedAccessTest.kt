@@ -25,6 +25,7 @@ import org.kysecurity.mail.push.AccessState
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PauseReason
 import org.kysecurity.mail.push.PhoneTime
+import org.kysecurity.mail.push.PushNotificationDispatcher
 import org.kysecurity.mail.push.PushPairingActivity
 import org.kysecurity.mail.push.PushPayload
 import org.kysecurity.mail.push.PushRuntime
@@ -44,6 +45,7 @@ class PausedAccessTest {
     @After
     fun resume() = runBlocking {
         store.saveAccess(AccessState())
+        PushNotificationDispatcher.cancelMail(context)
         store.clearPairing()
         PushRuntime.graph(context).repository.clearStoredHistory()
     }
@@ -85,10 +87,7 @@ class PausedAccessTest {
 
     @Test
     fun thePairingScreenHidesItsMailWhenAPauseBegins() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            InstrumentationRegistry.getInstrumentation().uiAutomation
-                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
-        }
+        allowNotifications()
         pairedWithTheHostedServer()
         runBlocking { PushRuntime.graph(context).repository.appendPayload(
                 PushPayload("m-1", "Jane", "Quarterly numbers", emptyList(), 1L),
@@ -114,6 +113,30 @@ class PausedAccessTest {
     }
 
     @Test
+    fun mailPostedJustBeforeAPauseIsWithdrawn() {
+        allowNotifications()
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        fun shown() = manager.activeNotifications.map { it.notification.extras.getCharSequence("android.title").toString() }
+        fun post(id: String) = PushNotificationDispatcher.show(context, PushPayload(id, "Jane", "Quarterly numbers", emptyList(), 1L))
+        pairedWithTheHostedServer()
+        post("m-0")
+        waitFor { shown().any { "Jane" in it } }
+
+        repeat(5) { post("m-${it + 1}") }
+        val now = PhoneTime.now(context)
+        store.saveAccess(AccessState(now.copy(elapsedMs = now.elapsedMs - 25 * 60 * 60 * 1000L)))
+        assertTrue(PushRuntime.graph(context).access.isPaused)
+        waitFor { shown().isEmpty() }
+        // Long enough for a row that was still on its way.
+        Thread.sleep(1_000)
+        assertEquals(emptyList<String>(), shown())
+
+        post("m-9")
+        waitFor { shown().isNotEmpty() }
+        assertEquals("only that something came", listOf(context.getString(R.string.app_name)), shown())
+    }
+
+    @Test
     fun anOpenScreenIsCoveredThenShownAgain() {
         ActivityScenario.launch(ComposeActivity::class.java).use { scenario ->
             lateinit var original: Activity
@@ -134,6 +157,13 @@ class PausedAccessTest {
             store.saveAccess(AccessState())
             waitFor { resumed() === original }
             onMain { assertEquals(View.VISIBLE, original.window.decorView.visibility) }
+        }
+    }
+
+    private fun allowNotifications() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 

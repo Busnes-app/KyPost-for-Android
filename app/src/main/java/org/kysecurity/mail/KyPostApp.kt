@@ -39,6 +39,12 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
             val verdict = runCatching { SecurityWipe.enforceTripwire(this@KyPostApp) }
                 .onFailure { android.util.Log.e("KyPostApp", "Startup tripwire check failed", it) }
                 .getOrElse { WipeResult.Incomplete(listOf("startupTripwireCheck")) }
+            // The same for the pairing, which every screen reads as it opens. The screens wait for the
+            // verdict, so this is off the main thread. Not after a wipe: it would open what was erased.
+            if (verdict == null) {
+                runCatching { PushRuntime.graph(this@KyPostApp) }
+                    .onFailure { android.util.Log.e("KyPostApp", "Failed to warm the push graph", it) }
+            }
             SecurityWipe.startupVerdict.complete(verdict)
             if (verdict != null) return@launch
 

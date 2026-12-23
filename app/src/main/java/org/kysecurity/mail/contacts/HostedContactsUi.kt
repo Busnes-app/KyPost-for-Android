@@ -67,7 +67,8 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 message(R.string.contacts_book_sign_in_needed)
             } catch (e: BookResponse) {
                 // No refusal costs the pairing, the key or a contact here: AccountAccess has judged
-                // this answer already, and covers this screen if access is paused.
+                // this answer already, and covers this screen if access is paused. The route's own
+                // 401 is only `device_credentials_required`; it never speaks of the wrapped key.
                 when {
                     e.status == 409 && e.reason == "web_migration_required" -> message(R.string.book_migrate)
                     graph.access.isPaused -> Unit

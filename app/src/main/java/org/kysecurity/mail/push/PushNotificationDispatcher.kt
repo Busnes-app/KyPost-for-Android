@@ -112,35 +112,38 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
      *  notification altogether. */
     fun show(context: Context, payload: PushPayload) {
         val access = PushRuntime.graph(context).access
-        val paused = access.isPaused
-        if (paused) {
-            // A push is also the moment the server is likely back.
-            access.recheckAsync()
-            // An overdue confirmation is made up by opening the app, so say that much and no more.
-            if (access.state.value.pause.let { it != null && it != PauseReason.OUTAGE }) return
-        }
+        // A push is also the moment the server is likely back.
+        if (access.isPaused) access.recheckOnPush()
         ensureChannel(context)
         if (!notificationsAllowed(context)) return
 
         // The redacted form as the WHOLE notification: the framework's setPublicVersion swap keys
-        // off the keyguard, and neither reason below is the keyguard. See [contentSuppressed].
-        if (paused || contentSuppressed(context)) {
-            postNotification(
-                context,
-                uniqueNotificationId("mail-${payload.messageId}"),
-                redactedNotification(context, payload),
-            )
-            return
+        // off the keyguard, and neither reason for it is the keyguard. See [contentSuppressed].
+        val redacted = redactedNotification(context, payload)
+        val full = if (contentSuppressed(context)) redacted else fullNotification(context, payload, redacted)
+        val notificationId = uniqueNotificationId("mail-${payload.messageId}")
+        // Decided and posted in one step, so a pause that begins now finds the row and removes it.
+        access.withPause { pause ->
+            when (pause) {
+                null -> postNotification(context, notificationId, full)
+                // Made up by opening the app, so say that much and no more.
+                PauseReason.OUTAGE -> postNotification(context, notificationId, redacted)
+                PauseReason.SIGN_IN, PauseReason.ORG_INACTIVE, PauseReason.REVOKED -> Unit
+            }
         }
+    }
 
+    private fun fullNotification(
+        context: Context,
+        payload: PushPayload,
+        redacted: android.app.Notification,
+    ): android.app.Notification {
         val notificationId = uniqueNotificationId("mail-${payload.messageId}")
         val pendingIntent = mailPendingIntent(context, payload, notificationId)
 
         val body = PushPayloadParser.body(payload)
 
-        val redacted = redactedNotification(context, payload)
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(PushPayloadParser.title(payload))
             .setContentText(body)
@@ -153,13 +156,14 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             .setPublicVersion(redacted)
             .setContentIntent(pendingIntent)
             .build()
-
-        postNotification(context, notificationId, notification)
     }
 
     /** Withdraws posted mail; sign-in approvals stay. */
     fun cancelMail(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        // A row posted a moment ago may not be listed as active yet.
+        synchronized(assignedIds) { assignedIds.filterValues { it.startsWith("mail-") }.keys.toList() }
+            .forEach { manager.cancel(it) }
         manager.activeNotifications.filter { it.notification.channelId == CHANNEL_ID }
             .forEach { manager.cancel(it.tag, it.id) }
     }

@@ -1,7 +1,12 @@
 package org.kysecurity.mail.security
 
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
@@ -10,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import org.kysecurity.mail.BuildConfig
 import org.kysecurity.mail.MainActivity
@@ -29,6 +35,7 @@ class PausedActivity : LockedActivity() {
 
     private lateinit var retry: Button
     private var checking: Job? = null
+    private var checkAgain = false
 
     override fun onCreateUnlocked(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_paused)
@@ -50,7 +57,31 @@ class PausedActivity : LockedActivity() {
                 }
             }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { checkWhenOnlineAgain() }
+        }
     }
+
+    private suspend fun checkWhenOnlineAgain() {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val online = OnlineAgain(manager.activeNetwork?.let { it to manager.getNetworkCapabilities(it).reachesInternet() })
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (online.changed(network, networkCapabilities.reachesInternet())) check(evenIfChecking = true)
+            }
+
+            override fun onLost(network: Network) = online.lost()
+        }
+        manager.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+        try {
+            awaitCancellation()
+        } finally {
+            manager.unregisterNetworkCallback(callback)
+        }
+    }
+
+    private fun NetworkCapabilities?.reachesInternet(): Boolean =
+        this?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
     override fun onStartUnlocked() = check()
 
@@ -76,14 +107,21 @@ class PausedActivity : LockedActivity() {
         findViewById<Button>(R.id.btnPausedSignIn).visibility = if (hosted) View.VISIBLE else View.GONE
     }
 
-    private fun check() {
-        if (checking?.isActive == true) return
+    /** [evenIfChecking]: the check under way began without the network that is there now. */
+    private fun check(evenIfChecking: Boolean = false) {
+        if (checking?.isActive == true) {
+            checkAgain = checkAgain || evenIfChecking
+            return
+        }
         val status = findViewById<TextView>(R.id.pausedStatus)
         checking = lifecycleScope.launch {
             retry.isEnabled = false
             status.setText(R.string.access_paused_checking)
             try {
-                PushRuntime.graph(this@PausedActivity).access.recheck()
+                do {
+                    checkAgain = false
+                    PushRuntime.graph(this@PausedActivity).access.recheck()
+                } while (checkAgain)
             } finally {
                 retry.isEnabled = true
             }
@@ -95,5 +133,19 @@ class PausedActivity : LockedActivity() {
         // Alone when the app was opened while paused: there is no screen behind to return to.
         if (isTaskRoot) startActivity(Intent(this, MainActivity::class.java))
         finish()
+    }
+}
+
+/** Tells a network that has just arrived from the many other changes Android reports about one. */
+internal class OnlineAgain(private var current: Pair<Any, Boolean>?) {
+    /** True for another network, and when the present one first reaches the internet. */
+    fun changed(network: Any, reachesInternet: Boolean): Boolean {
+        val before = current
+        current = network to reachesInternet
+        return before?.first != network || (reachesInternet && !before.second)
+    }
+
+    fun lost() {
+        current = null
     }
 }

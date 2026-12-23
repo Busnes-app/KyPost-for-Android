@@ -2,6 +2,9 @@ package org.kysecurity.mail.push
 
 import java.io.IOException
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,6 +54,7 @@ class AccountAccessTest {
     private val answers = mutableMapOf<String, Answer?>()
     private val requests = Collections.synchronizedList(mutableListOf<String>())
     private var duringProbe: () -> Unit = {}
+    private var onHide: () -> Unit = {}
 
     private val access: AccountAccess = AccountAccess(
         state = state,
@@ -62,7 +66,10 @@ class AccountAccessTest {
             ended += it.deviceId
             state.value = AccessState()
         },
-        onPaused = { hidden++ },
+        onPaused = {
+            hidden++
+            onHide()
+        },
         clock = { now },
         hosted = { hosted },
         scope = CoroutineScope(rechecks + Dispatchers.Unconfined),
@@ -86,6 +93,13 @@ class AccountAccessTest {
         runCatching { client.newCall(request).execute().close() }
         // The recheck a pause starts.
         runBlocking { rechecks.children.forEach { it.join() } }
+    }
+
+    /** A refusal on a route that stays open during a pause. */
+    private fun refuseLate() {
+        answers["/api/mfa/push/respond"] = expired
+        val request = Request.Builder().url("https://relay.example.com/api/mfa/push/respond").pairingAuthHeaders("device-1", "secret-1").build()
+        client.newCall(request).execute().close()
     }
 
     private fun answer(inbox: Answer?, pull: Answer? = null, mail: Answer? = null) {
@@ -384,6 +398,111 @@ class AccountAccessTest {
             access.recheck()
             assertFalse(access.isPaused)
         }
+    }
+
+    @Test
+    fun anOlderCheckNeverLiftsANewerRefusal() {
+        // During the check another request, sent before the pause, is refused.
+        for (start in listOf(PauseReason.OUTAGE, PauseReason.SIGN_IN, null)) {
+            state.value = AccessState(now, start)
+            if (start == null) pass(AccountAccess.CONFIRM_EVERY_MS)
+            answer(expired, pulled, settings)
+            var checks = 0
+            duringProbe = {
+                // The refusal's own check, which comes second, finds the server away.
+                if (++checks == 1) refuseLate() else answer(null)
+            }
+            runBlocking {
+                access.recheck()
+                rechecks.children.forEach { it.join() }
+            }
+            assertEquals(2, checks)
+            assertEquals("$start", start ?: PauseReason.SIGN_IN, state.value.pause)
+
+            duringProbe = {}
+            answer(null, pulled, settings)
+            runBlocking { access.recheck() }
+            assertNull("a check begun after it does", state.value.pause)
+        }
+    }
+
+    @Test
+    fun manyRefusalsAtOnceAskOnlyOnceMore() {
+        val firstAsks = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        state.value = AccessState(now, PauseReason.SIGN_IN)
+        answer(expired, expired, expired)
+        duringProbe = {
+            firstAsks.countDown()
+            goOn.await(10, TimeUnit.SECONDS)
+        }
+        access.recheckAsync()
+        assertTrue(firstAsks.await(10, TimeUnit.SECONDS))
+        repeat(20) { refuseLate() }
+        goOn.countDown()
+        runBlocking { rechecks.children.forEach { it.join() } }
+
+        assertEquals("the running one and one after it", 2, requests.count { it.endsWith("/pull") })
+    }
+
+    @Test
+    fun pushesDuringAPauseAskAtMostOnceAMinute() {
+        state.value = AccessState(now, PauseReason.ORG_INACTIVE)
+        answer(null, inactive, inactive)
+        fun push() {
+            access.recheckOnPush()
+            runBlocking { rechecks.children.forEach { it.join() } }
+        }
+        repeat(5) { push() }
+        assertEquals(1, requests.count { it.endsWith("/pull") })
+        pass(AccountAccess.ASK_AGAIN_MS)
+        push()
+        assertEquals(2, requests.count { it.endsWith("/pull") })
+    }
+
+    /** A server from before the settings route took paired devices must be able to end its pause. */
+    @Test
+    fun anOlderServersPlainRefusalOfTheSettingsRouteKeepsNoPause() = runBlocking {
+        val refusesDevices = Answer(401, "unauthorized", "text/plain")
+        for (reason in PauseReason.entries) {
+            state.value = AccessState(now, reason)
+            answer(null, refusesDevices, settings)
+            access.recheck()
+            // The same words on the pull route are no reason to open a pause the server reported.
+            if (reason != PauseReason.OUTAGE) assertEquals(reason, state.value.pause)
+
+            state.value = AccessState(now, reason)
+            answer(null, null, refusesDevices)
+            access.recheck()
+            assertEquals("the pull route must answer", reason, state.value.pause)
+
+            answer(null, pulled, refusesDevices)
+            access.recheck()
+            assertNull("$reason", state.value.pause)
+        }
+        answer(null, revoked, refusesDevices)
+        state.value = AccessState(now, PauseReason.REVOKED)
+        access.recheck()
+        assertEquals("nor is it a second revocation", emptyList<String?>(), ended)
+        assertTrue(access.isPaused)
+    }
+
+    @Test
+    fun aPauseWaitsForWhatIsBeingPostedAndThenHidesIt() {
+        answer(expired, expired, expired)
+        val order = Collections.synchronizedList(mutableListOf<String>())
+        onHide = { order += "hidden" }
+        lateinit var refusal: Thread
+        access.withPause { pause ->
+            assertNull(pause)
+            refusal = thread { refuseLate() }
+            refusal.join(300)
+            assertTrue("the pause has to wait", refusal.isAlive)
+            order += "posted"
+        }
+        refusal.join(10_000)
+        assertEquals(listOf("posted", "hidden"), order)
+        assertEquals(PauseReason.SIGN_IN, access.withPause { it })
     }
 
     @Test

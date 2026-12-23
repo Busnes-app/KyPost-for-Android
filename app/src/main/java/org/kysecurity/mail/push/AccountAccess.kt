@@ -1,6 +1,7 @@
 package org.kysecurity.mail.push
 
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +94,12 @@ class AccountAccess internal constructor(
     private val writes = Any()
     private val rechecks = Mutex()
 
+    /** Refusals so far, also those during a pause. Guarded by [writes]. */
+    private var refusals = 0
+
+    /** A recheck waits for the running one to finish. One is enough: it asks afresh. */
+    private val waiting = AtomicBoolean()
+
     /** When [recheck] last asked, on [PhoneTime.elapsedMs]. */
     @Volatile
     private var askedAtMs: Long? = null
@@ -113,6 +120,10 @@ class AccountAccess internal constructor(
             recheckAsync()
             return true
         }
+
+    /** Runs [post] with the present pause. None can begin until it returns, so what it shows is
+     *  there for [onPaused] to hide. [isPaused] is for the caller to read first. */
+    fun <T> withPause(post: (PauseReason?) -> T): T = synchronized(writes) { post(state.value.pause) }
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -144,28 +155,41 @@ class AccountAccess internal constructor(
         }
     }
 
-    /** Only a recheck ends or changes a pause: this answer may be older than the one behind it. */
+    /** Only a recheck ends or changes a pause: this answer may be older than the one behind it. But
+     *  it may also be newer than a recheck under way, which then can't end the pause. */
     private fun pause(reason: PauseReason) {
-        synchronized(writes) {
-            if (state.value.pause != null) return
-            save(state.value.copy(pause = reason))
+        val begins = synchronized(writes) {
+            refusals++
+            (state.value.pause == null).also { if (it) save(state.value.copy(pause = reason)) }
         }
-        onPaused()
+        if (begins) onPaused()
         recheckAsync()
     }
 
     private fun confirmationDue(afterMs: Long = CONFIRM_EVERY_MS): Boolean {
         if (!hosted()) return false
-        val now = clock()
-        val lastAsked = askedAtMs
-        return !state.value.confirmedWithin(afterMs, now) &&
-            (lastAsked == null || now.elapsedMs - lastAsked >= ASK_AGAIN_MS)
+        return !state.value.confirmedWithin(afterMs, clock()) && !askedLately()
     }
 
+    private fun askedLately(): Boolean {
+        val lastAsked = askedAtMs ?: return false
+        return clock().elapsedMs - lastAsked < ASK_AGAIN_MS
+    }
+
+    /** For a push during a pause: the server is likely back, but many can come at once. */
+    fun recheckOnPush() {
+        if (!askedLately()) recheckAsync()
+    }
+
+    /** One recheck runs and at most one waits, however often this is called. */
     fun recheckAsync() {
+        if (!waiting.compareAndSet(false, true)) return
         scope.launch {
             try {
-                recheck()
+                rechecks.withLock {
+                    waiting.set(false)
+                    recheckLocked(CONFIRM_EVERY_MS)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -176,7 +200,10 @@ class AccountAccess internal constructor(
 
     /** While paused, or when a hosted account's confirmation is due: asks two different endpoints,
      *  then confirms, pauses, or ends a revoked account. */
-    suspend fun recheck(confirmAfterMs: Long = CONFIRM_EVERY_MS): Unit = rechecks.withLock {
+    suspend fun recheck(confirmAfterMs: Long = CONFIRM_EVERY_MS): Unit = rechecks.withLock { recheckLocked(confirmAfterMs) }
+
+    private suspend fun recheckLocked(confirmAfterMs: Long) {
+        val refusalsBefore = synchronized(writes) { refusals }
         if (!isPaused && !confirmationDue(confirmAfterMs)) return
         val asked = credentials()?.takeIf { it.hasCredential() } ?: return
         val askedAt = clock()
@@ -191,11 +218,11 @@ class AccountAccess internal constructor(
             ServerAnswer.REVOKED in answers -> keepPaused(PauseReason.REVOKED)
             ServerAnswer.EXPIRED in answers -> keepPaused(PauseReason.SIGN_IN)
             ServerAnswer.ORG_INACTIVE in answers -> keepPaused(PauseReason.ORG_INACTIVE)
-            // An older server refuses paired devices on the settings route, so one good answer is
-            // enough here. Lifting a pause the server reported takes a clear answer from both.
+            // Lifting a pause the server reported takes a clear answer from both. A refusal that came
+            // in meanwhile is newer than these answers; it has asked for a recheck of its own.
             ServerAnswer.VALID in answers &&
                 (pause == null || pause == PauseReason.OUTAGE || ServerAnswer.UNCLEAR !in answers) ->
-                synchronized(writes) { save(AccessState(askedAt)) }
+                synchronized(writes) { if (refusals == refusalsBefore) save(AccessState(askedAt)) }
             else -> Unit
         }
     }
@@ -216,7 +243,11 @@ class AccountAccess internal constructor(
             .build()
         try {
             calls().newCall(request).execute().use { response ->
-                if (response.code != 200) return@use answerOf(response)
+                if (response.code != 200) {
+                    val answer = answerOf(response)
+                    val refusesEveryDevice = probe.olderServersRefuse && response.code == 401 && answer == ServerAnswer.UNCLEAR
+                    return@use if (refusesEveryDevice) ServerAnswer.NEUTRAL else answer
+                }
                 val body = jsonObject(response.body.string())
                 if (body != null && probe.recognises(body)) ServerAnswer.VALID else ServerAnswer.UNCLEAR
             }
@@ -227,7 +258,12 @@ class AccountAccess internal constructor(
 
     private fun PairingData.hasCredential() = !deviceId.isNullOrBlank() && !deviceSecret.isNullOrBlank()
 
-    private class Probe(val path: String, val recognises: (JsonObject) -> Boolean)
+    private class Probe(
+        val path: String,
+        /** An older server answers a plain 401 to every paired device here, so it says nothing. */
+        val olderServersRefuse: Boolean = false,
+        val recognises: (JsonObject) -> Boolean,
+    )
 
     companion object {
         const val OUTAGE_LIMIT_MS = 24 * 60 * 60 * 1000L
@@ -246,7 +282,7 @@ class AccountAccess internal constructor(
             Probe("/api/notifications/native/pull") {
                 (it["cursor"] as? JsonPrimitive)?.longOrNull != null && it["notifications"] is JsonArray
             },
-            Probe("/api/settings/mail") { (it["conversations"] as? JsonPrimitive)?.booleanOrNull != null },
+            Probe("/api/settings/mail", olderServersRefuse = true) { (it["conversations"] as? JsonPrimitive)?.booleanOrNull != null },
         )
 
         /** Registration and sign-in are the way out of a pause. Sign-in approvals guard the account
