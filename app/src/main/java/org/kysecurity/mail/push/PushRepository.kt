@@ -431,9 +431,8 @@ class PushRepository(
     suspend fun cutOwedTransports(): Boolean {
         val owed = org.kysecurity.mail.security.SecurityWipe.transportsOwed(context)
         if (owed.isEmpty()) return true
-        // Where only a queued push is left, the phone may never reach Firebase again (Play services switched
-        // off), and what still comes by that route is dropped: no reason to refuse an account.
-        return tearDownPushTransport(owed.mapTo(mutableSetOf()) { it.removeSuffix(ONLY_QUEUED) }).none { it in owed }
+        tearDownPushTransport(owed.mapTo(mutableSetOf()) { it.removeSuffix(ONLY_QUEUED) })
+        return !org.kysecurity.mail.security.SecurityWipe.accountsBlocked(context)
     }
 
     /** For an account that is being replaced: the new one must not go on with the same transport. Also when
