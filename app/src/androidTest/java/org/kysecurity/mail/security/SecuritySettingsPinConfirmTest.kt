@@ -202,7 +202,7 @@ class SecuritySettingsPinConfirmTest {
             whileNothingCanBeSaved(context, "app_lock_tripwire") {
                 awaitThenClick(withText(R.string.security_require_unlock_title))
                 for (hint in listOf(R.string.unlock_pin_hint, R.string.security_confirm_pin_hint)) {
-                    onView(withHint(hint)).inRoot(isDialog()).perform(replaceText(TEST_PIN))
+                    onView(withHint(hint)).inRoot(isDialog()).perform(replaceText(NEW_PIN))
                 }
                 onView(withText(R.string.security_set_pin_confirm)).inRoot(isDialog()).perform(click())
 
@@ -297,6 +297,9 @@ class SecuritySettingsPinConfirmTest {
 
     private companion object {
         const val TEST_PIN = "482913"
+
+        /** Chosen on the screen, so it has to pass [PinPolicy]. */
+        const val NEW_PIN = "4829137506"
         const val TIMEOUT_MS = 10_000L
         const val POLL_MS = 100L
         const val SETTLE_MS = 2_000L
