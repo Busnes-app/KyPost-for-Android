@@ -526,7 +526,10 @@ class OldAccountPushTest {
         val asked = Asked(repo, context) { anAnswer(challenge) }
         PullScheduler.pullerForTest = asked.coordinator
         val unconfirmed = mapOf("type" to "mfa_challenge", "challengeId" to "challenge-unconfirmed")
+        // Off on images without Google's services.
+        val sleeps = shell("dumpsys deviceidle enabled light").trim() == "1"
         try {
+            if (!sleeps) shell("dumpsys deviceidle enable light")
             shell("dumpsys battery unplug")
             // Light: the way to deep idle asks for a location first, and stopping the emulator's GPS again can hang
             // until the watchdog restarts Android.
@@ -553,6 +556,7 @@ class OldAccountPushTest {
             PullScheduler.pullerForTest = null
             shell("cmd connectivity airplane-mode disable")
             shell("dumpsys deviceidle unforce")
+            if (!sleeps) shell("dumpsys deviceidle disable light")
             shell("dumpsys battery reset")
         }
         assertTrue(PushRuntime.graph(context).mfaChallengeTracker.isPending("challenge-new"))
