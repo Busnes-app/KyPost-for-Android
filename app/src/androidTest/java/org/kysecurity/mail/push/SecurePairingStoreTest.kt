@@ -35,6 +35,8 @@ class SecurePairingStoreTest {
     fun clearAnyExistingState() {
         context.deleteSharedPreferences("push_pairing_secure")
         runBlocking { SecurePairingStore(context).clearPairing() }
+        // Its store still writes to the deleted file, and later tests would read another one.
+        PushRuntime.invalidate()
     }
 
     @Test

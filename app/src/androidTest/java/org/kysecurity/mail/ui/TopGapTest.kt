@@ -1,6 +1,7 @@
 package org.kysecurity.mail.ui
 
 import android.app.Activity
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.ViewCompat
@@ -37,7 +38,12 @@ class TopGapTest {
             ActivityScenario.launch(screen).afterSplash().use { scenario ->
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 var gap: Float? = null
-                scenario.onActivity { gap = gapDp(it) }
+                // The window's insets can arrive after the activity is idle.
+                val until = SystemClock.elapsedRealtime() + 5_000
+                while (gap == null && SystemClock.elapsedRealtime() < until) {
+                    scenario.onActivity { gap = gapDp(it) }
+                    if (gap == null) SystemClock.sleep(50)
+                }
                 "${screen.simpleName}: $gap dp".takeIf { gap == null || gap!! !in -0.5f..24f }
             }
         }

@@ -276,12 +276,11 @@ class PushSyncCoordinator(
         asked: PhoneTime,
         credentialState: PushRepository.PairingCredentialState,
     ) {
-        repository.savePairing(
+        repository.saveConfirmedPairing(
             pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
             credentialState,
+            asked,
         )
-        // Only once the new credential is saved: a pause must outlive a save that fails.
-        repository.accessConfirmed(asked)
         persistDelivery(pairing, result)
         repository.updateTransport(result.transport)
         repository.updateSyncState(lastSyncAtEpochMs = result.syncedAtEpochMs, syncError = null)

@@ -1,5 +1,6 @@
 package org.kysecurity.mail.push
 
+import android.net.Uri
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -9,13 +10,16 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.data.ContactEntity
 import org.kysecurity.mail.data.DataRuntime
+import org.kysecurity.mail.security.EphemeralAttachmentBytes
 import org.kysecurity.mail.security.PausedActivity
 import org.kysecurity.mail.security.SecurityWipe
 
@@ -39,6 +43,7 @@ class RevokedAccountTest {
     @Before
     fun pair() = runBlocking {
         withTimeout(30_000) { SecurityWipe.startupVerdict.await() }
+        PushRuntime.invalidate() // An earlier test may have deleted the file the old one writes to.
         graph.securePairingStore.savePairing(pairing, gateEnabled = false)
         graph.securePairingStore.saveAccess(AccessState(pause = PauseReason.REVOKED))
         contacts.upsertAll(listOf(ContactEntity(uid = "u", rev = 1, fn = "Jane")))
@@ -47,6 +52,7 @@ class RevokedAccountTest {
     @After
     fun clear() = runBlocking {
         graph.securePairingStore.clearPairing()
+        PushRuntime.invalidate()
         contacts.clearAll()
     }
 
@@ -100,5 +106,64 @@ class RevokedAccountTest {
         assertNull(graph.securePairingStore.pairing.value)
         assertEquals(emptyList<String>(), contacts.allUids())
         assertEquals(AccessState(), graph.access.state.value)
+    }
+
+    private class Stopped : Error()
+
+    /** What the next start of the process does, before any screen opens. */
+    private fun restarted() = PushGraph(context)
+
+    private fun mailWaitsForAViewer(): Uri =
+        requireNotNull(EphemeralAttachmentBytes.register("mail".toByteArray(), "text/plain", "a.txt"))
+
+    private suspend fun assertANewPairingIsOpen(graph: PushGraph) {
+        assertEquals(emptyList<String>(), contacts.allUids())
+        assertFalse(graph.repository.eraseUnfinished())
+        graph.securePairingStore.savePairing(pairing.copy(subscriberId = "sub-2", deviceId = "device-2"), gateEnabled = false)
+        val again = restarted()
+        assertEquals("sub-2", again.securePairingStore.pairing.value?.subscriberId)
+        assertEquals("the new pairing has the old pause", AccessState(), again.access.state.value)
+        assertFalse(again.access.isPaused)
+    }
+
+    /** Stopped after the pause was saved, before the unpair was: hidden at the start, then removed. */
+    @Test
+    fun aStopBeforeTheRemovalBeganHidesFirstAndRemovesLater() = runBlocking {
+        val waiting = mailWaitsForAViewer()
+
+        val next = restarted()
+        assertNull("not hidden", context.contentResolver.getType(waiting))
+        next.repository.finishLeaving()
+        assertTrue(next.access.isPaused)
+        assertEquals("removed without asking the server again", listOf("u"), contacts.allUids())
+
+        next.endRevokedAccount(pairing)
+        assertANewPairingIsOpen(next)
+    }
+
+    /** Stopped once the unpair was written down: hidden at the start, then finished without the server. */
+    @Test
+    fun aStopDuringTheRemovalHidesFirstAndFinishesIt() = runBlocking {
+        for (step in listOf("deregister", "pairing")) {
+            pair()
+            graph.repository.purgeStepObserverForTest = { if (it == step) throw Stopped() }
+            try {
+                graph.endRevokedAccount(pairing)
+                fail("the removal was not stopped")
+            } catch (_: Stopped) {
+            } finally {
+                graph.repository.purgeStepObserverForTest = null
+            }
+            val waiting = mailWaitsForAViewer()
+
+            val next = restarted()
+            assertNull("$step: not hidden", context.contentResolver.getType(waiting))
+            assertTrue(step, next.access.isPaused)
+            assertNull("$step: the old pairing is usable", next.securePairingStore.pairing.value)
+            assertTrue("$step: a new account could be paired", next.repository.eraseUnfinished())
+
+            next.repository.finishLeaving()
+            assertANewPairingIsOpen(next)
+        }
     }
 }

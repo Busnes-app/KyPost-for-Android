@@ -57,6 +57,8 @@ class EphemeralAttachmentProviderTest {
     /** An attachment handed to a viewer, or finished loading, just as the account was paused. */
     @Test
     fun aPauseDropsWaitingAttachmentsAndOpensNone() {
+        // An earlier test may have wiped the files the old one still writes to.
+        org.kysecurity.mail.push.PushRuntime.invalidate()
         val graph = org.kysecurity.mail.push.PushRuntime.graph(context)
         val before = graph.securePairingStore.access.value
         val waiting = "waiting".toByteArray()

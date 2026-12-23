@@ -158,9 +158,7 @@ class HostedCallbackActivity : LockedActivity() {
                         db.groupDao().getAll().isEmpty())
                 }
                 repo.saveTlsPin(requireNotNull(transport.observed))
-                repo.savePairing(pair, credentials)
-                // Only once the new credential is saved: a pause must outlive a save that fails.
-                repo.accessConfirmed(asked)
+                repo.saveConfirmedPairing(pair, credentials, asked)
                 repo.setContactsOwner(owner)
                 db.withTransaction {
                     check(ProcessState.isCurrent(flow.session) && !isLocked())
