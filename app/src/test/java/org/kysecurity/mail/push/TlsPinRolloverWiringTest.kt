@@ -41,7 +41,7 @@ class TlsPinRolloverWiringTest {
             wipeOnIncompletePurge = {},
             wipeOwed = { false },
             fetchRegistrationCredential = { PushRegistrationCredential(token = "fcm-token") },
-            deregisterReplaced = {},
+            deregisterReplaced = { true },
             capturePinBaseline = { pin, _ -> pin.copy(statementIssuedAt = 1700000000L) },
         ).syncProvidedToken("fcm-token")
     }

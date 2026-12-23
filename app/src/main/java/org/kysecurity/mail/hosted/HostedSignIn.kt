@@ -130,6 +130,8 @@ class HostedCallbackActivity : LockedActivity() {
         val repo = graph.repository
         val transport = HostedTransport(pinnedPairingCallFactory(this), flow.origin)
         check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.eraseUnfinished())
+        // Before the code is spent: the previous account's notifications must not reach this one.
+        check(graph.syncCoordinator.cutOwedTransports()) { "the previous account can still be delivered" }
         val asked = repo.phoneTime()
         val exchanged = transport.post("/api/auth/native/oidc/exchange", flow.exchange(raw))
         val binding = transport.post("/api/auth/sso/keyring-binding", kotlinx.serialization.json.buildJsonObject {},
@@ -147,7 +149,7 @@ class HostedCallbackActivity : LockedActivity() {
             ))
             graph.syncCoordinator.withRegistrationsHeld {
                 check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.replacesAnotherAccount(pair) &&
-                    !repo.eraseUnfinished())
+                    !repo.eraseUnfinished() && org.kysecurity.mail.security.SecurityWipe.transportsOwed(this@HostedCallbackActivity).isEmpty())
                 val credentials = repo.currentCredentialState()
                 check(credentials !is PushRepository.PairingCredentialState.Unavailable)
                 val dao = db.hostedBookDao()

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -47,7 +48,8 @@ private val KEY_PULL_CURSOR_SUB = stringPreferencesKey("pull_cursor_sub")
 private val KEY_TRANSPORT = stringPreferencesKey("transport")
 
 private const val HISTORY_LIMIT = 30
-private const val TEARDOWN_AT_START_MS = 10_000L
+/** Firebase needs the network; an unpair and the next start wait no longer than this for it. */
+private const val TEARDOWN_TIMEOUT_MS = 10_000L
 
 private const val TAG = "PushRepository"
 
@@ -389,13 +391,16 @@ class PushRepository(
     }
 
     /** On IO: it waits for an enrollment that is writing, and erases keys and files. */
-    override suspend fun clearPairing(keepContacts: Boolean): List<String> = withContext(Dispatchers.IO) {
+    override suspend fun clearPairing(keepContacts: Boolean): List<String> = leave(keepContacts, emptySet())
+
+    /** [stillDelivering]: the routes the account that is left can still arrive by; see [cutOwedTransports]. */
+    private suspend fun leave(keepContacts: Boolean, stillDelivering: Set<String>): List<String> = withContext(Dispatchers.IO) {
         // Mail work stays held until the outgoing pairing is gone: a task started after the purge's
         // reset but before this clear would carry the new session yet send with the old credentials.
         org.kysecurity.mail.MailBackgroundExecutor.quiesce()
         try {
             // No enrollment can begin or write until the pairing is gone, so the purge below is final.
-            org.kysecurity.mail.pgp.EnrollmentTurn.whileLeaving { clearPairingHeld(keepContacts) }
+            org.kysecurity.mail.pgp.EnrollmentTurn.whileLeaving { clearPairingHeld(keepContacts, stillDelivering) }
         } finally {
             org.kysecurity.mail.MailBackgroundExecutor.resume()
         }
@@ -416,9 +421,7 @@ class PushRepository(
     suspend fun finishLeaving() {
         val keepContacts = securePairingStore.unfinishedLeaving() ?: return
         // It may have stopped before this too, and the old account's pushes would reach the next one.
-        // Bounded: no screen opens meanwhile, and Firebase needs the network.
-        kotlinx.coroutines.withTimeoutOrNull(TEARDOWN_AT_START_MS) { tearDownPushTransport() }
-        val residue = clearPairing(keepContacts)
+        val residue = leave(keepContacts, tearDownPushTransport())
         PullScheduler.cancelPeriodic(context)
         // What is left is written down already, as an owed wipe or as this same unfinished unpair.
         if (residue.isNotEmpty()) android.util.Log.e(TAG, "Unpair still unfinished: $residue")
@@ -427,6 +430,40 @@ class PushRepository(
     /** A wipe is owed or [finishLeaving] is not through: no account may be paired over what is left. */
     fun eraseUnfinished(): Boolean = securePairingStore.unfinishedLeaving() != null ||
         org.kysecurity.mail.security.SecurityWipe.wipeInterrupted(context)
+
+    /** Cuts the routes by which an account that is gone can still be delivered to this phone: its unpair or
+     *  wipe reached neither the server nor Firebase. True when none is left; until then no account may be
+     *  paired. Only what is still owed: the UnifiedPush endpoint may already be the next account's.
+     *  Call it through [PushSyncCoordinator.cutOwedTransports], which keeps registrations out. */
+    suspend fun cutOwedTransports(): Boolean {
+        val owed = org.kysecurity.mail.security.SecurityWipe.transportsOwed(context)
+        return owed.isEmpty() || tearDownPushTransport(owed).isEmpty()
+    }
+
+    /** For an account that is being replaced and whose server could not be told: the new one must not go on
+     *  with the same transport. False when a route is neither cut nor written down as owed. */
+    suspend fun cutReplacedTransport(): Boolean {
+        val before = state.first()
+        val owed = mutableSetOf<String>()
+        if (before.transport != PushTransport.FCM && before.unifiedPushEndpoint != null) {
+            runCatching { UnifiedPushRegistrar.renew(context) }.onFailure {
+                android.util.Log.e(TAG, "Could not renew the UnifiedPush endpoint", it)
+                owed += UNIFIED_PUSH_TRANSPORT
+            }
+        }
+        if (usesChannelTransport() && !ChannelTeardown.run(context, TEARDOWN_TIMEOUT_MS)) owed += CHANNEL_TRANSPORT
+        return owed.isEmpty() || org.kysecurity.mail.security.SecurityWipe.oweTransports(context, owed)
+    }
+
+    /** Whether the server may deliver through this build's own transport: not when it confirmed UnifiedPush.
+     *  Yes when that can't be told. */
+    suspend fun usesChannelTransport(): Boolean =
+        runCatching { state.first().transport }.getOrNull() != PushTransport.UNIFIED_PUSH
+
+    /** Whether a push that just arrived can be the current account's. Without one, or while an old account
+     *  can still be delivered, it names senders and subjects of an account that is gone. */
+    fun acceptsPushes(): Boolean = isPairedNow() && securePairingStore.unfinishedLeaving() == null &&
+        org.kysecurity.mail.security.SecurityWipe.transportsOwed(context).isEmpty()
 
     /** Nothing may be destroyed before this. A wipe goes on without it: it has its own mark. */
     private suspend fun leavingRecorded(keepContacts: Boolean): Boolean {
@@ -453,7 +490,7 @@ class PushRepository(
         editSecure { _, editor -> SECURE_PUSH_KEYS.forEach { editor.remove(it) } }
     }.onFailure { android.util.Log.e(TAG, "Could not clear the push state", it) }.isSuccess
 
-    private suspend fun clearPairingHeld(keepContacts: Boolean): List<String> {
+    private suspend fun clearPairingHeld(keepContacts: Boolean, stillDelivering: Set<String>): List<String> {
         if (!leavingRecorded(keepContacts)) return listOf("pairing")
         val residue = purgeAccountScopedData(keepContacts)
         // Before the pairing goes, which is the last sign of whose data was left: from here on no
@@ -463,6 +500,12 @@ class PushRepository(
         if (residue.isNotEmpty() && !org.kysecurity.mail.security.SecurityWipe.markOwed(context)) {
             android.util.Log.e(TAG, "Could not record the owed wipe; the pairing stays")
             return residue + "wipeMarker"
+        }
+        // Before the pairing goes, for the same reason. The account's data is gone by now either way.
+        if (stillDelivering.isNotEmpty()) purgeStepObserverForTest?.invoke("pushTransport")
+        if (stillDelivering.isNotEmpty() && !org.kysecurity.mail.security.SecurityWipe.oweTransports(context, stillDelivering)) {
+            android.util.Log.e(TAG, "Could not record that $stillDelivering still deliver; the unpair stays unfinished")
+            return residue + "pushTransport"
         }
         // The pairing and its mark LAST, in one commit, after everything else. While something is left
         // the mark is on disk, so the next start finishes this and nothing is paired before.
@@ -485,37 +528,54 @@ class PushRepository(
         deregisterClient: DeregisterClient,
         pairing: PairingData? = pairingForAuthenticatedCall(),
         keepContacts: Boolean = false,
+        /** The server removed this device itself, so there is nobody to tell and nothing it still sends. */
+        serverRemovedIt: Boolean = false,
     ): UnpairOutcome {
         // Before the server is told: if this phone can't save anything, all of it stays usable.
         if (!leavingRecorded(keepContacts)) return UnpairOutcome.NotStarted
         purgeStepObserverForTest?.invoke("deregister")
-        val networkResult = if (pairing != null) {
+        val networkResult = if (serverRemovedIt) {
+            DeregisterResult.Success
+        } else if (pairing != null) {
             deregisterClient.deregister(pairing)
         } else {
             DeregisterResult.Error("Device is not paired")
         }
-        tearDownPushTransport()
-        val residue = clearPairing(keepContacts)
+        val stillDelivering = tearDownPushTransport()
+        val residue = leave(keepContacts, if (networkResult is DeregisterResult.Success) emptySet() else stillDelivering)
         PullScheduler.cancelPeriodic(context)
         return UnpairOutcome(networkResult, residue)
     }
 
-    /** Severs the delivery channel itself. Not called from [PushSyncCoordinator]'s replacement path. */
-    private suspend fun tearDownPushTransport() {
+    /** Severs the delivery channel itself, or [only] these routes of it; returns those that can still
+     *  deliver. Not called from [PushSyncCoordinator]'s replacement path. */
+    private suspend fun tearDownPushTransport(only: Set<String>? = null): Set<String> {
         purgeStepObserverForTest?.invoke("transport")
         runCatching {
             context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
         }
-        // Unregister before deleting the connector's state, or the device stays subscribed.
-        runCatching { UnifiedPushRegistrar.unregister(context) }
-        // Holds the WebPush ECDH private key and auth secret.
-        runCatching { context.deleteDatabase("unifiedpush-connector") }
-        // UnifiedPush.unregister keeps the distributor selection on purpose so a later re-register
-        // reuses it; after an unpair that record should not outlive the pairing.
-        runCatching { context.deleteSharedPreferences("unifiedpush.connector") }
+        val stillDelivering = mutableSetOf<String>()
+        if (only == null || UNIFIED_PUSH_TRANSPORT in only) {
+            // Unregister before deleting the connector's state, or the device stays subscribed. It needs
+            // no server: from here on the library drops what the distributor still sends.
+            runCatching { UnifiedPushRegistrar.unregister(context) }.onFailure {
+                android.util.Log.e(TAG, "Could not unregister from UnifiedPush", it)
+                stillDelivering += UNIFIED_PUSH_TRANSPORT
+            }
+            // Holds the WebPush ECDH private key and auth secret.
+            runCatching { context.deleteDatabase("unifiedpush-connector") }
+            // UnifiedPush.unregister keeps the distributor selection on purpose so a later re-register
+            // reuses it; after an unpair that record should not outlive the pairing.
+            runCatching { context.deleteSharedPreferences("unifiedpush.connector") }
+        }
         // Whatever this channel's own transport keeps. On a Firebase build that is the messaging
         // token and the installation Fid; on the Firebase-free one there is nothing left to do.
-        ChannelPush.tearDown(context)
+        if (only == null || CHANNEL_TRANSPORT in only) {
+            // Read before the push state goes. Tried in any case, but only a route the server has counts.
+            val used = only != null || usesChannelTransport()
+            if (!ChannelTeardown.run(context, TEARDOWN_TIMEOUT_MS) && used) stillDelivering += CHANNEL_TRANSPORT
+        }
+        return stillDelivering
     }
 
     /** Persist the authoritative delivery mode and (derived or server-provided) pull endpoint. */

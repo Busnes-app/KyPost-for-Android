@@ -91,7 +91,10 @@ class PushGraph(context: Context) {
             if (result !is DeregisterResult.Success) {
                 android.util.Log.w("PushGraph", "Replaced account not deregistered: $result")
             }
+            result is DeregisterResult.Success
         },
+        cutReplacedTransport = { repository.cutReplacedTransport() },
+        cutOwed = { repository.cutOwedTransports() },
     )
     val mfaResponseClient = MfaResponseClient(callFactory = pinnedOrFallbackCallFactory)
 
@@ -117,8 +120,8 @@ class PushGraph(context: Context) {
         if (current?.deviceId != asked.deviceId || current?.deviceSecret != asked.deviceSecret) return@withRegistrationsHeld
         withContext(NonCancellable) {
             org.kysecurity.mail.security.RemovedAccountCover.cover()
-            // Null pairing: the server has already removed this device.
-            val result = repository.unpairDevice(deregisterClient, pairing = null)
+            // The server has removed this device: there is nobody to tell and nothing it still sends.
+            val result = repository.unpairDevice(deregisterClient, pairing = null, serverRemovedIt = true)
             // Nothing was removed, so nothing may say it was. The pause that hides it all stays, and
             // the next recheck, or the one at the next start, asks again and tries again.
             if (result === UnpairOutcome.NotStarted) {

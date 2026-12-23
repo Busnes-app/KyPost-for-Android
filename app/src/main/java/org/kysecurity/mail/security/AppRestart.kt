@@ -57,7 +57,7 @@ object AppRestart {
 
     /** [DataRuntime] backs the three graphs above it, so those must be dropped too — otherwise
      *  they keep a DAO handle on the closed database. */
-    private fun invalidateGraphs() {
+    internal fun invalidateGraphs() {
         // Quiesce BEFORE dropping DataRuntime, which closes the database it owns. Mail mutations are
         // deliberately fired on a pool that outlives the screen that started them, so closing the
         // database out from under one is an uncaught exception on a non-UI thread — a process kill.
