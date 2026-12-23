@@ -16,6 +16,8 @@ object ProcessState {
 
     private val generation = AtomicLong()
 
+    private val ending = Any()
+
     fun register(state: ProcessScopedState) {
         registered.addIfAbsent(state)
     }
@@ -28,8 +30,13 @@ object ProcessState {
     /** Ends the current session for every captured token. A teardown calls this before it touches
      *  any data, so nothing from the outgoing session lands while it runs; advancing twice is harmless. */
     fun advanceGeneration() {
-        generation.incrementAndGet()
+        synchronized(ending) { generation.incrementAndGet() }
     }
+
+    /** Runs [step] if session [token] still lasts, and lets it end only afterwards. For the one step that
+     *  can't be taken back, never for disk or network work: whoever ends the session waits for it. */
+    fun <T : Any> whileCurrent(token: Long, step: () -> T): T? =
+        synchronized(ending) { if (isCurrent(token)) step() else null }
 
     /** Resets every registered holder, isolating failures; returns the names that failed.
      *  The generation advances first, so work racing the reset already reads as expired. */

@@ -36,22 +36,18 @@ internal object PushReceiver {
         show(context, incoming, generation)
     }
 
-    /** Shows [incoming] unless session [generation], which it came for, has ended. Checked after it is
-     *  posted: an unpair ends the session first and then clears the notifications, so either that clears
-     *  this one, or the check sees the end. */
+    /** Shows [incoming] unless session [generation], which it came for, has ended. An unpair ends the
+     *  session first and then clears the notifications, so what was posted before goes then. */
     fun show(context: Context, incoming: IncomingPush, generation: Long) = when (incoming) {
         is IncomingPush.Mfa -> {
-            PushNotificationDispatcher.showMfaChallenge(context, incoming.payload)
+            PushNotificationDispatcher.showMfaChallenge(context, incoming.payload, generation)
+            // What is noted about it is written after it is posted, so maybe after the unpair cleared that.
             if (!ProcessState.isCurrent(generation)) {
                 PushNotificationDispatcher.cancelMfaChallenge(context, incoming.payload.challengeId)
                 PushRuntime.graph(context).mfaChallengeTracker.clear(incoming.payload.challengeId)
             }
             Unit
         }
-        is IncomingPush.Mail -> {
-            PushNotificationDispatcher.show(context, incoming.payload)
-            if (!ProcessState.isCurrent(generation)) PushNotificationDispatcher.cancelMail(context, incoming.payload)
-            Unit
-        }
+        is IncomingPush.Mail -> PushNotificationDispatcher.show(context, incoming.payload, generation)
     }
 }

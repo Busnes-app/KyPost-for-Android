@@ -13,7 +13,9 @@ import javax.crypto.KeyAgreement
 
 private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 
-/** EC P-256 agreement key. No user-auth requirement, deliberately: its life is one ceremony. */
+/** EC P-256 agreement key. No user-auth requirement, deliberately: its life is one ceremony.
+ *  Setup makes none any more, it uses [XWingEnrollmentKeys]; [EnrollmentTeardown] still deletes what an
+ *  older version left. */
 internal object EnrollmentKeyStore {
 
     const val ALIAS = "kypost_device_enrollment_agree"
