@@ -284,7 +284,11 @@ class PushSyncCoordinatorOrderingTest {
         // order is the assertion — the purge lands only after the registration succeeded.
         // Twice: this older server answers the new push token with a new secret.
         assertEquals(listOf("clearPairing", "persist:secret-new", "persist:secret-new"), store.events)
-        assertEquals("a saved credential ends a pause, as of the request", listOf(asked to 2), store.confirmed)
+        assertEquals(
+            "each saved credential ends a pause, as of its own request",
+            listOf(asked to 2, asked.copy(elapsedMs = asked.elapsedMs + 2) to 3),
+            store.confirmed,
+        )
     }
 
     @Test
