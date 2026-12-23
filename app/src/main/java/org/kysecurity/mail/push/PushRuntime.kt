@@ -32,12 +32,7 @@ class PushGraph(context: Context) {
         repository = repository,
         pullClient = PullNotificationClient(callFactory = pinnedOrFallbackCallFactory),
         // The same two exits a pushed message takes in the messaging services.
-        notifier = { incoming ->
-            when (incoming) {
-                is IncomingPush.Mfa -> PushNotificationDispatcher.showMfaChallenge(appContext, incoming.payload)
-                is IncomingPush.Mail -> PushNotificationDispatcher.show(appContext, incoming.payload)
-            }
-        },
+        notifier = { incoming, session -> PushReceiver.show(appContext, incoming, session) },
         ensurePeriodic = { PullScheduler.ensurePeriodic(appContext) },
         refreshCapabilities = { org.kysecurity.mail.pgp.EnrollmentStateWorker.enqueue(appContext) },
     )
@@ -65,7 +60,8 @@ class PushGraph(context: Context) {
             }
             result is DeregisterResult.Success
         },
-        cutReplacedTransport = { repository.cutReplacedTransport() },
+        cutReplacedTransport = { serverTold -> repository.cutReplacedTransport(serverTold) },
+        renewUnifiedPush = { UnifiedPushRegistrar.registerAgain(appContext) },
         cutOwed = { repository.cutOwedTransports() },
     )
     val mfaResponseClient = MfaResponseClient(callFactory = pinnedOrFallbackCallFactory)

@@ -22,7 +22,7 @@ class PullSyncCoordinator(
     // The two Android edges, injected rather than reached through a stored Context. Without this
     // the duplicate-notification rule below could only be exercised from an instrumented test,
     // which is exactly where a concurrency bug hides.
-    private val notifier: (IncomingPush) -> Unit,
+    private val notifier: (IncomingPush, session: Long) -> Unit,
     private val ensurePeriodic: () -> Unit,
     /** Restates this device's OpenPGP capabilities; see [capabilitiesRestated]. */
     private val refreshCapabilities: () -> Unit = {},
@@ -141,7 +141,7 @@ class PullSyncCoordinator(
             if (!ProcessState.isCurrent(session)) return PullOutcome.NotPaired
             if (incoming is IncomingPush.Mail && !repository.appendPayload(incoming.payload, session)) continue
             if (!ProcessState.isCurrent(session)) return PullOutcome.NotPaired
-            notifier(incoming)
+            notifier(incoming, session)
         }
         if (!ProcessState.isCurrent(session)) return PullOutcome.NotPaired
         repository.advancePullCursor(subscriberId, prepared.nextCursor)

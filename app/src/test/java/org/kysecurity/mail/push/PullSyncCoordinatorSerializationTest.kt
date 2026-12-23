@@ -62,7 +62,7 @@ class PullSyncCoordinatorSerializationTest {
                     response(req, oneNotification, 200)
                 },
             ),
-            notifier = { incoming -> shown += (incoming as IncomingPush.Mail).payload },
+            notifier = { incoming, _ -> shown += (incoming as IncomingPush.Mail).payload },
             ensurePeriodic = {},
         )
 
@@ -87,7 +87,7 @@ class PullSyncCoordinatorSerializationTest {
             pullClient = PullNotificationClient(
                 callFactory = FakeCallFactory { req -> response(req, oneNotification, 200) },
             ),
-            notifier = {},
+            notifier = { _, _ -> },
             ensurePeriodic = {},
         )
 
@@ -119,7 +119,7 @@ class PullSyncCoordinatorSerializationTest {
                     response(req, oneNotification.replace("\"pull\"", "\"push\""), 200)
                 },
             ),
-            notifier = { shown += it },
+            notifier = { incoming, _ -> shown += incoming },
             ensurePeriodic = {},
         )
 

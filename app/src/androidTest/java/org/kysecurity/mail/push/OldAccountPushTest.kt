@@ -7,6 +7,9 @@ import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -23,6 +26,7 @@ import org.kysecurity.mail.security.SecurityWipe
 import org.kysecurity.mail.security.WipeResult
 import org.unifiedpush.android.connector.data.PushMessage
 import java.io.File
+import kotlin.coroutines.CoroutineContext
 
 /** An account that was unpaired, erased or replaced while neither its server nor Firebase could be reached can
  *  still be delivered to this phone. Its senders and subjects must not show, and not reach the next account. */
@@ -63,6 +67,14 @@ class OldAccountPushTest {
     /** On disk: this process would also remember what never got there. */
     private fun owedOnDisk(): Boolean = "\"transports_owed\"" in
         File(context.dataDir, "shared_prefs/$WIPE_STATE.xml").takeIf { it.exists() }?.readText().orEmpty()
+
+    private val oldPush = mapOf("messageId" to "m1", "senderName" to "Old Sender", "emailSubject" to "Old subject")
+
+    /** As Firebase's service hands it on. That service isn't in the Google-free builds these tests run on. */
+    private fun anOldPushArrivesByFirebase() {
+        PushReceiver.receive(context, CHANNEL_TRANSPORT, CoroutineScope(Dispatchers.IO)) { oldPush }
+        Thread.sleep(500)
+    }
 
     private fun anOldPushArrives() {
         val service = KyPostUnifiedPushService()
@@ -131,13 +143,109 @@ class OldAccountPushTest {
         assertCutBeforeTheNextAccount()
     }
 
-    /** One of the two is enough, and a transport the server didn't use doesn't count. */
+    /** The server was told, so nobody waits. What Firebase had queued before that is dropped until its token
+     *  is gone, and only what comes by Firebase. */
+    @Test
+    fun aQueuedPushOfAnAccountThatIsGoneIsDropped(): Unit = runBlocking {
+        for (replaced in listOf(false, true)) {
+            firebaseReachable = false
+            if (replaced) {
+                repo.savePairing(pairing("old"))
+                assertTrue(repo.cutReplacedTransport(serverTold = true))
+                assertEquals(emptyList<String>(), repo.clearPairing())
+            } else {
+                unpair(serverRemovedIt = true)
+            }
+            assertTrue("forgotten after a restart", owedOnDisk())
+            assertNotRefused(pairAnother())
+            repo.savePairing(pairing("new"))
+            anOldPushArrivesByFirebase()
+            assertFalse("an old notification is shown", shown())
+
+            firebaseReachable = true
+            assertTrue(repo.cutOwedTransports())
+            assertFalse(owedOnDisk())
+            anOldPushArrivesByFirebase()
+            assertTrue("the new account gets nothing", shown())
+            repo.clearPairing()
+        }
+
+        firebaseReachable = false
+        unpair(serverRemovedIt = true)
+        repo.savePairing(pairing("new"))
+        anOldPushArrives()
+        assertTrue("UnifiedPush owes nothing", shown())
+    }
+
+    /** An unpair that begins while a push is being handled: nothing of it is kept or shown, whatever it has
+     *  not done yet, also when the next account is paired by then. */
+    @Test
+    fun aPushThatIsBeingHandledDuringAnUnpairLeavesNothing(): Unit = runBlocking {
+        firebaseReachable = true
+        val challenge = mapOf("type" to "mfa_challenge", "challengeId" to "challenge-of-the-old-account")
+        for (route in listOf(CHANNEL_TRANSPORT, UNIFIED_PUSH_TRANSPORT)) for (push in listOf(oldPush, challenge)) {
+            repo.savePairing(pairing("old"))
+            val later = Later()
+            PushReceiver.receive(context, route, CoroutineScope(later)) {
+                runBlocking { unpair(serverRemovedIt = true) }
+                push
+            }
+            repo.savePairing(pairing("new"))
+            assertEquals("the writes didn't wait", if (push == oldPush) 2 else 1, later.held.size)
+            later.release()
+            Thread.sleep(500)
+            assertFalse("$route $push", shown())
+            assertNull("a push of the old account counts", repo.state.first().lastPushReceivedAtEpochMs)
+            assertFalse(PushRuntime.graph(context).mfaChallengeTracker.isPending("challenge-of-the-old-account"))
+            repo.clearPairing()
+        }
+    }
+
+    /** Starts nothing before [release]. */
+    private class Later : CoroutineDispatcher() {
+        val held = mutableListOf<Runnable>()
+        @Volatile private var released = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (released) Dispatchers.IO.dispatch(context, block) else held += block
+        }
+
+        fun release() {
+            released = true
+            held.forEach { Dispatchers.IO.dispatch(this, it) }
+        }
+    }
+
+    /** The first screen waits for this, so it doesn't wait for Firebase. */
+    @Test
+    fun finishingAnUnpairAtTheStartLeavesFirebaseForLater(): Unit = runBlocking {
+        SecurePairingStore(context).markLeaving(keepContacts = true)
+        var asked = 0
+        ChannelTeardown.forTest = { asked++; false }
+        repo.finishLeaving()
+        assertEquals(0, asked)
+        assertEquals(setOf(CHANNEL_TRANSPORT, UNIFIED_PUSH_TRANSPORT), SecurityWipe.transportsOwed(context))
+    }
+
+    /** A push store that can't be opened must not stop the erase before its first step. */
+    @Test
+    fun aWipeRunsWithoutThePushStore(): Unit = runBlocking {
+        val broken = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int) =
+                if (name == PAIRING_HISTORY_PREFS) error("can't be opened") else super.getSharedPreferences(name, mode)
+        }
+        val signature = org.kysecurity.mail.MailSignature.PREFS_NAME
+        context.getSharedPreferences(signature, Context.MODE_PRIVATE).edit().putString("x", "y").commit()
+        PushRuntime.invalidate()
+        assertTrue("the graph opens, so this proves nothing", runCatching { PushRuntime.graph(broken) }.isFailure)
+        SecurityWipe.wipeAndResetApp(broken, webViewMayBeLoaded = false)
+        assertFalse(File(context.dataDir, "shared_prefs/$signature.xml").exists())
+    }
+
+    /** A transport the server didn't use doesn't count, nor one that is cut. */
     @Test
     fun nothingIsOwedWhenTheOldAccountCannotDeliver(): Unit = runBlocking {
-        unpair(serverRemovedIt = true)
-        assertFalse("the server removed it", owedOnDisk())
-
-        repo.savePairing(pairing("old"))
         repo.updateTransport(PushTransport.UNIFIED_PUSH)
         unpair()
         assertFalse("only UnifiedPush was used", owedOnDisk())
@@ -159,14 +267,14 @@ class OldAccountPushTest {
     /** The replaced account's transport: written down when it can't be cut, before anything is destroyed. */
     @Test
     fun aReplacedAccountThatReachedNobodyIsOwed(): Unit = runBlocking {
-        assertTrue(repo.cutReplacedTransport())
+        assertTrue(repo.cutReplacedTransport(serverTold = false))
         assertTrue(owedOnDisk())
-        anOldPushArrives()
+        anOldPushArrivesByFirebase()
         assertFalse(shown())
         firebaseReachable = true
-        assertTrue(repo.cutReplacedTransport())
+        assertTrue(repo.cutReplacedTransport(serverTold = false))
         assertFalse(owedOnDisk())
-        anOldPushArrives()
+        anOldPushArrivesByFirebase()
         assertTrue(shown())
     }
 

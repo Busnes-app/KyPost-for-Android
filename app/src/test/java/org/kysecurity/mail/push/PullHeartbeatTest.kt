@@ -46,7 +46,7 @@ class PullHeartbeatTest {
                     response(req, body, 200)
                 },
             ),
-            notifier = { shown += it },
+            notifier = { incoming, _ -> shown += incoming },
             ensurePeriodic = { armed.incrementAndGet() },
             refreshCapabilities = { refreshed.incrementAndGet(); onRefresh() },
             clock = { now },
