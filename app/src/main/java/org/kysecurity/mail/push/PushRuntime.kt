@@ -63,7 +63,10 @@ class PushGraph(context: Context) {
             if (result !is DeregisterResult.Success) {
                 android.util.Log.w("PushGraph", "Replaced account not deregistered: $result")
             }
+            result is DeregisterResult.Success
         },
+        cutReplacedTransport = { repository.cutReplacedTransport() },
+        cutOwed = { repository.cutOwedTransports() },
     )
     val mfaResponseClient = MfaResponseClient(callFactory = pinnedOrFallbackCallFactory)
 

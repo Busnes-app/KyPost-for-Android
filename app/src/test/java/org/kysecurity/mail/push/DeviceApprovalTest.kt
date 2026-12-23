@@ -62,7 +62,12 @@ class DeviceApprovalTest {
         }
     }
 
-    private fun coordinator(store: FakePushStore, server: Server) = PushSyncCoordinator(
+    private fun coordinator(
+        store: FakePushStore,
+        server: Server,
+        cutOwed: suspend () -> Boolean = { true },
+    ) = PushSyncCoordinator(
+        cutOwed = cutOwed,
         repository = store,
         registrationClient = NativeRegistrationClient(callFactory = FakeCallFactory(server::answer)),
         wipeOnIncompletePurge = {},
@@ -72,6 +77,23 @@ class DeviceApprovalTest {
 
     private suspend fun register(coordinator: PushSyncCoordinator) =
         coordinator.attemptPairing(scanned) as NativeRegistrationResult.Pending
+
+    /** An erase while the request waited can leave the old account's transport open. */
+    @Test
+    fun anApprovalWaitsUntilTheOldAccountIsCutOff() = runBlocking {
+        val store = FakePushStore()
+        val server = Server(listOf(200 to approvedBody), registerAnswer = 202 to pendingBody())
+        var cut = true
+        val coordinator = coordinator(store, server, cutOwed = { cut })
+        val pending = register(coordinator)
+        cut = false
+
+        val result = coordinator.awaitApproval(pending, now = { registeredAt }, sleep = {})
+
+        assertEquals(PushSyncCoordinator.OLD_ACCOUNT_STILL_DELIVERS, (result as NativeRegistrationResult.Error).message)
+        assertEquals(emptyList<String>(), store.events)
+        assertNull(store.currentPairing())
+    }
 
     @Test
     fun pendingThenApprovedCompletesPairing() = runBlocking {

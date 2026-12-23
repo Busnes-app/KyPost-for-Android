@@ -104,6 +104,12 @@
   no account can be paired before that. If the app cannot save that a pairing is being removed,
   nothing is removed and it says so; once saved, a removal that is cut short is finished at the
   next start.
+- Removing the pairing or erasing the app while offline no longer lets the old account's
+  notifications arrive later. They are not shown, and another account can be paired only once they are
+  turned off, which the app tries at each start and before pairing. Switching accounts while the old
+  server can't be reached gives the new account its own push registration.
+- An account paired right after the app erased itself, without restarting, is no longer lost at the
+  next start. The pairing screen now starts over after such an erase.
 - Removing the account or its key while encrypted mail is being set up no longer ends with "set up"
   on the screen or on the server. If the app locks after the key was saved, setup now finishes.
 - A draft for webmail is no longer saved to another account when the account changes meanwhile.

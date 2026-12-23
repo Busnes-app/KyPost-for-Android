@@ -119,6 +119,10 @@ class KyPostUnifiedPushService : PushService() {
         }
 
         val graph = PushRuntime.graph(applicationContext)
+        if (!graph.repository.acceptsPushes()) {
+            android.util.Log.w(TAG, "Dropping push: it is not the paired account's")
+            return
+        }
         // After the decryption check on purpose: a key mismatch means nothing will ever be readable
         // on this channel, and the heartbeat polling for it is the recovery.
         serviceScope.launch { graph.repository.markPushReceived(System.currentTimeMillis()) }

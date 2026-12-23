@@ -47,6 +47,18 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
             SecurityWipe.startupVerdict.complete(verdict)
             if (verdict != null) return@launch
 
+            // Not before the screens: it needs the network, and nothing is paired until it is through.
+            if (SecurityWipe.transportsOwed(this@KyPostApp).isNotEmpty()) {
+                runCatching {
+                    val graph = PushRuntime.graph(this@KyPostApp)
+                    // Paired already: this account replaced one that could not be cut off then. It has a
+                    // token that is gone now.
+                    if (graph.syncCoordinator.cutOwedTransports() && graph.repository.isPairedNow()) {
+                        graph.syncCoordinator.syncCurrentPairingToken()
+                    }
+                }.onFailure { android.util.Log.e("KyPostApp", "Could not cut off an old account's notifications", it) }
+            }
+
             runCatching { DeviceContactsRuntime.graph(this@KyPostApp).bootstrapIfEnabled() }
                 .onFailure { android.util.Log.e("KyPostApp", "Failed to bootstrap device contacts", it) }
         }
