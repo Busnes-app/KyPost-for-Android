@@ -59,6 +59,9 @@ class PushSyncCoordinatorOrderingTest {
         onWipe: suspend (List<String>) -> Unit = {},
         wipeOwed: () -> Boolean = { false },
         deregistered: MutableList<PairingData>? = null,
+        serverTold: Boolean = true,
+        cutReplaced: suspend () -> Boolean = { true },
+        cutOwed: suspend () -> Boolean = { true },
     ) = PushSyncCoordinator(
         repository = store,
         // An older server without native/refresh: these tests are about register's secret rotation.
@@ -78,7 +81,13 @@ class PushSyncCoordinatorOrderingTest {
             // Before the purge, while the replaced credentials still exist.
             assertTrue("deregistered after the purge", "clearPairing" !in store.events)
             deregistered?.add(previous)
+            serverTold
         },
+        cutReplacedTransport = {
+            assertTrue("cut after the purge", "clearPairing" !in store.events)
+            cutReplaced()
+        },
+        cutOwed = cutOwed,
     )
 
     /** Two registrations in flight at once used to interleave as register-A, register-B,
@@ -320,7 +329,8 @@ class PushSyncCoordinatorOrderingTest {
         val result = coordinator.attemptPairing(replacement)
 
         assertTrue(result is NativeRegistrationResult.Success)
-        assertEquals(listOf("clearPairing", "persist:secret-new"), store.events)
+        // Twice: the reconnect dropped what could have told the old server, so the token is replaced.
+        assertEquals(listOf("clearPairing", "persist:secret-new", "persist:secret-new"), store.events)
     }
 
     /** Either half of the marker is enough: the same subscriber id on a DIFFERENT relay is still a
@@ -336,7 +346,8 @@ class PushSyncCoordinatorOrderingTest {
 
         coordinator.attemptPairing(elsewhere)
 
-        assertEquals(listOf("clearPairing", "persist:secret-new"), store.events)
+        // Twice: the reconnect dropped what could have told the old server, so the token is replaced.
+        assertEquals(listOf("clearPairing", "persist:secret-new", "persist:secret-new"), store.events)
     }
 
     /** And the escalation reaches that path too, rather than only the still-paired one. */
@@ -425,5 +436,97 @@ class PushSyncCoordinatorOrderingTest {
 
         assertTrue(result is NativeRegistrationResult.Success)
         assertEquals(listOf("savePin:new.example.com", "persist:secret-new"), store.events)
+    }
+
+    /** An account that was unpaired or erased can still be delivered here: nothing is paired before that is
+     *  cut, and it is cut before the token of the new pairing is fetched. */
+    @Test
+    fun aPairingWaitsUntilTheOldAccountIsCutOff() = runBlocking {
+        val store = FakePushStore(pairing = null)
+        val steps = mutableListOf<String>()
+        var reachable = false
+        val coordinator = coordinator(
+            store,
+            { req -> steps += "register"; response(req, body("secret-new"), 200) },
+            token = { steps += "token"; "fcm-token" },
+            cutOwed = { steps += "cut"; reachable },
+        )
+
+        val refused = coordinator.attemptPairing(replacement)
+        assertEquals(PushSyncCoordinator.OLD_ACCOUNT_STILL_DELIVERS, (refused as NativeRegistrationResult.Error).message)
+        assertEquals(listOf("cut"), steps)
+        assertEquals(emptyList<String>(), store.events)
+
+        reachable = true
+        assertTrue(coordinator.attemptPairing(replacement) is NativeRegistrationResult.Success)
+        assertEquals(listOf("cut", "cut", "token", "register"), steps)
+    }
+
+    /** The start of the app takes its turn: a pairing in flight keeps the token it has just fetched. */
+    @Test
+    fun cuttingAtTheStartWaitsForARegistrationInFlight() = runBlocking {
+        val store = FakePushStore(pairing = null)
+        val steps = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val registering = java.util.concurrent.CountDownLatch(1)
+        val coordinator = coordinator(
+            store,
+            { req ->
+                registering.countDown()
+                Thread.sleep(200)
+                steps += "registered"
+                response(req, body("secret-new"), 200)
+            },
+            cutOwed = { steps += "cut"; true },
+        )
+        val pairing = async(Dispatchers.IO) { coordinator.attemptPairing(replacement) }
+        registering.await()
+        coordinator.cutOwedTransports()
+        pairing.await()
+        assertEquals(listOf("cut", "registered", "cut"), steps)
+    }
+
+    /** The replaced account's server could not be told, so it still has this phone's token: the new account
+     *  gets another one. */
+    @Test
+    fun aReplacementWhoseServerWasNotToldGetsANewToken() = runBlocking {
+        for (told in listOf(true, false)) {
+            val store = FakePushStore(pairing = existing)
+            var token = "shared-token"
+            val registered = mutableListOf<String>()
+            val coordinator = coordinator(
+                store,
+                { req ->
+                    registered += Regex("(shared|fresh)-token").find(okio.Buffer().also { req.body!!.writeTo(it) }.readUtf8())!!.value
+                    response(req, body("secret-${registered.size}"), 200)
+                },
+                token = { token },
+                serverTold = told,
+                cutReplaced = { token = "fresh-token"; true },
+            )
+
+            assertTrue(coordinator.attemptPairing(replacement) is NativeRegistrationResult.Success)
+
+            assertEquals(if (told) listOf("shared-token") else listOf("shared-token", "fresh-token"), registered)
+            assertEquals("sub-new", store.currentPairing()?.subscriberId)
+            assertEquals("secret-${registered.size}", store.currentPairing()?.deviceSecret)
+        }
+    }
+
+    /** Neither the server nor the phone could be dealt with, and that can't be saved: the old account stays. */
+    @Test
+    fun aReplacementThatCannotCutTheOldAccountDestroysNothing() = runBlocking {
+        val store = FakePushStore(pairing = existing)
+        val coordinator = coordinator(
+            store,
+            { req -> response(req, body("secret-new"), 200) },
+            serverTold = false,
+            cutReplaced = { false },
+        )
+
+        val result = coordinator.attemptPairing(replacement)
+
+        assertEquals(PushSyncCoordinator.OLD_ACCOUNT_STILL_DELIVERS, (result as NativeRegistrationResult.Error).message)
+        assertEquals(emptyList<String>(), store.events)
+        assertEquals(existing, store.currentPairing())
     }
 }

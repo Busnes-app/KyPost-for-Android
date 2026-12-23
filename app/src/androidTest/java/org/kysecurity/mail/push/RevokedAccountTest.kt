@@ -73,6 +73,20 @@ class RevokedAccountTest {
         assertEquals("nothing is left to pause", AccessState(), graph.access.state.value)
     }
 
+    /** The server removed this phone itself and sends it nothing: the next account can come at once. */
+    @Test
+    fun aRevokedAccountKeepsNoOtherAccountOut() = runBlocking {
+        ChannelTeardown.forTest = { false }
+        try {
+            graph.endRevokedAccount(pairing)
+        } finally {
+            ChannelTeardown.forTest = null
+        }
+
+        assertNull(graph.securePairingStore.pairing.value)
+        assertEquals(emptySet<String>(), SecurityWipe.transportsOwed(context))
+    }
+
     @Test
     fun aCredentialReplacedMeanwhileKeepsEverything() = runBlocking {
         graph.endRevokedAccount(pairing.copy(deviceSecret = "secret-0"))

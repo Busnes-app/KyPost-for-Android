@@ -24,15 +24,20 @@ object ChannelPush : ChannelPushTransport {
             .getOrNull()
             ?.let { PushRegistrationCredential(token = it) }
 
-    override suspend fun tearDown(context: Context): Boolean =
-        runCatching {
-            FirebaseMessaging.getInstance().deleteToken().await()
-            // Rotating the messaging token leaves the Firebase installation and its stable Fid in
-            // place, which keeps the device linkable across an unpair and a later re-pair.
-            FirebaseInstallations.getInstance().delete().await()
-        }.onFailure {
-            android.util.Log.e("ChannelPush", "Firebase teardown failed", it)
-        }.isSuccess
+    override suspend fun tearDown(context: Context): Boolean {
+        // Without Google Play services on the phone nothing receives for Firebase, and nothing can delete
+        // the token either. Only when they are missing: switched off, they may come back and deliver.
+        val tokenGone = runCatching { FirebaseMessaging.getInstance().deleteToken().await() }
+            .onFailure { android.util.Log.e("ChannelPush", "Could not delete the Firebase token", it) }
+            .isSuccess || GoogleApiAvailabilityLight.getInstance()
+            .isGooglePlayServicesAvailable(context) == ConnectionResult.SERVICE_MISSING
+        // Rotating the messaging token leaves the Firebase installation and its stable Fid in
+        // place, which keeps the device linkable across an unpair and a later re-pair. It delivers
+        // nothing, so failing here is only logged.
+        runCatching { FirebaseInstallations.getInstance().delete().await() }
+            .onFailure { android.util.Log.e("ChannelPush", "Could not delete the Firebase installation; this device may stay linkable", it) }
+        return tokenGone
+    }
 
     /** Firebase is always available on these builds, so a UnifiedPush failure has somewhere to go. */
     override val canReplaceUnifiedPush: Boolean = true

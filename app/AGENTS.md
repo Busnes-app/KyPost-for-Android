@@ -65,7 +65,8 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   its `webViewState` step must delete `app_webview` directly and not call the WebView statics,
   which load Chromium and recreate the directory under the delete (a wipe that failed on every
   launch). With nothing paired the wipe sends no deregister and reports none: an unpair that
-  escalates to a wipe has already sent it.
+  escalates to a wipe has already sent it. If neither that nor deleting the Firebase token worked, the
+  wipe is still complete, but it leaves `transports_owed` and no account is paired before it is settled.
 - The reader shows an encryption badge on every encrypted message ("PGP: encrypted", or "PGP:
   could not decrypt"), the same labels as iOS and the web reader, beside the signature notice.
 - `LockedActivity` redirects in `onCreate` (not only `onStart`), so every subclass must

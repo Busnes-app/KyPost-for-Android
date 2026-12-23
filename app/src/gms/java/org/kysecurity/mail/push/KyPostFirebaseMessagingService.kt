@@ -40,6 +40,10 @@ class KyPostFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         val graph = PushRuntime.graph(applicationContext)
+        if (!graph.repository.acceptsPushes()) {
+            android.util.Log.w(TAG, "Dropping push: it is not the paired account's")
+            return
+        }
         // Any delivery proves the transport is alive, which is what the pull heartbeat waits on.
         serviceScope.launch { graph.repository.markPushReceived(System.currentTimeMillis()) }
 
