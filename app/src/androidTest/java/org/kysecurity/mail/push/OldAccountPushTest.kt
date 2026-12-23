@@ -528,7 +528,10 @@ class OldAccountPushTest {
         val unconfirmed = mapOf("type" to "mfa_challenge", "challengeId" to "challenge-unconfirmed")
         try {
             shell("dumpsys battery unplug")
-            shell("dumpsys deviceidle force-idle")
+            // Light: the way to deep idle asks for a location first, and stopping the emulator's GPS again can hang
+            // until the watchdog restarts Android.
+            val asleep = shell("dumpsys deviceidle force-idle light")
+            assertTrue(asleep, asleep.contains("forced in to light idle mode"))
             anOldPushArrivesByFirebase(unconfirmed)
             until("not shown while the phone sleeps") { posted == 1 }
             shell("dumpsys deviceidle unforce")
