@@ -999,7 +999,9 @@ Owns production Android app code and resources.
   should survive needs an id (`settingsScroll`). Rail
   insets must clear both the status bar and top app
   bar; content top insets must clear both too, because edge-to-edge content otherwise starts under
-  the custom ActionBar. Launcher artwork shown inside the app is clipped to the shared 14dp panel
+  the custom ActionBar. Ask for insets with `requestInsets`, never
+  `ViewCompat.requestApplyInsets`: AppCompat passes the content its insets only when they change, so content
+  set on a laid-out window would get none (`ui/LateContentInsetsTest`). Launcher artwork shown inside the app is clipped to the shared 14dp panel
   radius so its dark source-image corners do not clash with lighter themes. Inbox remains the
   selected primary destination for mail folders, but its
   displayed label must mirror the active folder so Junk/Trash/Archive do not leave Inbox highlighted
