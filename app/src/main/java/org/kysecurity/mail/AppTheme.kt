@@ -254,9 +254,7 @@ fun applyThemeToActivity(activity: Activity) {
     // These icons are outside the content tree and only exist after onCreateOptionsMenu.
     activity.window.decorView.post {
         tintOverflowIcon(activity, readableOn(bgColor))
-        // The arrow that closes an open search; the theme's own is white.
-        activity.window.decorView.findViewById<androidx.appcompat.widget.Toolbar>(androidx.appcompat.R.id.action_bar)
-            ?.collapseIcon?.mutate()?.setTint(readableOn(bgColor))
+        tintCollapseIcon(activity, readableOn(bgColor))
     }
 
     val root: View = activity.findViewById(android.R.id.content)
@@ -841,6 +839,17 @@ fun ibmPlexMonoFontFaceCss(context: Context): String {
         cachedMonoFontFaceCss = css
         return css
     }
+}
+
+/** The arrow that closes an open search; the theme's own is white. Set anew, because the bar has no
+ *  icon to tint until the search opens. */
+private fun tintCollapseIcon(activity: Activity, color: Int) {
+    val bar = activity.window.decorView
+        .findViewById<androidx.appcompat.widget.Toolbar>(androidx.appcompat.R.id.action_bar) ?: return
+    val arrow = android.util.TypedValue()
+    if (!bar.context.theme.resolveAttribute(androidx.appcompat.R.attr.homeAsUpIndicator, arrow, true)) return
+    bar.collapseIcon = androidx.appcompat.content.res.AppCompatResources.getDrawable(bar.context, arrow.resourceId)
+        ?.mutate()?.apply { setTint(color) }
 }
 
 private fun tintOverflowIcon(activity: Activity, color: Int) {
