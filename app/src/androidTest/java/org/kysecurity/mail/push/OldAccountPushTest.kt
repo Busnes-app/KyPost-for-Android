@@ -58,7 +58,7 @@ class OldAccountPushTest {
     fun clean(): Unit = runBlocking {
         ChannelTeardown.forTest = null
         context.getSharedPreferences(WIPE_STATE, Context.MODE_PRIVATE).edit().clear().commit()
-        repo.clearPairing()
+        repo.clearPairing(routesDealtWith = true)
         context.getSystemService(NotificationManager::class.java).cancelAll()
     }
 
@@ -72,8 +72,8 @@ class OldAccountPushTest {
     private val oldPush = mapOf("messageId" to "m1", "senderName" to "Old Sender", "emailSubject" to "Old subject")
 
     /** As Firebase's service hands it on. That service isn't in the Google-free builds these tests run on. */
-    private fun anOldPushArrivesByFirebase() {
-        PushReceiver.receive(context, CHANNEL_TRANSPORT, CoroutineScope(Dispatchers.IO)) { oldPush }
+    private fun anOldPushArrivesByFirebase(push: Map<String, String> = oldPush) {
+        PushReceiver.receive(context, CHANNEL_TRANSPORT, CoroutineScope(Dispatchers.IO)) { push }
         Thread.sleep(500)
     }
 
@@ -153,7 +153,7 @@ class OldAccountPushTest {
             if (replaced) {
                 repo.savePairing(pairing("old"))
                 assertTrue(repo.cutReplacedTransport(serverTold = true))
-                assertEquals(emptyList<String>(), repo.clearPairing())
+                assertEquals(emptyList<String>(), repo.clearPairing(routesDealtWith = true))
             } else {
                 unpair(serverRemovedIt = true)
             }
@@ -168,7 +168,7 @@ class OldAccountPushTest {
             assertFalse(owedOnDisk())
             anOldPushArrivesByFirebase()
             assertTrue("the new account gets nothing", shown())
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         }
 
         firebaseReachable = false
@@ -176,6 +176,58 @@ class OldAccountPushTest {
         repo.savePairing(pairing("new"))
         anOldPushArrives()
         assertTrue("UnifiedPush owes nothing", shown())
+    }
+
+    /** A caller that knows of no route leaves none open behind its back. */
+    @Test
+    fun aPairingThatIsRemovedDirectlyOwesItsRoute(): Unit = runBlocking {
+        assertEquals(emptyList<String>(), repo.clearPairing())
+        assertTrue("forgotten after a restart", owedOnDisk())
+        assertRefused(pairAnother())
+        repo.savePairing(pairing("new"))
+        anOldPushArrivesByFirebase()
+        assertFalse("an old notification is shown", shown())
+    }
+
+    /** Between the new account's registration and the end of the old pairing. */
+    @Test
+    fun nothingIsAcceptedDuringAReplacement(): Unit = runBlocking {
+        val coordinator = PushRuntime.graph(context).syncCoordinator
+        for (route in listOf(CHANNEL_TRANSPORT, UNIFIED_PUSH_TRANSPORT)) {
+            coordinator.whileReplacing(true) {
+                PushReceiver.receive(context, route, CoroutineScope(Dispatchers.IO)) { oldPush }
+                Thread.sleep(500)
+            }
+            assertFalse(route, shown())
+            assertNull(repo.state.first().lastPushReceivedAtEpochMs)
+        }
+        anOldPushArrivesByFirebase()
+        assertTrue("the next push doesn't show either", shown())
+    }
+
+    /** The old account is gone without a trace, and Google still holds a push of it. */
+    @Test
+    fun aPushThatNamesAnotherAccountLeavesNothing(): Unit = runBlocking {
+        firebaseReachable = true
+        unpair(serverRemovedIt = true)
+        repo.savePairing(pairing("new"))
+        assertTrue(repo.acceptsPushes(CHANNEL_TRANSPORT))
+        val challenge = mapOf("type" to "mfa_challenge", "challengeId" to "challenge-of-the-old-account")
+        for (push in listOf(oldPush, challenge)) {
+            anOldPushArrivesByFirebase(push + ("subscriberId" to "old"))
+            assertFalse("$push", shown())
+            assertNull("a push of the old account counts", repo.state.first().lastPushReceivedAtEpochMs)
+            assertFalse(PushRuntime.graph(context).mfaChallengeTracker.isPending("challenge-of-the-old-account"))
+        }
+        anOldPushArrivesByFirebase(oldPush + ("subscriberId" to "new"))
+        assertTrue("the paired account's own push", shown())
+    }
+
+    /** An older or self-hosted server names no account. */
+    @Test
+    fun aPushThatNamesNoAccountIsShown(): Unit = runBlocking {
+        anOldPushArrivesByFirebase(oldPush + ("subscriberId" to ""))
+        assertTrue(shown())
     }
 
     /** An unpair that begins while a push is being handled: nothing of it is kept or shown, whatever it has
@@ -198,7 +250,7 @@ class OldAccountPushTest {
             assertFalse("$route $push", shown())
             assertNull("a push of the old account counts", repo.state.first().lastPushReceivedAtEpochMs)
             assertFalse(PushRuntime.graph(context).mfaChallengeTracker.isPending("challenge-of-the-old-account"))
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         }
     }
 

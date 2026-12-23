@@ -285,7 +285,7 @@ object SecurityWipe {
 
         // BEFORE the sharedPrefs sweep: clearPairing() writes, and would recreate the files.
         step("clearPairingState") {
-            val residue = PushRuntime.graph(appContext).repository.clearPairing()
+            val residue = PushRuntime.graph(appContext).repository.clearPairing(routesDealtWith = true)
             check(residue.isEmpty()) { "account-scoped purge left $residue" }
         }
 

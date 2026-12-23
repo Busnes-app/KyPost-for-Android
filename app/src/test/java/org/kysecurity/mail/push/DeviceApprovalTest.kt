@@ -96,6 +96,23 @@ class DeviceApprovalTest {
     }
 
     @Test
+    fun noPushIsTakenWhileAnApprovedAccountReplacesAnother() = runBlocking {
+        val store = FakePushStore(pairing = scanned.copy(subscriberId = "sub-old", deviceId = "dev-old", deviceSecret = "old"))
+        val server = Server(listOf(200 to approvedBody), registerAnswer = 202 to pendingBody())
+        val coordinator = coordinator(store, server)
+        val seen = mutableListOf<Boolean>()
+        store.onClearPairing = { seen += coordinator.replacing }
+        val pending = register(coordinator)
+        // The old account stays paired, and gets its mail, until the person approves.
+        assertEquals(false, coordinator.replacing)
+
+        coordinator.awaitApproval(pending, now = { registeredAt }, sleep = {})
+
+        assertEquals(listOf(true), seen)
+        assertEquals(false, coordinator.replacing)
+    }
+
+    @Test
     fun pendingThenApprovedCompletesPairing() = runBlocking {
         val store = FakePushStore()
         val server = Server(listOf(202 to waitingBody, 200 to approvedBody), registerAnswer = 202 to pendingBody())

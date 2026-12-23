@@ -144,7 +144,7 @@ class UnpairEveryStepTest {
     private suspend fun clean(): PushRepository {
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
         store = SecurePairingStore(context)
-        return PushRepository(context, store).also { assertEquals(emptyList<String>(), it.clearPairing()) }
+        return PushRepository(context, store).also { assertEquals(emptyList<String>(), it.clearPairing(routesDealtWith = true)) }
     }
 
     /** The account as an install from before the contacts' owner was recorded has it. */

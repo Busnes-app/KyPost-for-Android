@@ -57,6 +57,24 @@ class PushSyncCoordinator(
      *  cancellation, not from a competing registration. */
     private val registrationGate = Mutex()
 
+    /** From before another account is registered until the old pairing is gone. A push that comes in between may
+     *  be the new account's, and would be kept and shown under the old one: none is taken. The pull brings what
+     *  was missed. */
+    @Volatile
+    var replacing = false
+        private set
+
+    /** Caller holds [registrationGate]. */
+    @androidx.annotation.VisibleForTesting
+    internal suspend fun <T> whileReplacing(isReplacement: Boolean, block: suspend () -> T): T {
+        replacing = isReplacement
+        try {
+            return block()
+        } finally {
+            replacing = false
+        }
+    }
+
     /** UnifiedPush callback work, one at a time in arrival order. Separate launches let a
      *  revocation run before the endpoint it revokes, which was then stored again. */
     private val unifiedPushEvents = Channel<suspend PushSyncCoordinator.() -> Unit>(Channel.UNLIMITED)
@@ -116,7 +134,7 @@ class PushSyncCoordinator(
         val registering = if (isReplacement && repository.currentTlsPin() != null) pairing.copy(spkiPin = null) else pairing
 
         // NonCancellable: the server has already invalidated the previous secret by the time it answers.
-        withContext(NonCancellable) {
+        withContext(NonCancellable) { whileReplacing(isReplacement) {
             val result = registrationClient.register(
                 pairing = registering,
                 token = credential.token,
@@ -125,9 +143,9 @@ class PushSyncCoordinator(
                 auth = credential.auth,
             )
             // A 202 is held for web approval: nothing is stored or purged until awaitApproval sees it approved.
-            if (result !is NativeRegistrationResult.Success) return@withContext result
+            if (result !is NativeRegistrationResult.Success) return@whileReplacing result
             finishPairing(pairing, result, credential, credentialState, isReplacement, replaced)
-        }
+        } }
     }
 
     /** What a proven registration does, whether register answered 200 or a pending one was
@@ -156,7 +174,7 @@ class PushSyncCoordinator(
             // Nothing is destroyed yet: the old account goes on when its transport can't be dealt with.
             if (!cutReplacedTransport(serverTold)) return NativeRegistrationResult.Error(OLD_ACCOUNT_STILL_DELIVERS)
             // Contacts stay until the user answers "Bring your N contacts into …?" (owner decision Q2).
-            val residue = repository.clearPairing(keepContacts = true)
+            val residue = repository.clearPairing(keepContacts = true, routesDealtWith = true)
             if (residue.isNotEmpty()) {
                 // No table carries a subscriber column, so survivors are readable by whoever
                 // pairs next. Refuse the new account and wipe rather than leave the two mixed.
@@ -276,8 +294,12 @@ class PushSyncCoordinator(
             // The approval poll ran under the 202's leaf, so its key arrived under that pin.
             tlsPin = pending.tlsPin?.copy(relayIdentityKey = approved.relayIdentityKey),
         )
+        // The server took this phone in when the person approved it, a poll earlier. A push from that time is
+        // told apart only by the account it names.
         withContext(NonCancellable) {
-            finishPairing(pending.pairing, success, pending.credential, credentialState, isReplacement, replaced)
+            whileReplacing(isReplacement) {
+                finishPairing(pending.pairing, success, pending.credential, credentialState, isReplacement, replaced)
+            }
         }
     }
 

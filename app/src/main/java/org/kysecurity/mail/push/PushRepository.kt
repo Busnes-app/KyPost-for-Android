@@ -380,10 +380,18 @@ class PushRepository(
         }
     }
 
-    /** On IO: it waits for an enrollment that is writing, and erases keys and files. */
-    override suspend fun clearPairing(keepContacts: Boolean): List<String> = leave(keepContacts, emptySet())
+    /** Removes the pairing, and deals with the routes its pushes come by: each is cut, or written down as owed
+     *  as if no server was told. [unpairDevice] is for a caller that knows better; [routesDealtWith] for one
+     *  that cuts them itself, a wipe or a replacement. */
+    override suspend fun clearPairing(keepContacts: Boolean, routesDealtWith: Boolean): List<String> = when {
+        routesDealtWith -> leave(keepContacts, emptySet())
+        // As in unpairDevice: nothing is cut for an account that has to stay.
+        !leavingRecorded(keepContacts) -> listOf("pairing")
+        else -> leave(keepContacts, tearDownPushTransport())
+    }
 
-    /** [stillDelivering]: the routes the account that is left can still arrive by; see [cutOwedTransports]. */
+    /** On IO: it waits for an enrollment that is writing, and erases keys and files.
+     *  [stillDelivering]: the routes the account that is left can still arrive by; see [cutOwedTransports]. */
     private suspend fun leave(keepContacts: Boolean, stillDelivering: Set<String>): List<String> = withContext(Dispatchers.IO) {
         // Mail work stays held until the outgoing pairing is gone: a task started after the purge's
         // reset but before this clear would carry the new session yet send with the old credentials.
@@ -461,6 +469,12 @@ class PushRepository(
      *  account can still be delivered that way, it names senders and subjects of an account that is gone. */
     fun acceptsPushes(route: String): Boolean = isPairedNow() && securePairingStore.unfinishedLeaving() == null &&
         org.kysecurity.mail.security.SecurityWipe.transportsOwed(context).none { it.removeSuffix(ONLY_QUEUED) == route }
+
+    /** Whether the account a push says it is for is the paired one. A server that is older names none, and
+     *  its pushes are taken as before. Nor does a UnifiedPush message name one: it is encrypted to the keys of
+     *  its own registration, so one for an account that is gone can't be read anyway. */
+    fun isForPairedAccount(data: Map<String, String>): Boolean =
+        data[SUBSCRIBER_FIELD].let { it.isNullOrBlank() || it == securePairingStore.storedAccount()?.subscriberId }
 
     /** Nothing may be destroyed before this. A wipe goes on without it: it has its own mark. */
     private suspend fun leavingRecorded(keepContacts: Boolean): Boolean {

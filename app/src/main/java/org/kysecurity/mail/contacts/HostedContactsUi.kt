@@ -73,7 +73,7 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                             if (ProcessState.isCurrent(session) && graph.repository.pairingForAuthenticatedCall()?.deviceId == record.device) {
                                 when (e.reason) {
                                     "device_revoked" -> {
-                                        graph.repository.clearPairing(keepContacts = false)
+                                        graph.repository.unpairDevice(graph.deregisterClient, serverRemovedIt = true)
                                         activity.finishAffinity()
                                     }
                                     "session_expired" -> graph.repository.resetPairingCredential()

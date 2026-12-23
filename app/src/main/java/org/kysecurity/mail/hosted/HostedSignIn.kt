@@ -19,6 +19,7 @@ import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
 import org.kysecurity.mail.contacts.ContactsListActivity
 import org.kysecurity.mail.data.DataRuntime
+import org.kysecurity.mail.data.HostedBook
 import org.kysecurity.mail.push.*
 import org.kysecurity.mail.security.LockedActivity
 import org.kysecurity.mail.signon.KyIdentitySignOnClient

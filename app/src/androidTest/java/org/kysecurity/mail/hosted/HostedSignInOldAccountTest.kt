@@ -67,7 +67,7 @@ class HostedSignInOldAccountTest {
     fun clean(): Unit = runBlocking {
         ChannelTeardown.forTest = null
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
-        repo.clearPairing()
+        repo.clearPairing(routesDealtWith = true)
         DataRuntime.graph(context).database.hostedBookDao().forget()
     }
 

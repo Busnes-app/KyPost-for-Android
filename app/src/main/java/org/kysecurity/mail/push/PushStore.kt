@@ -39,7 +39,7 @@ interface PushStore {
      *  [keepContacts] keeps the contacts, groups and contact outbox (owner decision Q2): they are an
      *  intended survivor, held for [org.kysecurity.mail.contacts.ContactsOwnerStore]'s account until
      *  the user decides where they go. */
-    suspend fun clearPairing(keepContacts: Boolean = false): List<String>
+    suspend fun clearPairing(keepContacts: Boolean = false, routesDealtWith: Boolean = false): List<String>
 
     suspend fun updateDelivery(mode: DeliveryMode, pullEndpoint: String?)
     suspend fun updateTransport(transport: PushTransport?)
