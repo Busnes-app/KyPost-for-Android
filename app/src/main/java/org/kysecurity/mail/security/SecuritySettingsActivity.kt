@@ -515,9 +515,20 @@ class SecuritySettingsActivity : LockedActivity() {
 
     /** Confirmed: destructive, and only reversible by another two-device ceremony. */
     private fun confirmRemoveEnrollment() {
+        lifecycleScope.launch {
+            // Read now: the answer may have come after the row was drawn.
+            val keysChanged = withContext(SecurityWork) { EnrollmentVault(this@SecuritySettingsActivity).keysChanged() }
+            if (isFinishing || isDestroyed) return@launch
+            showRemoveEnrollment(
+                if (keysChanged) R.string.security_encryption_remove_body_keys_changed else R.string.security_encryption_remove_body,
+            )
+        }
+    }
+
+    private fun showRemoveEnrollment(body: Int) {
         AlertDialog.Builder(this)
             .setTitle(R.string.security_encryption_remove_title)
-            .setMessage(R.string.security_encryption_remove_body)
+            .setMessage(body)
             .setPositiveButton(R.string.security_encryption_remove_confirm) { _, _ ->
                 lifecycleScope.launch {
                     // clear() must be inside the block; code after withContext resumes cancellably.

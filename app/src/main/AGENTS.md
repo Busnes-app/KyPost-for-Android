@@ -535,6 +535,8 @@ Owns production Android app code and resources.
   and the account-scoped purge clears it because a dropped pairing has no device row to correct;
   `clearKeyringAck` removes only the two acknowledgement keys so key regeneration and `destroy`
   leave the marker alone).
+  A key stored while `NotEnrolled` was on its way makes that request late: `EnrollmentStateWorker.sendReport`,
+  which every sender goes through, enqueues the current state after it has ended, also when the run was replaced.
   `NO_KEY` (the catch-all probe exception) and an ordinary `NO_BLOB` say nothing: the worker runs
   on every unlock, and a device awaiting its first delivery looks exactly like `NO_BLOB`. A 409 on
   the ceremony's own acknowledgement is `ACKNOWLEDGEMENT_REFUSED`, a terminal failure whose copy
@@ -546,6 +548,10 @@ Owns production Android app code and resources.
   is kept beside the acknowledgement (`EnrollmentVault.markKeysChanged`) and dies with the record.
   Only that note makes the settings row and a message no key here opens say that the mail keys
   changed; the message screen asks the server first (`accountKeysChanged`), other failures never do.
+  `LastReportAnswer` keeps the last answer for 15 minutes (a failure for one), so opening message after
+  message asks once, and no report leaves before a 429's Retry-After has passed. In that state the
+  question before Remove says older mail may be lost for good and points to Set up again, which keeps
+  the record until the new one is sealed.
   Hostile Location Protection destroys the envelope and is the mode in which none of this exists.
   `pgpRowMarker` marks inbox rows for the two states that yield nothing readable (🔒 client-protected,
   ⚠ decrypt failed) and deliberately leaves server-decrypted rows unmarked — those open normally, so

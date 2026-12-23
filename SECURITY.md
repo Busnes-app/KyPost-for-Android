@@ -240,6 +240,13 @@ revocation the device has. Otherwise nothing is changed: do not remove the old v
 force a rotation. A separately enrolled device can use the new identity while the old device
 retains its archive.
 
+A newer keyring may change what your keys say about themselves, for example extend or drop an
+expiry date, and the phone does not compare that. It doesn't need to: the phone takes a keyring only
+if it contains the same secret keys, and compares at least one. For a client-protected account the
+server never has them, so only someone who can unlock your keys, such as your own browser, can make
+one. If the server once held your keys and kept a copy, it could make one too; it could then also
+read the mail sent to those keys.
+
 Received mail that names plaintext, single DES or an unknown session cipher is refused.
 Old mail encrypted to a short historical key or with IDEA, 3DES, CAST5 or Blowfish still
 opens by default; **Security → Encryption strength → Refuse legacy encryption** refuses it

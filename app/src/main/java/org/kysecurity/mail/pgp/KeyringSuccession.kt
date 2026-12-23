@@ -13,6 +13,10 @@ import java.security.MessageDigest
  * every revocation. Over a keyring it must also have a higher generation; the older one-key record has
  * none. [sealed] is what the disk holds: if that is another kind than the session, the session does not
  * say what would be replaced. Any doubt, including a key that can't be compared, is false.
+ *
+ * At least one secret part is compared: a [PgpKeyring] has all of them, and an older record without any
+ * is refused. So whoever made [newer] has the person's secret keys, and what else it says about them,
+ * such as a later expiry date, is theirs to say.
  */
 internal fun replacesHeldKeys(newer: PgpKeyring, sealed: VaultRecordKind?): Boolean = runCatching {
     EnrollmentSession.withKeyring { held ->
@@ -20,7 +24,9 @@ internal fun replacesHeldKeys(newer: PgpKeyring, sealed: VaultRecordKind?): Bool
             held.members.all { newer.keeps(it.ring, it.revocationCertificate) }
     } ?: EnrollmentSession.withLegacyArmor { armor ->
         sealed != VaultRecordKind.KEYRING &&
-            armor.useArmoredStream(::orderedSecretKeyRings)?.all { newer.keeps(it, null) } == true
+            armor.useArmoredStream(::orderedSecretKeyRings)?.let { rings ->
+                rings.any { it.hasSecret() } && rings.all { newer.keeps(it, null) }
+            } == true
     }
 }.getOrNull() ?: false
 
@@ -39,6 +45,8 @@ private fun PgpKeyring.keeps(held: PGPSecretKeyRing, revocationCertificate: Stri
             revocations(successor.publicKey).containsAll(revocations(key))
     }
 }
+
+private fun PGPSecretKeyRing.hasSecret() = secretKeys.asSequence().any { !it.isPrivateKeyEmpty }
 
 private fun PGPPublicKey.isSameKeyAs(other: PGPPublicKey) = fingerprint.contentEquals(other.fingerprint)
 

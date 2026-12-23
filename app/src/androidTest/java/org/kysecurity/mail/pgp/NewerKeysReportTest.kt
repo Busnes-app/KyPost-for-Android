@@ -1,10 +1,22 @@
 package org.kysecurity.mail.pgp
 
 import android.content.Context
+import android.os.SystemClock
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.action.ViewActions.scrollTo
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
+import androidx.test.espresso.matcher.ViewMatchers.Visibility
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.hamcrest.Matchers.allOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,8 +24,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.R
+import org.kysecurity.mail.afterSplash
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PushRuntime
+import org.kysecurity.mail.security.SecuritySettingsActivity
 import org.kysecurity.mail.security.SecurityWipe
 
 /** What the server's answer to a state report leaves on the device: a note that its keys are newer. */
@@ -28,6 +43,7 @@ class NewerKeysReportTest {
     fun enrolled() {
         runBlocking { withTimeout(30_000) { SecurityWipe.startupVerdict.await() } }
         PushRuntime.invalidate()
+        lastReportAnswer.forget()
         val pairing = PairingData(
             subscriberId = "sub", serverUrl = "https://127.0.0.1:1", registrationUrl = "https://127.0.0.1:1/register",
             pairingToken = "token", deviceId = "device", deviceSecret = "secret", pairedAtEpochMs = 1L,
@@ -38,6 +54,7 @@ class NewerKeysReportTest {
 
     @After
     fun clean() {
+        lastReportAnswer.forget()
         vault.destroy()
         vault.clearTeardownReport()
         runBlocking { PushRuntime.graph(context).securePairingStore.clearPairing() }
@@ -67,6 +84,54 @@ class NewerKeysReportTest {
 
         report { EnrollmentCallResult.Ok }
         assertFalse(vault.keysChanged())
+    }
+
+    @Test
+    fun oneMessageAfterAnotherAsksTheServerOnce() = runBlocking {
+        var asked = 0
+        repeat(3) { assertFalse(accountKeysChanged(context) { asked++; EnrollmentCallResult.Ok }) }
+        assertEquals(1, asked)
+
+        reportEnrollmentState(context) { asked++; EnrollmentCallResult.Ok }
+        assertEquals("the unlock's own report still goes out", 2, asked)
+    }
+
+    @Test
+    fun noReportGoesOutBeforeTheServerWantsOne() = runBlocking {
+        reportEnrollmentState(context) { EnrollmentCallResult.RateLimited(1_800L) }
+        var asked = 0
+        val result = reportEnrollmentState(context) { asked++; EnrollmentCallResult.Ok }
+        assertTrue("$result", result is EnrollmentCallResult.RateLimited)
+        assertFalse(accountKeysChanged(context) { asked++; EnrollmentCallResult.Ok })
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun removingTheKeysSaysWhatIsLostWhenTheyChanged() {
+        for ((changed, body) in listOf(
+            true to R.string.security_encryption_remove_body_keys_changed,
+            false to R.string.security_encryption_remove_body,
+        )) {
+            if (changed) vault.markKeysChanged(3L) else vault.clearKeysChanged()
+            ActivityScenario.launch(SecuritySettingsActivity::class.java).afterSplash().use {
+                eventually { onView(allOf(withText(R.string.security_encryption_remove), withEffectiveVisibility(Visibility.VISIBLE))).perform(scrollTo(), click()) }
+                eventually { onView(withText(body)).inRoot(isDialog()).check(matches(isDisplayed())) }
+                onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+            }
+        }
+        assertEquals("asking removed nothing", VaultRecordKind.KEYRING, vault.stored()?.kind)
+    }
+
+    private fun eventually(check: () -> Unit) {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (true) {
+            try {
+                return check()
+            } catch (e: Throwable) {
+                if (SystemClock.uptimeMillis() > deadline) throw e
+                SystemClock.sleep(50)
+            }
+        }
     }
 
     @Test

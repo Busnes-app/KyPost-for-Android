@@ -95,7 +95,9 @@ internal class AndroidEnrollmentTransport(
         }
 
     private suspend fun send(p: PairingData, report: EnrollmentReport): EnrollmentCallResult =
-        sendForTest?.invoke(p, report) ?: clients.reportState(p.serverUrl, p.deviceId!!, p.deviceSecret!!, report)
+        EnrollmentStateWorker.sendReport(appContext, report) {
+            sendForTest?.invoke(p, report) ?: clients.reportState(p.serverUrl, p.deviceId!!, p.deviceSecret!!, report)
+        }
 
     override fun enqueueDurableReport() = EnrollmentStateWorker.enqueue(appContext)
 

@@ -196,6 +196,12 @@ class KeyringSuccessionTest {
         assertReplaced(ringOf(1, first, second), VaultRecordKind.LEGACY_ARMOR)
     }
 
+    @Test
+    fun anOlderRecordWithNoSecretPartAtAllIsKept() {
+        holdLegacy(first.ring.emptied(subkeysToo = true), second.ring.emptied(subkeysToo = true))
+        assertKept("nothing to compare", ringOf(1, first, second), VaultRecordKind.LEGACY_ARMOR)
+    }
+
     /** What the session holds then says nothing about the record that would be replaced. */
     @Test
     fun aRecordOfAnotherKindThanTheSessionIsKept() {
@@ -239,8 +245,8 @@ class KeyringSuccessionTest {
         PGPSecretKeyRing(secretKeys.asSequence().map(change).toList())
 
     /** The primary keeps its place but has no secret part ("gnu-dummy"). */
-    private fun PGPSecretKeyRing.emptied(): PGPSecretKeyRing = withSecret { key ->
-        if (!key.isMasterKey) key else PGPSecretKey(
+    private fun PGPSecretKeyRing.emptied(subkeysToo: Boolean = false): PGPSecretKeyRing = withSecret { key ->
+        if (!key.isMasterKey && !subkeysToo) key else PGPSecretKey(
             SecretKeyPacket(key.publicKey.publicKeyPacket, SymmetricKeyAlgorithmTags.AES_256, SecretKeyPacket.USAGE_SHA1,
                 S2K.gnuDummyS2K(S2K.GNUDummyParams.noPrivateKey()), null, ByteArray(0)), key.publicKey,
         )

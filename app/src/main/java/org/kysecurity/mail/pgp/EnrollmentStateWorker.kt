@@ -1,6 +1,7 @@
 package org.kysecurity.mail.pgp
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
@@ -63,10 +64,53 @@ internal fun newerGeneration(report: EnrollmentReport, result: EnrollmentCallRes
     }
 }
 
+/** What the server last answered to a state report, and when. In memory only: a new process may ask again. */
+internal class LastReportAnswer(private val now: () -> Long = SystemClock::elapsedRealtime) {
+    private var device: Any? = null
+    private var report: EnrollmentReport? = null
+    private var recentUntil = 0L
+    private var limitedUntil = 0L
+
+    @Synchronized
+    fun remember(device: Any, report: EnrollmentReport, result: EnrollmentCallResult) {
+        this.device = device
+        this.report = report
+        recentUntil = now() + if (result is EnrollmentCallResult.Failed) FAILURE_RECENT_MS else ANSWER_RECENT_MS
+        val wait = (result as? EnrollmentCallResult.RateLimited)?.retryAfterSeconds ?: 0L
+        limitedUntil = now() + wait.coerceIn(0L, MAX_RETRY_AFTER_S) * 1_000L
+    }
+
+    /** The seconds the server still wants no report from [device], or null. */
+    @Synchronized
+    fun notBefore(device: Any): Long? =
+        (limitedUntil - now()).takeIf { device == this.device && it > 0L }?.let { (it + 999L) / 1_000L }
+
+    /** Whether this very [report] was answered a short while ago. */
+    @Synchronized
+    fun isRecent(device: Any, report: EnrollmentReport): Boolean =
+        device == this.device && report == this.report && now() < recentUntil
+
+    @Synchronized
+    fun forget() {
+        device = null
+    }
+
+    companion object {
+        const val ANSWER_RECENT_MS = 15 * 60_000L
+        const val FAILURE_RECENT_MS = 60_000L
+        const val MAX_RETRY_AFTER_S = 24 * 60 * 60L
+    }
+}
+
+@VisibleForTesting
+internal val lastReportAnswer = LastReportAnswer()
+
 /** Tells the server once what this device holds and remembers what it answered. Null when there is
  *  nothing to say or nobody to say it to. */
 internal suspend fun reportEnrollmentState(
     context: Context,
+    /** False when a recent answer to the same report will do; see [LastReportAnswer]. */
+    evenIfAnswered: Boolean = true,
     /** Test seam: null in production, where [EnrollmentClients] asks the paired server. */
     sendForTest: (suspend (EnrollmentReport) -> EnrollmentCallResult)? = null,
 ): EnrollmentCallResult? {
@@ -95,9 +139,15 @@ internal suspend fun reportEnrollmentState(
     val report = enrollmentReportFor(probeEnrollment(vault), ack, removal != null) ?: return null
 
     // The pinned factory, as every client carrying the device credential uses; the default is unpinned.
-    val result = sendForTest?.invoke(report)
-        ?: EnrollmentClients(callFactory = pinnedPairingCallFactory(context))
-            .reportState(pairing.serverUrl, deviceId, deviceSecret, report)
+    val device = pairing.serverUrl to deviceId
+    lastReportAnswer.notBefore(device)?.let { return EnrollmentCallResult.RateLimited(it) }
+    if (!evenIfAnswered && lastReportAnswer.isRecent(device, report)) return null
+    val result = EnrollmentStateWorker.sendReport(context, report) {
+        sendForTest?.invoke(report)
+            ?: EnrollmentClients(callFactory = pinnedPairingCallFactory(context))
+                .reportState(pairing.serverUrl, deviceId, deviceSecret, report)
+    }
+    lastReportAnswer.remember(device, report, result)
     // Only the removal this was about: one marked meanwhile has its own run, which must find it.
     if (removal != null && teardownReportSpent(result)) vault.clearTeardownReport(removal)
     val newer = newerGeneration(report, result)
@@ -110,10 +160,17 @@ internal suspend fun reportEnrollmentState(
     return result
 }
 
-/** Whether the account's mail keys are newer than the ones here, for a message none of them opens. */
-internal suspend fun accountKeysChanged(context: Context): Boolean = withContext(Dispatchers.IO) {
+/** Whether the account's mail keys are newer than the ones here, for a message none of them opens.
+ *  Opening one message after another doesn't ask the server each time. */
+internal suspend fun accountKeysChanged(
+    context: Context,
+    sendForTest: (suspend (EnrollmentReport) -> EnrollmentCallResult)? = null,
+): Boolean = withContext(Dispatchers.IO) {
     val vault = EnrollmentVault(context)
-    vault.keysChanged() || run { reportEnrollmentState(context); vault.keysChanged() }
+    vault.keysChanged() || run {
+        reportEnrollmentState(context, evenIfAnswered = false, sendForTest)
+        vault.keysChanged()
+    }
 }
 
 /** Reports enrollment state durably; offline is expected, so it retries rather than drops. */
@@ -141,6 +198,23 @@ internal class EnrollmentStateWorker(
             OneTimeWorkRequestBuilder<EnrollmentStateWorker>()
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
+
+        /** [send]s [report]. A key stored while "not enrolled" was on its way makes that untrue, and the
+         *  server may have taken it after the setup's own report: then the state now is sent once more,
+         *  after this request. Also when this run was replaced, which does not call the request back. */
+        internal suspend fun sendReport(
+            context: Context,
+            report: EnrollmentReport,
+            send: suspend () -> EnrollmentCallResult,
+        ): EnrollmentCallResult = try {
+            send()
+        } finally {
+            if (report == EnrollmentReport.NotEnrolled) {
+                val vault = EnrollmentVault(context)
+                val now = enrollmentReportFor(probeEnrollment(vault), vault.keyringAck())
+                if (now != null && now != EnrollmentReport.NotEnrolled) enqueue(context)
+            }
+        }
 
         fun enqueue(context: Context) {
             WorkManager.getInstance(context.applicationContext)
