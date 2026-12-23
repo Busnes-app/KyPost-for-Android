@@ -38,7 +38,7 @@ private class FakeAppLockState(
     override fun setBiometricEnabled(enabled: Boolean) { biometricEnabled = enabled }
     override fun isCredentialPinGateEnabled() = credentialGateEnabled
     override fun setCredentialPinGateEnabled(enabled: Boolean) { credentialGateEnabled = enabled }
-    override fun setPin(pin: CharArray) { this.pin = pin }
+    override fun setPin(pin: CharArray): Boolean { this.pin = pin; return true }
     override fun verifyPin(pin: CharArray): Boolean {
         if (verifierUnavailable) throw PepperUnavailableException("test-alias")
         return this.pin.contentEquals(pin)

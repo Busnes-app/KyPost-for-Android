@@ -9,6 +9,7 @@ import android.util.Base64
 import org.kysecurity.mail.security.CredentialCipher
 import org.kysecurity.mail.security.openEncryptedPrefs
 import org.kysecurity.mail.security.CredentialKeys
+import org.kysecurity.mail.security.commitOrUndo
 import org.kysecurity.mail.security.WrappedSecret
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -248,26 +249,6 @@ class SecurePairingStore(context: Context) {
         _everPaired.value = true
     }
 
-    /** False when [editor] is not on disk. A commit that failed still changed the copy in memory, and
-     *  the next one would write it: [keys], all that [editor] touches, are put back as they were. */
-    private fun commitOrUndo(keys: List<String>, editor: SharedPreferences.Editor): Boolean {
-        val before = prefs.all
-        if (editor.commit()) return true
-        val undo = prefs.edit()
-        for (key in keys) {
-            when (val value = before[key]) {
-                is String -> undo.putString(key, value)
-                is Long -> undo.putLong(key, value)
-                is Int -> undo.putInt(key, value)
-                is Boolean -> undo.putBoolean(key, value)
-                is Set<*> -> undo.putStringSet(key, value.filterIsInstance<String>().toSet())
-                else -> undo.remove(key)
-            }
-        }
-        undo.commit()
-        return false
-    }
-
     /** Writes the pairing, applying [secret] to the stored `deviceSecret`.
      *  @throws PairingNotSavedException when it is not on disk; the previous one is still in place. */
     suspend fun savePairing(pairing: PairingData, secret: SecretWrite) {
@@ -303,7 +284,7 @@ class SecurePairingStore(context: Context) {
                 is SecretWrite.Plaintext ->
                     editor.clearWrappedSecret().putString(KEY_DEVICE_SECRET, secret.secret)
             }
-            if (!commitOrUndo(PAIRING_KEYS, editor)) throw PairingNotSavedException()
+            if (!prefs.commitOrUndo(PAIRING_KEYS, editor)) throw PairingNotSavedException()
             markEverPaired()
         }
         _pairing.value = readPairing(credentialKeys = null)
@@ -474,7 +455,7 @@ class SecurePairingStore(context: Context) {
         withContext(Dispatchers.IO + NonCancellable) {
             val editor = prefs.edit().putBoolean(KEY_LEAVING_KEEPS_CONTACTS, keepContacts)
             contactsOwner?.let { editor.putString(KEY_CONTACTS_OWNER_SUB, it.subscriberId).putString(KEY_CONTACTS_OWNER_SRV, it.serverUrl) }
-            commitOrUndo(listOf(KEY_LEAVING_KEEPS_CONTACTS, KEY_CONTACTS_OWNER_SUB, KEY_CONTACTS_OWNER_SRV), editor)
+            prefs.commitOrUndo(listOf(KEY_LEAVING_KEEPS_CONTACTS, KEY_CONTACTS_OWNER_SUB, KEY_CONTACTS_OWNER_SRV), editor)
         }
     }
 
@@ -531,7 +512,7 @@ class SecurePairingStore(context: Context) {
                     .putString(KEY_RECONNECT_SRV, leaving.serverUrl)
                 else -> Unit
             }
-            if (!commitOrUndo(CLEARED_KEYS, editor)) return@withContext false
+            if (!prefs.commitOrUndo(CLEARED_KEYS, editor)) return@withContext false
             if (rememberForReconnect) tlsPinTripwire.edit().clear().commit()
             true
         }
@@ -560,16 +541,19 @@ class SecurePairingStore(context: Context) {
      *  written in, a process death between them strands the secret under a key no surviving PIN
      *  derives. Staging removes the window instead of narrowing it: for the duration of the change
      *  BOTH wrappings are on disk, [resolveDeviceSecret] tries each, and so the secret is readable
-     *  whether the old or the new PIN ends up authoritative. */
-    suspend fun stagePendingSecret(secret: String, keys: CredentialKeys) {
+     *  whether the old or the new PIN ends up authoritative.
+     *
+     *  @return false when the copy is not on disk; the PIN must not change then. */
+    suspend fun stagePendingSecret(secret: String, keys: CredentialKeys): Boolean =
         withContext(Dispatchers.IO + NonCancellable) {
             val wrapped = CredentialCipher.wrap(secret, keys.current)
-            prefs.edit()
-                .putString(KEY_DEVICE_SECRET_PENDING_CIPHERTEXT, Base64.encodeToString(wrapped.ciphertext, Base64.NO_WRAP))
-                .putString(KEY_DEVICE_SECRET_PENDING_IV, Base64.encodeToString(wrapped.iv, Base64.NO_WRAP))
-                .commit()
+            prefs.commitOrUndo(
+                listOf(KEY_DEVICE_SECRET_PENDING_CIPHERTEXT, KEY_DEVICE_SECRET_PENDING_IV),
+                prefs.edit()
+                    .putString(KEY_DEVICE_SECRET_PENDING_CIPHERTEXT, Base64.encodeToString(wrapped.ciphertext, Base64.NO_WRAP))
+                    .putString(KEY_DEVICE_SECRET_PENDING_IV, Base64.encodeToString(wrapped.iv, Base64.NO_WRAP)),
+            )
         }
-    }
 
     /** Whether a staged wrapping is still on disk.
      *

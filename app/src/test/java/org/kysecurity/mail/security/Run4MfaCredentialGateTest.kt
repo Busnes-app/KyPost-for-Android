@@ -25,7 +25,7 @@ private class GateState(
     override fun setBiometricEnabled(enabled: Boolean) { biometricEnabled = enabled }
     override fun isCredentialPinGateEnabled() = credentialGateEnabled
     override fun setCredentialPinGateEnabled(enabled: Boolean) { credentialGateEnabled = enabled }
-    override fun setPin(pin: CharArray) { this.pin = pin }
+    override fun setPin(pin: CharArray): Boolean { this.pin = pin; return true }
     override fun verifyPin(pin: CharArray): Boolean = this.pin.contentEquals(pin)
     override fun hasPin() = pin != null
     override fun incrementFailedAttempts(): Int { failedAttempts++; return failedAttempts }

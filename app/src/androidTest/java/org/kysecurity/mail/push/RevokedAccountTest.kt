@@ -21,6 +21,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.whileNothingCanBeSaved
 import org.kysecurity.mail.ComposeActivity
 import org.kysecurity.mail.data.ContactEntity
 import org.kysecurity.mail.data.DataRuntime
@@ -80,24 +81,6 @@ class RevokedAccountTest {
         assertEquals(listOf("u"), contacts.allUids())
     }
 
-    private inline fun whileNothingCanBeSaved(body: () -> Unit) {
-        val file = java.io.File(context.dataDir, "shared_prefs/push_pairing_secure.xml")
-        val backup = java.io.File(file.path + ".bak")
-        // No commit can replace a directory with something in it.
-        val held = file.readBytes()
-        backup.writeText("")
-        file.delete()
-        file.mkdirs()
-        java.io.File(file, "held").writeText("x")
-        try {
-            body()
-        } finally {
-            file.deleteRecursively()
-            backup.delete()
-            file.writeBytes(held)
-        }
-    }
-
     /** Pairing and hosted sign-in both save through here. */
     @Test
     fun aPairingThatIsNotOnDiskLeavesTheAccountPausedAsItWas() = runBlocking {
@@ -106,7 +89,7 @@ class RevokedAccountTest {
             PushRepository.PairingCredentialState.NotGated,
             PushRepository.PairingCredentialState.Unavailable,
         )) {
-            whileNothingCanBeSaved {
+            whileNothingCanBeSaved(context, "push_pairing_secure") {
                 try {
                     graph.repository.saveConfirmedPairing(fresh, credentials, PhoneTime.now(context))
                     fail("a pairing that is not on disk was reported as saved")
@@ -221,7 +204,7 @@ class RevokedAccountTest {
     @Test
     fun anAccountThatCannotBeRemovedYetStaysPausedAndGoesLater() = runBlocking {
         ActivityScenario.launch(PausedActivity::class.java).use { screen ->
-            whileNothingCanBeSaved {
+            whileNothingCanBeSaved(context, "push_pairing_secure") {
                 graph.endRevokedAccount(pairing)
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
 

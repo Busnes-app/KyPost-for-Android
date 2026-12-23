@@ -57,7 +57,9 @@ interface AppLockState {
     fun setBiometricEnabled(enabled: Boolean)
     fun isCredentialPinGateEnabled(): Boolean
     fun setCredentialPinGateEnabled(enabled: Boolean)
-    fun setPin(pin: CharArray)
+
+    /** False when the new PIN is not on disk; the previous one still applies then. */
+    fun setPin(pin: CharArray): Boolean
     fun verifyPin(pin: CharArray): Boolean
     fun hasPin(): Boolean
     fun incrementFailedAttempts(): Int
@@ -181,13 +183,15 @@ class AppLockStore(context: Context) : AppLockState {
         prefs.edit().putBoolean(KEY_CREDENTIAL_PIN_GATE_ENABLED, enabled).commit()
     }
 
-    override fun setPin(pin: CharArray) {
+    override fun setPin(pin: CharArray): Boolean {
         val hash = PinHasher.hash(pin)
-        prefs.edit()
-            .putString(KEY_PIN_SALT, Base64.encodeToString(hash.salt, Base64.NO_WRAP))
-            .putString(KEY_PIN_HASH, Base64.encodeToString(hash.hash, Base64.NO_WRAP))
-            .putInt(KEY_PIN_HASH_VERSION, PinHasher.VERSION_PEPPERED)
-            .commit()
+        return prefs.commitOrUndo(
+            listOf(KEY_PIN_SALT, KEY_PIN_HASH, KEY_PIN_HASH_VERSION),
+            prefs.edit()
+                .putString(KEY_PIN_SALT, Base64.encodeToString(hash.salt, Base64.NO_WRAP))
+                .putString(KEY_PIN_HASH, Base64.encodeToString(hash.hash, Base64.NO_WRAP))
+                .putInt(KEY_PIN_HASH_VERSION, PinHasher.VERSION_PEPPERED),
+        )
     }
 
     override fun hasPin(): Boolean = prefs.contains(KEY_PIN_HASH)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- If the phone can't save a new PIN, the app now says so and the previous PIN keeps working.
 - Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected
   answer. They are deleted only when you unpair, or when two separate checks confirm the phone
   was removed from your account. When your sign-in expires or your organization is not

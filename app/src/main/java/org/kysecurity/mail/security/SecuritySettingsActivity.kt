@@ -799,14 +799,20 @@ class SecuritySettingsActivity : LockedActivity() {
         promptEnterAndConfirmPin(
             onConfirmed = { pin ->
                 lifecycleScope.launch {
-                    pin.usePin { entered ->
+                    val saved = pin.usePin { entered ->
                         // setPin runs PBKDF2 and two commit()-backed Keystore writes.
                         withContext(SecurityWork) {
-                            appLockStore.setPin(entered)
-                            appLockStore.enableLock()
+                            appLockStore.setPin(entered).also { if (it) appLockStore.enableLock() }
                         }
                     }
-                    renderLockState(lockEnabled = true)
+                    if (saved) {
+                        renderLockState(lockEnabled = true)
+                    } else {
+                        revertLockSwitch(false)
+                        Toast.makeText(
+                            this@SecuritySettingsActivity, R.string.security_pin_not_saved, Toast.LENGTH_LONG,
+                        ).show()
+                    }
                 }
             },
             onCancelled = { revertLockSwitch(false) },
@@ -826,13 +832,13 @@ class SecuritySettingsActivity : LockedActivity() {
                         onConfirmed = { newPin ->
                             lifecycleScope.launch {
                                 // changePin needs the OLD PIN, so `entered` is held across dialogs.
-                                val changed = entered.usePin { old ->
+                                val problem = entered.usePin { old ->
                                     newPin.usePin { fresh -> changePin(oldPin = old, newPin = fresh) }
                                 }
-                                if (!changed) {
+                                if (problem != null) {
                                     Toast.makeText(
                                         this@SecuritySettingsActivity,
-                                        R.string.security_change_pin_secret_unreadable,
+                                        problem,
                                         Toast.LENGTH_LONG,
                                     ).show()
                                 }
@@ -848,7 +854,8 @@ class SecuritySettingsActivity : LockedActivity() {
         }
     }
 
-    private suspend fun changePin(oldPin: CharArray, newPin: CharArray): Boolean = withContext(SecurityWork) {
+    /** What to tell the person when the PIN did not change, null when it did. */
+    private suspend fun changePin(oldPin: CharArray, newPin: CharArray): Int? = withContext(SecurityWork) {
         val appLockManager = SecurityRuntime.graph(this@SecuritySettingsActivity).appLockManager
         val securePairingStore = PushRuntime.graph(this@SecuritySettingsActivity).securePairingStore
         val gateEnabled = appLockStore.isCredentialPinGateEnabled()
@@ -858,7 +865,7 @@ class SecuritySettingsActivity : LockedActivity() {
             // deriveKeysOrNull, not deriveKeys: an unreadable Keystore pepper must abort the change,
             // not kill the coroutine mid-protocol. Nothing has been written yet, so the old PIN
             // stays authoritative and there is nothing to roll back.
-            val oldKeys = CredentialCipher.deriveKeysOrNull(oldPin, salt) ?: return@withContext false
+            val oldKeys = CredentialCipher.deriveKeysOrNull(oldPin, salt) ?: return@withContext R.string.security_change_pin_secret_unreadable
             securePairingStore.pairingSnapshot(oldKeys)
         } else {
             null
@@ -872,7 +879,7 @@ class SecuritySettingsActivity : LockedActivity() {
                 "SecuritySettings",
                 "Refusing to change the PIN: the wrapped device secret could not be read with the old PIN",
             )
-            return@withContext false
+            return@withContext R.string.security_change_pin_secret_unreadable
         }
 
         // PHASE 1 — stage the new wrapping while the OLD PIN is still authoritative. Nothing is
@@ -885,13 +892,16 @@ class SecuritySettingsActivity : LockedActivity() {
         if (gateEnabled && salt != null && secretToRewrap != null) {
             // Still ahead of the destructive write, so aborting here stages nothing and leaves the
             // old PIN the only one that opens anything.
-            val newKeys = CredentialCipher.deriveKeysOrNull(newPin, salt) ?: return@withContext false
-            securePairingStore.stagePendingSecret(secretToRewrap.deviceSecret!!, newKeys)
+            val newKeys = CredentialCipher.deriveKeysOrNull(newPin, salt) ?: return@withContext R.string.security_change_pin_secret_unreadable
+            if (!securePairingStore.stagePendingSecret(secretToRewrap.deviceSecret!!, newKeys)) {
+                return@withContext R.string.security_pin_not_saved
+            }
         }
 
         // PHASE 2 — swap the verifier. From here the new PIN is the only one that opens the app,
         // and the staged wrapping above is the copy it can read.
-        appLockStore.setPin(newPin)
+        // Not on disk, the old PIN is back after a restart: phase 3 would leave it no copy to read.
+        if (!appLockStore.setPin(newPin)) return@withContext R.string.security_pin_not_saved
         // The sealed blob still holds the old PIN's keys until this runs.
         appLockManager.resealForBiometric(newPin)
 
@@ -911,7 +921,7 @@ class SecuritySettingsActivity : LockedActivity() {
                 }
             }
         }
-        true
+        null
     }
 
     /** `deriveAndCacheCredentialKeys`, not `verifyPinThrottled`: [disableLock] needs the key. */

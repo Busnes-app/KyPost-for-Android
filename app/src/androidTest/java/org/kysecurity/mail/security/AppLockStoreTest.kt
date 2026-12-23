@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.whileNothingCanBeSaved
 
 @RunWith(AndroidJUnit4::class)
 class AppLockStoreTest {
@@ -23,6 +24,19 @@ class AppLockStoreTest {
         val store = AppLockStore(context)
         store.setPin("123456".toCharArray())
         assertTrue(store.verifyPin("123456".toCharArray()))
+    }
+
+    @Test
+    fun aPinThatIsNotOnDiskLeavesThePreviousOne() {
+        val store = AppLockStore(context)
+        assertTrue(store.setPin("482913".toCharArray()))
+
+        whileNothingCanBeSaved(context, "app_lock_secure") {
+            assertFalse(store.setPin("903471".toCharArray()))
+        }
+
+        assertTrue(store.verifyPin("482913".toCharArray()))
+        assertFalse(store.verifyPin("903471".toCharArray()))
     }
 
     @Test
