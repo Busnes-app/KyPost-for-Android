@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo in the top bar. The launcher foreground stands on its own only where it brings its
+     badge along; a brand whose foreground is a bare glyph overrides this with a tile behind it. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@mipmap/ic_launcher_foreground" />
+</layer-list>

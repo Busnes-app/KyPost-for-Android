@@ -10,6 +10,7 @@
   the app opens again as soon as the server answers. The phone's date and time settings play no
   part in this. Self-hosted accounts stay open however long their server is away. A
   refresh with missing data no longer clears the inbox, contacts or groups.
+- The Krotri Mail logo and the search arrow and icon are now visible on light themes.
 - Self-hosted KyPost now has a separate GitHub APK. It installs alongside Krotri Mail and requires its own pairing.
 - All builds now use ZXing for pairing and OpenPGP key scans. Play users will
   see a camera permission request after confirming the QR notice.
