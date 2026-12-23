@@ -40,7 +40,7 @@ class PausedActivity : LockedActivity() {
     override fun onCreateUnlocked(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_paused)
         setTitle(R.string.access_paused_title)
-        applyTopInsetWithHeader(this, findViewById(R.id.pausedRoot))
+        applyTopInsetWithHeader(findViewById(R.id.pausedRoot))
         retry = findViewById(R.id.btnPausedRetry)
         retry.setOnClickListener { check() }
         findViewById<Button>(R.id.btnPausedSignIn).setOnClickListener { HostedSignIn.begin(this) }

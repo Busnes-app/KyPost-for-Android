@@ -22,7 +22,7 @@ class PasswordPairingActivity : LockedActivity() {
     override fun onCreateUnlocked(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_password_pairing)
         setTitle(R.string.password_pairing_title)
-        applyTopInsetWithHeader(this, findViewById(R.id.passwordPairingRoot))
+        applyTopInsetWithHeader(findViewById(R.id.passwordPairingRoot))
         pairButton = findViewById(R.id.btnPasswordPair)
         pairButton.setOnClickListener { pair() }
         applyThemeToActivity(this)

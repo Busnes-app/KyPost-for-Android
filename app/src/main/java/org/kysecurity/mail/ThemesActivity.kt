@@ -35,7 +35,7 @@ class ThemesActivity : LockedActivity() {
         setTitle(R.string.themes_title)
 
         val root = findViewById<View>(R.id.themesRoot)
-        applyTopInsetWithHeader(this, root)
+        applyTopInsetWithHeader(root)
 
         listView = findViewById(R.id.themeList)
         listView.adapter = object : ArrayAdapter<String>(
