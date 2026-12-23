@@ -21,7 +21,7 @@ class UnifiedPushEndpointClearTest {
         repo.updateUnifiedPushRegistration("https://ntfy.example/up-topic", "p256dh", "auth")
         assertEquals("precondition", "https://ntfy.example/up-topic", repo.state.first().unifiedPushEndpoint)
 
-        repo.clearPairing()
+        repo.clearPairing(routesDealtWith = true)
 
         val state = repo.state.first()
         assertNull(state.unifiedPushEndpoint)
@@ -35,7 +35,7 @@ class UnifiedPushEndpointClearTest {
         val graph = PushRuntime.graph(context)
         val captured = org.kysecurity.mail.ProcessState.generation()
 
-        graph.repository.clearPairing()
+        graph.repository.clearPairing(routesDealtWith = true)
         graph.syncCoordinator.acceptUnifiedPushEndpoint("https://ntfy.example/late", "p256dh", "auth", captured)
 
         val state = graph.repository.state.first()

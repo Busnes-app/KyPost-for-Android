@@ -492,6 +492,25 @@ class PushSyncCoordinatorOrderingTest {
         }
     }
 
+    /** From before the new account is registered until its pairing is stored, and not a moment longer. */
+    @Test
+    fun noPushIsTakenWhileAnAccountIsReplaced() = runBlocking {
+        for ((incoming, answer) in listOf(replacement to 200, replacement to 500, existing to 200)) {
+            val store = FakePushStore(pairing = existing)
+            val seen = mutableListOf<Boolean>()
+            lateinit var coordinator: PushSyncCoordinator
+            store.onClearPairing = { seen += coordinator.replacing }
+            coordinator = coordinator(store, { req -> seen += coordinator.replacing; response(req, body("secret-new"), answer) })
+            assertEquals(false, coordinator.replacing)
+
+            coordinator.attemptPairing(incoming)
+
+            assertTrue("no request, so this proves nothing", seen.isNotEmpty())
+            assertEquals(setOf(incoming == replacement), seen.toSet())
+            assertEquals("a push never gets through again", false, coordinator.replacing)
+        }
+    }
+
     /** The purge ends the session, so an endpoint asked for before it would be dropped when it arrives. */
     @Test
     fun aReplacementOnUnifiedPushAsksForItsEndpointLast() = runBlocking {

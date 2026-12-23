@@ -25,7 +25,7 @@ class AccountPurgeDataStoreTest {
     fun unpair_dropsCachedMailSyncState(): Unit = runBlocking {
         context.mailSyncDataStore.edit { it[probe] = "stale" }
 
-        PushRuntime.graph(context).repository.clearPairing()
+        PushRuntime.graph(context).repository.clearPairing(routesDealtWith = true)
 
         assertEquals(emptyMap<Any, Any>(), context.mailSyncDataStore.data.first().asMap())
     }
@@ -34,7 +34,7 @@ class AccountPurgeDataStoreTest {
     fun unpair_dropsCachedContactsState(): Unit = runBlocking {
         context.contactsDataStore.edit { it[probe] = "stale" }
 
-        PushRuntime.graph(context).repository.clearPairing()
+        PushRuntime.graph(context).repository.clearPairing(routesDealtWith = true)
 
         assertEquals(emptyMap<Any, Any>(), context.contactsDataStore.data.first().asMap())
     }
@@ -47,7 +47,7 @@ class AccountPurgeDataStoreTest {
         file.writeBytes(ByteArray(64) { 0xFF.toByte() })
 
         try {
-            val residue = PushRuntime.graph(context).repository.clearPairing()
+            val residue = PushRuntime.graph(context).repository.clearPairing(routesDealtWith = true)
 
             assertEquals(emptyList<String>(), residue)
             assertFalse(file.exists())

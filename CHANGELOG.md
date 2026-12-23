@@ -110,6 +110,7 @@
   turned off, which the app tries at each start and before pairing. Switching accounts
   always gives the new account its own push registration, so a notification that was still on its way
   for the old one doesn't arrive. One that arrives while a pairing is being removed isn't kept either.
+  A notification that names another account than the paired one isn't shown.
 - An account paired right after the app erased itself, without restarting, is no longer lost at the
   next start. The pairing screen now starts over after such an erase.
 - Removing the account or its key while encrypted mail is being set up no longer ends with "set up"
