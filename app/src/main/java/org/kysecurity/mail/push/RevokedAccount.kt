@@ -1,7 +1,10 @@
 package org.kysecurity.mail.push
 
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,6 +16,7 @@ import org.kysecurity.mail.executeSync
 import org.kysecurity.mail.pairingAuthHeaders
 
 private const val MAX_ANSWER_BYTES = 4L * 1024
+private const val ASK_EVERY_MS = 15 * 60 * 1000L
 
 /** Only the server's own code counts. A 401 without it, or with any other, says nothing about the account. */
 internal fun saysDeviceRevoked(status: Int, body: String): Boolean = status == 401 && runCatching {
@@ -34,10 +38,34 @@ class RevokedAccount(
     /** For what [unpair] could not delete: the next account must not find it. */
     private val wipe: suspend () -> Unit,
     private val tellPerson: () -> Unit,
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
+    private val asking = Mutex()
+
+    /** The device ID and secret the server last accepted, and when. Guarded by [asking]. */
+    private var accepted: Pair<Pair<String?, String?>, Long>? = null
+
+    /**
+     * Asks by itself whether this phone was removed: with push on, no other request may go out for
+     * hours. Called at the start and on every return to the app; does nothing within 15 minutes of an
+     * answer that all is well. Without a clear answer nothing happens, and the next call asks again.
+     */
+    suspend fun ask() = asking.withLock {
+        val session = ProcessState.generation()
+        val pairing = currentPairing() ?: return@withLock
+        val credential = pairing.deviceId to pairing.deviceSecret
+        if (accepted?.let { (who, at) -> who == credential && elapsedMs() - at in 0 until ASK_EVERY_MS } == true) return@withLock
+        accepted = null
+        when (answerOf(ENDPOINTS.last(), pairing)) {
+            Answer.ACCEPTED -> accepted = credential to elapsedMs()
+            Answer.REMOVED -> eraseIfRevoked(pairing, session)
+            Answer.OTHER -> Unit
+        }
+    }
+
     /** True once the account of [pairing] is gone. [session] is [ProcessState.generation] from before the first answer. */
     suspend fun eraseIfRevoked(pairing: PairingData, session: Long): Boolean {
-        if (!ENDPOINTS.all { isRefusedBy(it, pairing) }) return false
+        if (!ENDPOINTS.all { answerOf(it, pairing) == Answer.REMOVED }) return false
         // Leaving the screen, or the unpair ending the worker that asked, must not stop it halfway.
         return withContext(NonCancellable) {
             held {
@@ -54,16 +82,23 @@ class RevokedAccount(
         }
     }
 
-    private suspend fun isRefusedBy(path: String, pairing: PairingData): Boolean {
-        val url = pairingEndpoint(pairing.serverUrl, path) ?: return false
+    private enum class Answer { ACCEPTED, REMOVED, OTHER }
+
+    private suspend fun answerOf(path: String, pairing: PairingData): Answer {
+        val url = pairingEndpoint(pairing.serverUrl, path) ?: return Answer.OTHER
         val request = Request.Builder().url(url).get()
-            .pairingAuthHeaders(pairing.deviceId ?: return false, pairing.deviceSecret ?: return false)
+            .pairingAuthHeaders(pairing.deviceId ?: return Answer.OTHER, pairing.deviceSecret ?: return Answer.OTHER)
             .build()
         return withContext(Dispatchers.IO) {
             callFactory.executeSync(request) { response ->
-                response.request.url == url && saysDeviceRevoked(response.code, response.peekBody(MAX_ANSWER_BYTES).string())
+                when {
+                    response.request.url != url -> Answer.OTHER
+                    response.isSuccessful -> Answer.ACCEPTED
+                    saysDeviceRevoked(response.code, response.peekBody(MAX_ANSWER_BYTES).string()) -> Answer.REMOVED
+                    else -> Answer.OTHER
+                }
             }
-        }.getOrDefault(false)
+        }.getOrDefault(Answer.OTHER)
     }
 
     internal companion object {

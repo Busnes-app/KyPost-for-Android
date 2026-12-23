@@ -33,6 +33,7 @@ class RevokedAccountTest {
     private var current: PairingData? = pairing
     private var outcome = UnpairOutcome(DeregisterResult.Success, emptyList())
     private var unpairing: suspend () -> Unit = {}
+    private var now = 0L
 
     private fun calls(bootstrap: Pair<Int, String>?, version: Pair<Int, String>?) = FakeCallFactory { request ->
         val answer = when (request.url.encodedPath) {
@@ -50,6 +51,7 @@ class RevokedAccountTest {
         unpair = { unpairing(); done += "unpair"; outcome },
         wipe = { done += "wipe" },
         tellPerson = { done += "tell" },
+        elapsedMs = { now },
     )
 
     private fun erases(calls: okhttp3.Call.Factory): Boolean = runBlocking {
@@ -138,6 +140,47 @@ class RevokedAccountTest {
         goOn.complete(Unit)
         job.cancelAndJoin()
         assertEquals(listOf("held", "unpair", "tell"), done)
+    }
+
+    @Test
+    fun theAppAsksByItselfButRarelyWhileAllIsWell() = runBlocking {
+        var bootstrap: Pair<Int, String>? = revoked
+        var version: Pair<Int, String>? = null
+        var asks = 0
+        val account = account(
+            FakeCallFactory { request ->
+                asks++
+                val answer = (if (request.url.encodedPath == "/api/client/version") version else bootstrap) ?: throw IOException("no network")
+                response(request, answer.second, answer.first)
+            },
+        )
+        for (unclear in listOf(null, 401 to "", 403 to revoked.second, 503 to "")) {
+            version = unclear
+            asks = 0
+            account.ask()
+            assertEquals("$unclear: asked again at once", 1, asks)
+        }
+        version = 200 to "{}"
+        account.ask()
+        version = revoked
+        asks = 0
+        now += 15 * 60_000 - 1
+        account.ask()
+        assertEquals(0, asks)
+        // Another sign-in was never accepted.
+        current = pairing.copy(deviceSecret = "secret-2")
+        bootstrap = 200 to "{}"
+        account.ask()
+        assertTrue(asks > 0)
+        assertEquals("one endpoint alone deletes nothing", emptyList<String>(), done)
+
+        bootstrap = revoked
+        account.ask()
+        assertEquals(listOf("held", "unpair", "tell"), done)
+        current = null
+        asks = 0
+        account.ask()
+        assertEquals(0, asks)
     }
 
     /** The pull only starts the question, and only on the server's own code. */
