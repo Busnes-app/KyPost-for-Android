@@ -70,10 +70,11 @@ jobs:
           disable-animations: true
           # One `sh -c` per line, as in ci.yml: no multi-line constructs, no state between lines.
           script: |
-            adb wait-for-device
-            adb shell pm list packages > /tmp/pkgs.txt || true
+            # With a time limit, as in ci.yml: a frozen emulator never answers.
+            . scripts/ci-adb.sh; ADB_LIMIT=120 adb wait-for-device
+            . scripts/ci-adb.sh; adb shell pm list packages > /tmp/pkgs.txt || true
             echo "com.google.android.gms packages: $(grep -c com.google.android.gms /tmp/pkgs.txt)"
             if [ "$FLAVOR" != krotriPlay ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "Non-Play smoke ($FLAVOR) has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
-            adb shell input keyevent 224
-            adb shell wm dismiss-keyguard
+            . scripts/ci-adb.sh; adb shell input keyevent 224
+            . scripts/ci-adb.sh; adb shell wm dismiss-keyguard
             sh scripts/release-smoke.sh "$RUNNER_TEMP/smoke.apk" "$PACKAGE"
