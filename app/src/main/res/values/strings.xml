@@ -769,6 +769,9 @@
     <string name="security_wipe_blocked_open_settings">App info</string>
     <string name="security_verifier_unavailable">This device\'s secure key store has changed, so your PIN can no longer be checked. This attempt was not counted. Reinstall the app to set it up again.</string>
     <string name="security_pin_not_saved">This phone could not save the new PIN, so nothing was changed. Free some space and try again.</string>
+    <string name="security_pin_maybe_saved">This phone could not save the new PIN. Your old PIN should still work. If it stops working, try the new one. Free some space before you change the PIN again.</string>
+    <string name="security_lock_not_saved">This phone could not save the app lock, so it is off. Free some space and try again. If the app still asks for a PIN later, use the one you just chose.</string>
+    <string name="security_setting_not_saved">This phone could not save the change, so the setting is as it was. Free some space and try again.</string>
     <string name="security_change_pin_secret_unreadable">Your PIN was not changed. The paired credential could not be read with your current PIN, and changing it would make this device unable to reach the server. Unpair and pair again to fix this.</string>
     <string name="security_hostile_location_confirm_enable_title">Turn on Hostile Location Protection?</string>
     <string name="security_hostile_location_confirm_enable_body">This erases every message cached on this device, contact changes not yet synced, and the keys you verified in person. It removes the contacts this app added to your phone and restarts the app. Mail is kept in memory only from now on.</string>

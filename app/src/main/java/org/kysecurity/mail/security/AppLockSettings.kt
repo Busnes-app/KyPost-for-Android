@@ -13,11 +13,14 @@ class AppLockSettings(context: Context) {
 
     fun graceMillis(): Long = prefs.getLong(KEY_GRACE_MILLIS, DEFAULT_GRACE_MILLIS)
 
-    fun setGraceMillis(millis: Long) {
+    /** False when it is not on disk; the previous window stays then. */
+    fun setGraceMillis(millis: Long): Boolean =
         // commit(), like every other security-relevant write in this package: a process death
         // before an async flush would silently leave the previous window in force.
-        prefs.edit().putLong(KEY_GRACE_MILLIS, millis.coerceIn(0L, MAX_GRACE_MILLIS)).commit()
-    }
+        prefs.commitOrUndo(
+            listOf(KEY_GRACE_MILLIS),
+            prefs.edit().putLong(KEY_GRACE_MILLIS, millis.coerceIn(0L, MAX_GRACE_MILLIS)),
+        )
 
     companion object {
         const val DEFAULT_GRACE_MILLIS = 30_000L

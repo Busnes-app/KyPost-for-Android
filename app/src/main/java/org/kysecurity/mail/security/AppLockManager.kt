@@ -196,11 +196,10 @@ class AppLockManager(
     }
 
     /** Under [pinGate], so a PIN unlock already running cannot seal again after the switch-off.
-     *  Returns what could not be removed. */
-    suspend fun disableBiometric(): List<String> = withContext(Dispatchers.Default) {
+     *  False when the setting is not on disk: the next PIN unlock would seal again. */
+    suspend fun disableBiometric(): Boolean = withContext(Dispatchers.Default) {
         pinGate.withLock {
-            state.setBiometricEnabled(false)
-            sealer.destroy()
+            state.setBiometricEnabled(false).also { sealer.destroy() }
         }
     }
 

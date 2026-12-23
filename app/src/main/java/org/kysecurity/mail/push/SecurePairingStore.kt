@@ -9,6 +9,8 @@ import android.util.Base64
 import org.kysecurity.mail.security.CredentialCipher
 import org.kysecurity.mail.security.openEncryptedPrefs
 import org.kysecurity.mail.security.CredentialKeys
+import org.kysecurity.mail.security.applyInTurn
+import org.kysecurity.mail.security.commitInTurn
 import org.kysecurity.mail.security.commitOrUndo
 import org.kysecurity.mail.security.WrappedSecret
 import kotlinx.coroutines.Dispatchers
@@ -229,8 +231,8 @@ class SecurePairingStore(context: Context) {
         // What the clocks say can be worked out again, and a screen asks for it while opening. What
         // the server said cannot.
         if (access.pause == null || access.pause == PauseReason.OUTAGE) {
-            editor.apply()
-        } else if (!editor.commit()) {
+            editor.applyInTurn()
+        } else if (!editor.commitInTurn()) {
             android.util.Log.e("SecurePairingStore", "Could not save the pause; the next recheck tries again")
         }
         _access.value = access
@@ -339,7 +341,7 @@ class SecurePairingStore(context: Context) {
         } else {
             editor.putString(KEY_CONTACTS_OWNER_SUB, owner.subscriberId).putString(KEY_CONTACTS_OWNER_SRV, owner.serverUrl)
         }
-        editor.commit()
+        editor.commitInTurn()
     }
 
     /** Unwraps `deviceSecret`; null if wrapped and [credentialKeys] is wrong. Never throws. */
@@ -406,7 +408,7 @@ class SecurePairingStore(context: Context) {
                 .putLong(KEY_TLS_PIN_STATEMENT_AT, pin.statementIssuedAt)
                 // Every write from here on is leaf-only; this is what retires the legacy set.
                 .putBoolean(KEY_TLS_PINS_ARE_LEAVES, true)
-                .commit()
+                .commitInTurn()
         }
         // Last, and before the suspend returns: a cached pin must never outlive its own durability.
         cachedTlsPin = pin
