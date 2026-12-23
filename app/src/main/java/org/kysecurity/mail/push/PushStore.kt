@@ -49,7 +49,7 @@ interface PushStore {
     suspend fun storeUnifiedPushEndpoint(endpoint: String?, p256dh: String?, auth: String?, generation: Long): Boolean
     suspend fun updateSyncState(lastSyncAtEpochMs: Long?, syncError: String?)
     /** A push arrived over the transport; resets the heartbeat's quiet clock. */
-    suspend fun markPushReceived(nowEpochMs: Long)
+    suspend fun markPushReceived(nowEpochMs: Long, generation: Long? = null)
 
     suspend fun pullCursor(subscriberId: String): Long
     suspend fun advancePullCursor(subscriberId: String, cursor: Long)

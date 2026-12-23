@@ -410,8 +410,11 @@ class PushRepository(
      *  the start, before any screen. Until it is done the old pairing is not readable. */
     suspend fun finishLeaving() {
         val keepContacts = securePairingStore.unfinishedLeaving() ?: return
-        // It may have stopped before this too, and the old account's pushes would reach the next one.
-        val residue = leave(keepContacts, tearDownPushTransport())
+        // It may have stopped before the routes were cut, and the old account's pushes would reach the next
+        // one. Cutting them needs the network and the first screen waits for this, so they are only written
+        // down here. KyPostApp cuts them right after.
+        val routes = setOf(UNIFIED_PUSH_TRANSPORT) + if (usesChannelTransport()) setOf(CHANNEL_TRANSPORT) else emptySet()
+        val residue = leave(keepContacts, routes)
         PullScheduler.cancelPeriodic(context)
         // What is left is written down already, as an owed wipe or as this same unfinished unpair.
         if (residue.isNotEmpty()) android.util.Log.e(TAG, "Unpair still unfinished: $residue")
@@ -427,22 +430,27 @@ class PushRepository(
      *  Call it through [PushSyncCoordinator.cutOwedTransports], which keeps registrations out. */
     suspend fun cutOwedTransports(): Boolean {
         val owed = org.kysecurity.mail.security.SecurityWipe.transportsOwed(context)
-        return owed.isEmpty() || tearDownPushTransport(owed).isEmpty()
+        if (owed.isEmpty()) return true
+        // Where only a queued push is left, the phone may never reach Firebase again (Play services switched
+        // off), and what still comes by that route is dropped: no reason to refuse an account.
+        return tearDownPushTransport(owed.mapTo(mutableSetOf()) { it.removeSuffix(ONLY_QUEUED) }).none { it in owed }
     }
 
-    /** For an account that is being replaced and whose server could not be told: the new one must not go on
-     *  with the same transport. False when a route is neither cut nor written down as owed. */
-    suspend fun cutReplacedTransport(): Boolean {
+    /** For an account that is being replaced: the new one must not go on with the same transport. Also when
+     *  the old server was told ([serverTold]), because a push that was already queued names no account.
+     *  False when a route is neither cut nor written down as owed. */
+    suspend fun cutReplacedTransport(serverTold: Boolean): Boolean {
         val before = state.first()
         val owed = mutableSetOf<String>()
         if (before.transport != PushTransport.FCM && before.unifiedPushEndpoint != null) {
-            runCatching { UnifiedPushRegistrar.renew(context) }.onFailure {
-                android.util.Log.e(TAG, "Could not renew the UnifiedPush endpoint", it)
+            runCatching { UnifiedPushRegistrar.unregister(context, keepDistributor = true) }.onFailure {
+                android.util.Log.e(TAG, "Could not drop the UnifiedPush endpoint", it)
                 owed += UNIFIED_PUSH_TRANSPORT
             }
         }
         if (usesChannelTransport() && !ChannelTeardown.run(context, TEARDOWN_TIMEOUT_MS)) owed += CHANNEL_TRANSPORT
-        return owed.isEmpty() || org.kysecurity.mail.security.SecurityWipe.oweTransports(context, owed)
+        return owed.isEmpty() ||
+            org.kysecurity.mail.security.SecurityWipe.oweTransports(context, if (serverTold) onlyQueued(owed) else owed)
     }
 
     /** Whether the server may deliver through this build's own transport: not when it confirmed UnifiedPush.
@@ -450,10 +458,10 @@ class PushRepository(
     suspend fun usesChannelTransport(): Boolean =
         runCatching { state.first().transport }.getOrNull() != PushTransport.UNIFIED_PUSH
 
-    /** Whether a push that just arrived can be the current account's. Without one, or while an old account
-     *  can still be delivered, it names senders and subjects of an account that is gone. */
-    fun acceptsPushes(): Boolean = isPairedNow() && securePairingStore.unfinishedLeaving() == null &&
-        org.kysecurity.mail.security.SecurityWipe.transportsOwed(context).isEmpty()
+    /** Whether a push that just arrived by [route] can be the current account's. Without one, or while an old
+     *  account can still be delivered that way, it names senders and subjects of an account that is gone. */
+    fun acceptsPushes(route: String): Boolean = isPairedNow() && securePairingStore.unfinishedLeaving() == null &&
+        org.kysecurity.mail.security.SecurityWipe.transportsOwed(context).none { it.removeSuffix(ONLY_QUEUED) == route }
 
     /** Nothing may be destroyed before this. A wipe goes on without it: it has its own mark. */
     private suspend fun leavingRecorded(keepContacts: Boolean): Boolean {
@@ -532,7 +540,7 @@ class PushRepository(
             DeregisterResult.Error("Device is not paired")
         }
         val stillDelivering = tearDownPushTransport()
-        val residue = leave(keepContacts, if (networkResult is DeregisterResult.Success) emptySet() else stillDelivering)
+        val residue = leave(keepContacts, if (networkResult is DeregisterResult.Success) onlyQueued(stillDelivering) else stillDelivering)
         PullScheduler.cancelPeriodic(context)
         return UnpairOutcome(networkResult, residue)
     }
@@ -631,8 +639,11 @@ class PushRepository(
         }
     }
 
-    override suspend fun markPushReceived(nowEpochMs: Long) {
-        editPlain { prefs -> prefs[KEY_LAST_PUSH_AT] = nowEpochMs }
+    override suspend fun markPushReceived(nowEpochMs: Long, generation: Long?) {
+        editPlain { prefs ->
+            // Inside the write, as in [appendPayload].
+            if (generation == null || org.kysecurity.mail.ProcessState.isCurrent(generation)) prefs[KEY_LAST_PUSH_AT] = nowEpochMs
+        }
     }
 
     override suspend fun appendPayload(payload: PushPayload, generation: Long?): Boolean {
