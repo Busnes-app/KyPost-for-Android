@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.ComposeDraftCache
@@ -36,6 +37,13 @@ class UnpairEveryStepTest {
     private val old = ReconnectExpectation("sub", "https://127.0.0.1:1")
 
     private class Stopped : Error()
+
+    /** The app's own start finishes an unfinished unpair too. When this class is the first in the process it
+     *  could take the mark a test has just set. */
+    @Before
+    fun theAppHasStarted() {
+        runBlocking { SecurityWipe.startupVerdict.await() }
+    }
 
     private enum class Trouble { STOP, ONE_FAILED_WRITE, NO_WRITES_FROM_HERE }
 
