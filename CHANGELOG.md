@@ -115,6 +115,8 @@
 - Setting up encrypted mail right after its keys were removed, or after the screen lock was changed, no
   longer ends with the server refusing encrypted mail from this device. Setup begins only when the
   server has answered the report about the older keys.
+- After "Remove from this device" the server is told right away that this device has no mail keys. Before,
+  it heard so only at the next setup.
 - A draft for webmail is no longer saved to another account when the account changes meanwhile.
 - Bringing kept contacts into another account no longer stalls on an unusable PGP
   key when the relay supports `omitUnusableKey`. The relay imports that contact

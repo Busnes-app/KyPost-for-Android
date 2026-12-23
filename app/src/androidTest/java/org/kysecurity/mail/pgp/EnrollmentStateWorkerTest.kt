@@ -94,6 +94,16 @@ class EnrollmentStateWorkerTest {
     private suspend fun workerRun(server: Server) =
         EnrollmentStateWorker.reportNow(context, 0, account = { pairing }) { _, report -> server.take(report) }
 
+    /** "Remove from this device" deletes the record and the key that sealed it. */
+    @Test
+    fun aRemovalIsReported() = paired { server, _ ->
+        enroll(ack)
+        assertTrue(EnrollmentTeardown.destroy(context).isEmpty())
+        assertEquals(ListenableWorker.Result.success(), workerRun(server))
+        assertEquals(listOf<EnrollmentReport>(EnrollmentReport.NotEnrolled), server.heard)
+        assertFalse(EnrollmentVault(context).teardownReportPending())
+    }
+
     /** The removal's report is still on its way when encrypted mail is set up again. */
     @Test
     fun aSetupWaitsForTheRemovalReportAndEndsEnrolled() = paired { server, transport ->
@@ -133,12 +143,16 @@ class EnrollmentStateWorkerTest {
                 server.take(report)
             }
         }
-        withContext(Dispatchers.IO) { sending.await() }
-        run.cancel()
-        val begun = async(Dispatchers.IO) { transport.beginSetup() }
-        delay(300)
-        assertFalse(begun.isCompleted)
-        answered.countDown()
+        val begun = try {
+            withContext(Dispatchers.IO) { sending.await() }
+            run.cancel()
+            async(Dispatchers.IO) { transport.beginSetup() }.also {
+                delay(300)
+                assertFalse(it.isCompleted)
+            }
+        } finally {
+            answered.countDown() // or a failure above would hang here
+        }
         assertEquals(EnrollmentCallResult.Ok, begun.await())
         transport.endSetup()
     }
