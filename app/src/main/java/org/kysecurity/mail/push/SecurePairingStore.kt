@@ -49,7 +49,6 @@ private const val KEY_CONTACTS_OWNER_SRV = "contacts_owner_srv"
 private const val KEY_ACCESS_CONFIRMED_WALL = "access_confirmed_wall"
 private const val KEY_ACCESS_CONFIRMED_ELAPSED = "access_confirmed_elapsed"
 private const val KEY_ACCESS_CONFIRMED_BOOT = "access_confirmed_boot"
-private const val KEY_ACCESS_SEEN_WALL = "access_seen_wall"
 private const val KEY_ACCESS_PAUSE = "access_pause"
 
 /** Legacy: a single leaf pin. Read-only now — [readTlsPin] carries it forward, nothing writes it. */
@@ -176,7 +175,6 @@ class SecurePairingStore(context: Context) {
             } else {
                 null
             },
-            seenWallMs = prefs.getLong(KEY_ACCESS_SEEN_WALL, 0L),
             pause = PauseReason.entries.firstOrNull { it.name == prefs.getString(KEY_ACCESS_PAUSE, null) },
         )
         _everPaired.value = pairingHistory.getBoolean(KEY_EVER_PAIRED, false)
@@ -194,7 +192,6 @@ class SecurePairingStore(context: Context) {
             editor.putLong(KEY_ACCESS_CONFIRMED_WALL, it.wallMs)
                 .putLong(KEY_ACCESS_CONFIRMED_ELAPSED, it.elapsedMs)
                 .putInt(KEY_ACCESS_CONFIRMED_BOOT, it.boot)
-                .putLong(KEY_ACCESS_SEEN_WALL, access.seenWallMs)
         }
         access.pause?.let { editor.putString(KEY_ACCESS_PAUSE, it.name) }
         // What the clocks say can be worked out again, and a screen asks for it while opening. What
@@ -211,7 +208,6 @@ class SecurePairingStore(context: Context) {
         remove(KEY_ACCESS_CONFIRMED_WALL)
             .remove(KEY_ACCESS_CONFIRMED_ELAPSED)
             .remove(KEY_ACCESS_CONFIRMED_BOOT)
-            .remove(KEY_ACCESS_SEEN_WALL)
             .remove(KEY_ACCESS_PAUSE)
 
     private fun markEverPaired() {

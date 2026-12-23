@@ -269,11 +269,12 @@ class PushSyncCoordinator(
         result: NativeRegistrationResult.Success,
         credentialState: PushRepository.PairingCredentialState,
     ) {
+        // First, or a screen could take the new pairing for an unconfirmed one.
+        repository.accessConfirmed()
         repository.savePairing(
             pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
             credentialState,
         )
-        repository.accessConfirmed()
         persistDelivery(pairing, result)
         repository.updateTransport(result.transport)
         repository.updateSyncState(lastSyncAtEpochMs = result.syncedAtEpochMs, syncError = null)

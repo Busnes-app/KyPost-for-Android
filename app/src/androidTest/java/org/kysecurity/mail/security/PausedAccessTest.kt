@@ -50,6 +50,7 @@ class PausedAccessTest {
 
     /** No secret, so nothing is asked of the real server. */
     private fun pairedWithTheHostedServer() = runBlocking {
+        store.saveAccess(AccessState(PhoneTime.now(context)))
         store.savePairing(
             PairingData(
                 subscriberId = "sub-1",
@@ -107,7 +108,7 @@ class PausedAccessTest {
             waitFor { subjectShown() }
             store.saveAccess(AccessState(pause = PauseReason.SIGN_IN))
             waitFor { !subjectShown() }
-            store.saveAccess(AccessState())
+            store.saveAccess(AccessState(PhoneTime.now(context)))
             waitFor { subjectShown() }
         }
     }

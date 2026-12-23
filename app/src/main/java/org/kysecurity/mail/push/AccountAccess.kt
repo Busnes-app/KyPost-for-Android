@@ -26,7 +26,8 @@ import org.kysecurity.mail.pairingAuthHeaders
 
 /** Why access is paused. None of these deletes anything. */
 enum class PauseReason {
-    /** The hosted server has not confirmed this device for [AccountAccess.OUTAGE_LIMIT_MS]. */
+    /** The hosted server has not confirmed this device since the phone started, or for
+     *  [AccountAccess.OUTAGE_LIMIT_MS]. */
     OUTAGE,
 
     /** The server says this device's sign-in has expired. */
@@ -39,21 +40,12 @@ enum class PauseReason {
     REVOKED,
 }
 
-/** [confirmed] is when the server last confirmed this device, or when the count began. [seenWallMs]
- *  is the latest wall clock seen: after a restart, an earlier one was set back. */
-data class AccessState(val confirmed: PhoneTime? = null, val seenWallMs: Long = 0L, val pause: PauseReason? = null) {
-    constructor(confirmedNow: PhoneTime) : this(confirmedNow, confirmedNow.wallMs)
-
-    /** Until the phone restarts, setting its clock changes nothing. After that only the wall clock
-     *  is left. Without a boot count on either side nothing can be said: false. */
-    internal fun confirmedWithin(limitMs: Long, now: PhoneTime): Boolean {
-        val then = confirmed ?: return false
-        return when {
-            now.boot == then.boot -> now.elapsedMs - then.elapsedMs in 0 until limitMs
-            now.boot < 0 || then.boot < 0 -> false
-            else -> now.wallMs >= seenWallMs && now.wallMs - then.wallMs in 0 until limitMs
-        }
-    }
+/** [confirmed] is when the server last confirmed this device; null when that isn't known. */
+data class AccessState(val confirmed: PhoneTime? = null, val pause: PauseReason? = null) {
+    /** Counted on the clock nobody can set, which starts again with the phone: after a restart
+     *  nothing is confirmed until the server is asked. The wall clock never decides. */
+    internal fun confirmedWithin(limitMs: Long, now: PhoneTime): Boolean =
+        confirmed != null && now.boot == confirmed.boot && now.elapsedMs - confirmed.elapsedMs in 0 until limitMs
 }
 
 /** What one answer says about this device's access. */
@@ -79,8 +71,8 @@ private class AccessPausedException : IOException("Access to this account is pau
  *  requests; it keeps everything. Data is deleted from here in exactly one case: two different
  *  endpoints, both asked afresh, answer that the device was revoked.
  *
- *  A hosted account also needs the server's confirmation once in [OUTAGE_LIMIT_MS]. That is
- *  counted on the phone's own clocks whenever [isPaused] is read, so it needs no request to fail. */
+ *  A hosted account also needs the server's confirmation after each start of the phone, and once
+ *  in [OUTAGE_LIMIT_MS]. That is counted on the phone's own clocks whenever [isPaused] is read, so it needs no request to fail. */
 class AccountAccess internal constructor(
     val state: StateFlow<AccessState>,
     private val save: (AccessState) -> Unit,
@@ -109,20 +101,13 @@ class AccountAccess internal constructor(
      *  confirmation, so ask this and not [state] before showing anything. */
     val isPaused: Boolean
         get() {
-            if (state.value.pause != null) return true
-            if (!hosted()) return false
-            val now = clock()
             synchronized(writes) {
                 val current = state.value
                 if (current.pause != null) return true
-                val next = when {
-                    current.confirmed == null -> AccessState(now)
-                    !current.confirmedWithin(OUTAGE_LIMIT_MS, now) -> current.copy(pause = PauseReason.OUTAGE)
-                    now.wallMs - current.seenWallMs >= CONFIRM_EVERY_MS -> current.copy(seenWallMs = now.wallMs)
-                    else -> return false
-                }
-                save(next)
-                if (next.pause == null) return false
+                // Asked after the state is read: an unpair clears the pairing first, so a cleared
+                // state is never taken for an unconfirmed account.
+                if (!hosted() || current.confirmedWithin(OUTAGE_LIMIT_MS, clock())) return false
+                save(current.copy(pause = PauseReason.OUTAGE))
             }
             onPaused()
             recheckAsync()
@@ -247,7 +232,7 @@ class AccountAccess internal constructor(
     companion object {
         const val OUTAGE_LIMIT_MS = 24 * 60 * 60 * 1000L
 
-        /** How often a hosted account is confirmed, and its clock written, while in use. */
+        /** How often a hosted account is confirmed while in use. */
         internal const val CONFIRM_EVERY_MS = 5 * 60 * 1000L
 
         /** The same for a phone that lies unused: often enough that it opens unlocked. */

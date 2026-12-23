@@ -11,8 +11,8 @@ data class PhoneTime(
     val wallMs: Long,
     /** Since the phone started, asleep or not; nobody can set it. */
     val elapsedMs: Long,
-    /** Counts the phone's starts. Below zero when the phone doesn't say: a number of this process
-     *  only, so [elapsedMs] still counts until the app stops and nothing does after that. */
+    /** Which start of the phone [elapsedMs] counts from. Below zero when the phone doesn't say: a
+     *  number of this process only, so [elapsedMs] counts until the app stops. */
     val boot: Int,
 ) {
     companion object {

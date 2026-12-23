@@ -50,7 +50,7 @@ class SecurePairingStoreTest {
     /** A restart must not lift a pause, and a reconnect must not be a way around one. */
     @Test
     fun aPauseOutlivesARestartAndAReconnectButNotTheData() = runBlocking {
-        val paused = AccessState(PhoneTime(5_000L, 400L, 3), seenWallMs = 6_000L, pause = PauseReason.OUTAGE)
+        val paused = AccessState(PhoneTime(5_000L, 400L, 3), pause = PauseReason.OUTAGE)
         val store = SecurePairingStore(context)
         store.savePairing(pairing, gateEnabled = false)
         store.saveAccess(paused)

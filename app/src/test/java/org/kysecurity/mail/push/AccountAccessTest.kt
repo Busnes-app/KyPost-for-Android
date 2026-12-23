@@ -40,9 +40,9 @@ class AccountAccessTest {
         deviceSecret = "secret-1",
         pairedAtEpochMs = 0L,
     )
-    private val state = MutableStateFlow(AccessState())
-    private val rechecks = Job()
     private var now = PhoneTime(wallMs = 1_000_000_000L, elapsedMs = 1_000_000L, boot = 7)
+    private val state = MutableStateFlow(AccessState(now))
+    private val rechecks = Job()
     private var hosted = true
     private val ended = Collections.synchronizedList(mutableListOf<String?>())
     private var hidden = 0
@@ -79,11 +79,6 @@ class AccountAccessTest {
 
     private fun pass(ms: Long) {
         now = now.copy(wallMs = now.wallMs + ms, elapsedMs = now.elapsedMs + ms)
-    }
-
-    /** The phone was off for [ms] and its wall clock now says so, or whatever was set instead. */
-    private fun restart(ms: Long) {
-        now = PhoneTime(now.wallMs + ms, elapsedMs = 1_000L, boot = now.boot + 1)
     }
 
     private fun call(path: String = "/api/inbox", device: String = "device-1") {
@@ -159,43 +154,55 @@ class AccountAccessTest {
     }
 
     @Test
-    fun anAccountFromAnEarlierVersionStartsItsDayNow() {
+    fun anAccountFromAnEarlierVersionOpensAfterOneCheck() {
+        state.value = AccessState()
+        assertTrue(access.isPaused)
+        assertEquals(AccessState(pause = PauseReason.OUTAGE), state.value)
+        assertEquals(emptyList<String?>(), ended)
+
+        answer(null, pulled, settings)
+        runBlocking { access.recheck() }
         assertFalse(access.isPaused)
         assertEquals(AccessState(now), state.value)
-        pass(AccountAccess.OUTAGE_LIMIT_MS)
+    }
+
+    @Test
+    fun settingTheClockNeitherLengthensNorShortensTheDay() {
+        val start = now
+        val days = 5 * AccountAccess.OUTAGE_LIMIT_MS
+        for (wall in listOf(start.wallMs + days, start.wallMs - days)) {
+            state.value = AccessState(start)
+            now = start.copy(wallMs = wall, elapsedMs = start.elapsedMs + AccountAccess.OUTAGE_LIMIT_MS - 1)
+            assertFalse(access.isPaused)
+        }
+        // Set back by a day, the wall clock says no time has passed.
+        now = start.copy(elapsedMs = start.elapsedMs + AccountAccess.OUTAGE_LIMIT_MS)
         assertTrue(access.isPaused)
     }
 
     @Test
-    fun settingTheClockBuysNoTime() {
-        // Within one start of the phone the wall clock says nothing.
-        state.value = AccessState(now)
-        now = now.copy(wallMs = now.wallMs - 5_000)
-        assertFalse(access.isPaused)
-        pass(AccountAccess.OUTAGE_LIMIT_MS)
-        now = now.copy(wallMs = state.value.confirmed!!.wallMs + 1)
-        assertTrue("set back, a day later", access.isPaused)
+    fun aRestartedPhoneOpensOnlyOnceTheServerConfirms() {
+        val start = now
+        // A minute later by either clock: only the count of starts tells. Without one, the number
+        // of another process is no match either.
+        for ((then, boot) in listOf(7 to 8, -5 to -6)) {
+            hidden = 0
+            state.value = AccessState(start.copy(boot = then))
+            answer(null)
+            now = start.copy(wallMs = start.wallMs + 60_000, elapsedMs = start.elapsedMs + 60_000, boot = boot)
+            assertTrue(access.isPaused)
+            assertEquals(PauseReason.OUTAGE, state.value.pause)
+            assertEquals("what is posted or open is hidden", 1, hidden)
 
-        // After a restart it is all there is, so it may not go back.
-        state.value = AccessState(now)
-        pass(10 * 60 * 60 * 1000L)
-        assertFalse(access.isPaused)
-        val before = now
-        restart(60_000)
-        assertFalse("an ordinary restart", access.isPaused)
-        now = before
-        restart(-60_000)
-        assertTrue("set back during a restart", access.isPaused)
-
-        state.value = AccessState(before)
-        now = before
-        restart(AccountAccess.OUTAGE_LIMIT_MS)
-        assertTrue("off for a day", access.isPaused)
-
-        // Without a count of the starts, a restart can't be told from anything else.
-        state.value = AccessState(before.copy(boot = -5))
-        now = before.copy(boot = -6)
-        assertTrue(access.isPaused)
+            answer(null, pulled, settings)
+            runBlocking { access.recheck() }
+            assertFalse(access.isPaused)
+            assertEquals(AccessState(now), state.value)
+            answer(null)
+            pass(AccountAccess.OUTAGE_LIMIT_MS - 1)
+            assertFalse("until the next restart it opens offline", access.isPaused)
+        }
+        assertEquals(emptyList<String?>(), ended)
     }
 
     @Test

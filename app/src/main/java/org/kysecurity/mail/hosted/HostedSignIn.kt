@@ -156,8 +156,9 @@ class HostedCallbackActivity : LockedActivity() {
                         db.groupDao().getAll().isEmpty())
                 }
                 repo.saveTlsPin(requireNotNull(transport.observed))
-                repo.savePairing(pair, credentials)
+                // First, or a screen could take the new pairing for an unconfirmed one.
                 repo.accessConfirmed()
+                repo.savePairing(pair, credentials)
                 repo.setContactsOwner(owner)
                 db.withTransaction {
                     check(ProcessState.isCurrent(flow.session) && !isLocked())

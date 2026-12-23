@@ -933,7 +933,7 @@
     <string name="book_later">Decide later</string>
     <string name="book_pending">Saved on this phone. Refresh Contacts to sync.</string>
     <string name="access_paused_title">Access paused</string>
-    <string name="access_paused_outage">Connect to the internet to open your mail. This phone hasn\'t reached the server for 24 hours. Nothing was deleted, and your mail comes back by itself.</string>
+    <string name="access_paused_outage">Connect to the internet to open your mail. The server has to confirm this phone after a restart, and at least once every 24 hours. Nothing was deleted, and your mail comes back by itself.</string>
     <string name="access_paused_org_inactive">Your organization isn\'t active right now, so mail and contacts are hidden on this phone. Nothing was deleted. They come back when your organization is active again.</string>
     <string name="access_paused_sign_in">Your sign-in has expired, so mail and contacts are hidden on this phone. Nothing was deleted. Sign in again to see them.</string>
     <string name="access_paused_revoked">The server says this phone was removed from your account. Mail and contacts are hidden while this is checked. If a second check agrees, they are erased from this phone.</string>
