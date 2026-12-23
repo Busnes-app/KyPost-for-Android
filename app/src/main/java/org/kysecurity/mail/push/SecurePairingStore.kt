@@ -45,6 +45,10 @@ private const val KEY_RECONNECT_SRV = "reconnect_expect_srv"
 private const val KEY_CONTACTS_OWNER_SUB = "contacts_owner_sub"
 private const val KEY_CONTACTS_OWNER_SRV = "contacts_owner_srv"
 
+/** An unpair began and this pairing is not to be used again; the value says whether contacts stay.
+ *  In the file the pairing is in, so the two can only be written, or fail, together. */
+private const val KEY_LEAVING_KEEPS_CONTACTS = "pair_leaving_keeps_contacts"
+
 /** Legacy: a single leaf pin. Read-only now — [readTlsPin] carries it forward, nothing writes it. */
 private const val KEY_TLS_PIN = "pair_tls_spki_pin"
 private const val KEY_TLS_PINS = "pair_tls_spki_pins"
@@ -366,16 +370,33 @@ class SecurePairingStore(context: Context) {
         )
     }
 
-    /** Drops pairing proof and the TOFU pin.
+    /** Writes down that this pairing is being left, before anything of it is destroyed: from here on
+     *  the file no longer yields it, and the next start finishes ([unfinishedLeaving]). False, with
+     *  nothing changed, when that is not on disk. */
+    suspend fun markLeaving(keepContacts: Boolean): Boolean = pinWrites.withLock {
+        withContext(Dispatchers.IO + NonCancellable) {
+            if (!hasStoredPairing()) return@withContext true
+            val saved = prefs.edit().putBoolean(KEY_LEAVING_KEEPS_CONTACTS, keepContacts).commit()
+            // A commit that failed still changed the copy in memory.
+            if (!saved) prefs.edit().remove(KEY_LEAVING_KEEPS_CONTACTS).commit()
+            saved
+        }
+    }
+
+    /** Whether an unfinished [markLeaving] keeps the contacts; null when none is unfinished. */
+    fun unfinishedLeaving(): Boolean? =
+        if (prefs.contains(KEY_LEAVING_KEEPS_CONTACTS)) prefs.getBoolean(KEY_LEAVING_KEEPS_CONTACTS, true) else null
+
+    /** Drops pairing proof and the TOFU pin. False when they are still on disk; nothing is forgotten then.
      *
      *  [rememberForReconnect] additionally records which account the KEPT account-scoped data
      *  belongs to — see [PushRepository.resetPairingCredential] and [isAccountReplacement]. It is
      *  written in the same commit as the removal it describes: a marker written afterwards can be
      *  lost to process death, and then the next pairing inherits this account's mail in silence.
      *  A second reconnect finds no pairing to name and must leave the first marker standing. */
-    suspend fun clearPairing(rememberForReconnect: Boolean = false): Unit = pinWrites.withLock {
+    suspend fun clearPairing(rememberForReconnect: Boolean = false): Boolean = pinWrites.withLock {
         val leaving = _pairing.value
-        withContext(Dispatchers.IO + NonCancellable) {
+        val gone = withContext(Dispatchers.IO + NonCancellable) {
             val editor = prefs.edit()
                 .remove(KEY_SUBSCRIBER_ID)
                 .remove(KEY_DEVICE_SECRET)
@@ -391,6 +412,7 @@ class SecurePairingStore(context: Context) {
                 .remove(KEY_RELAY_IDENTITY_KEY)
                 .remove(KEY_TLS_PIN_STATEMENT_AT)
                 .remove(KEY_TLS_PINS_ARE_LEAVES)
+                .remove(KEY_LEAVING_KEEPS_CONTACTS)
             when {
                 !rememberForReconnect -> editor.remove(KEY_RECONNECT_SUB).remove(KEY_RECONNECT_SRV)
                 leaving != null -> editor
@@ -398,13 +420,17 @@ class SecurePairingStore(context: Context) {
                     .putString(KEY_RECONNECT_SRV, leaving.serverUrl)
                 else -> Unit
             }
-            editor.commit()
+            if (!editor.commit()) return@withContext false
             // Deliberate unpair or reconnect: there genuinely is no pin any more, so the marker goes
             // too and the next pairing gets a clean TOFU window rather than being refused as "lost".
             tlsPinTripwire.edit().clear().commit()
+            true
         }
-        _pairing.value = null
-        cachedTlsPin = null
+        if (gone) {
+            _pairing.value = null
+            cachedTlsPin = null
+        }
+        gone
     }
 
     private fun SharedPreferences.Editor.clearWrappedSecret(): SharedPreferences.Editor =
@@ -444,6 +470,7 @@ class SecurePairingStore(context: Context) {
     internal fun hasPendingSecret(): Boolean = prefs.contains(KEY_DEVICE_SECRET_PENDING_CIPHERTEXT)
 
     private fun readPairing(credentialKeys: CredentialKeys?): PairingData? {
+        if (unfinishedLeaving() != null) return null
         val subId = prefs.getString(KEY_SUBSCRIBER_ID, null).orEmpty()
         val serverUrl = prefs.getString(KEY_SERVER_URL, null).orEmpty()
         val registrationUrl = prefs.getString(KEY_REGISTRATION_URL, null).orEmpty()

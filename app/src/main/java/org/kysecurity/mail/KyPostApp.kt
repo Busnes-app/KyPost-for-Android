@@ -39,6 +39,11 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
             val verdict = runCatching { SecurityWipe.enforceTripwire(this@KyPostApp) }
                 .onFailure { android.util.Log.e("KyPostApp", "Startup tripwire check failed", it) }
                 .getOrElse { WipeResult.Incomplete(listOf("startupTripwireCheck")) }
+            // Before any screen opens. A wipe above has already removed all of it.
+            if (verdict == null) {
+                runCatching { PushRuntime.graph(this@KyPostApp).repository.finishLeaving() }
+                    .onFailure { android.util.Log.e("KyPostApp", "Could not finish an unpair", it) }
+            }
             SecurityWipe.startupVerdict.complete(verdict)
             if (verdict != null) return@launch
 

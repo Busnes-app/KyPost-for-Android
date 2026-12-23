@@ -56,7 +56,8 @@ class PushGraph(context: Context) {
             org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext)
         },
         // Refuse a new pairing while an interrupted wipe is owed its resume, or that resume erases it.
-        wipeOwed = { org.kysecurity.mail.security.SecurityWipe.wipeInterrupted(appContext) },
+        // The same for an unpair that is not finished: what it left would be the new account's.
+        wipeOwed = { repository.eraseUnfinished() },
         deregisterReplaced = { previous ->
             val result = deregisterClient.deregister(previous)
             if (result !is DeregisterResult.Success) {

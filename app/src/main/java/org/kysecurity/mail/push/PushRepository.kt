@@ -372,7 +372,10 @@ class PushRepository(
      *  and activated a DIFFERENT account over this one's mail, contacts, PGP vault and pending
      *  contact changes — none of which carries a subscriber column. */
     suspend fun resetPairingCredential() {
-        securePairingStore.clearPairing(rememberForReconnect = true)
+        if (!securePairingStore.clearPairing(rememberForReconnect = true)) {
+            android.util.Log.e(TAG, "Could not drop the pairing for a reconnect; it stays")
+            return
+        }
         editPlain { prefs ->
             prefs.remove(KEY_SYNC_ERROR)
             prefs.remove(KEY_LAST_SYNC_AT)
@@ -406,18 +409,37 @@ class PushRepository(
         }
     }
 
+    /** An unpair that a stop or a failed write left unfinished; [org.kysecurity.mail.KyPostApp] runs it at
+     *  the start, before any screen. Until it is done the old pairing is not readable. */
+    suspend fun finishLeaving() {
+        val keepContacts = securePairingStore.unfinishedLeaving() ?: return
+        val residue = clearPairing(keepContacts)
+        // What is left is written down already, as an owed wipe or as this same unfinished unpair.
+        if (residue.isNotEmpty()) android.util.Log.e(TAG, "Unpair still unfinished: $residue")
+    }
+
+    /** A wipe is owed or [finishLeaving] is not through: no account may be paired over what is left. */
+    fun eraseUnfinished(): Boolean = securePairingStore.unfinishedLeaving() != null ||
+        org.kysecurity.mail.security.SecurityWipe.wipeInterrupted(context)
+
+    /** Nothing may be destroyed before this. A wipe goes on without it: it has its own mark. */
+    private suspend fun leavingRecorded(keepContacts: Boolean): Boolean =
+        securePairingStore.markLeaving(keepContacts) || org.kysecurity.mail.security.SecurityWipe.wipeInterrupted(context)
+
     private suspend fun clearPairingHeld(keepContacts: Boolean): List<String> {
+        if (!leavingRecorded(keepContacts)) return listOf("pairing")
         val residue = purgeAccountScopedData(keepContacts)
         // Before the pairing goes, which is the last sign of whose data was left: from here on no
         // account can be paired until a wipe has finished, whatever the caller does with the result
-        // and even if the process dies first. If that can't be written down, the pairing stays: then
-        // another account still counts as a replacement, and what is left is purged first.
+        // and even if the process dies first. If that can't be written down, the unpair stays
+        // unfinished: no account is paired before the next start has tried again.
         if (residue.isNotEmpty() && !org.kysecurity.mail.security.SecurityWipe.markOwed(context)) {
             android.util.Log.e(TAG, "Could not record the owed wipe; the pairing stays")
             return residue + "wipeMarker"
         }
         purgeStepObserverForTest?.invoke("pairing")
-        securePairingStore.clearPairing()
+        // Still on disk: the mark is too, so the next start finishes this.
+        val unfinished = if (securePairingStore.clearPairing()) emptyList() else listOf("pairing")
         purgeStepObserverForTest?.invoke("pairingGone")
         inMemoryHistory.value = emptyList()
         editPlain { prefs ->
@@ -431,7 +453,7 @@ class PushRepository(
             prefs.remove(KEY_TRANSPORT)
         }
         editSecure { _, editor -> SECURE_PUSH_KEYS.forEach { editor.remove(it) } }
-        return residue
+        return residue + unfinished
     }
 
     /** Best-effort deregister then unconditional clear; SecurityWipe passes a pre-captured pairing.
@@ -446,6 +468,8 @@ class PushRepository(
         pairing: PairingData? = pairingForAuthenticatedCall(),
         keepContacts: Boolean = false,
     ): UnpairOutcome {
+        // Before the server is told: if this phone can't save anything, all of it stays usable.
+        if (!leavingRecorded(keepContacts)) return UnpairOutcome.NotStarted
         val networkResult = if (pairing != null) {
             deregisterClient.deregister(pairing)
         } else {

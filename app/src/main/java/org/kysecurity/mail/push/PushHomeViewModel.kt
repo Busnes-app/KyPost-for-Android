@@ -199,6 +199,12 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
                 val result = graph.syncCoordinator.withRegistrationsHeld {
                     graph.repository.unpairDevice(graph.deregisterClient, keepContacts = keepContacts)
                 }
+                if (result === UnpairOutcome.NotStarted) {
+                    localMessage.value = "Nothing was removed: this phone could not save anything. " +
+                        "Free some storage, then remove the pairing again."
+                    isWorking.value = false
+                    return@withContext
+                }
                 localMessage.value = when (val network = result.deregister) {
                     is DeregisterResult.Success -> "Device unpaired"
                     is DeregisterResult.Error -> "Unpaired locally (server update failed: ${network.message})"

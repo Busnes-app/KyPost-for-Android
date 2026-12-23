@@ -99,7 +99,9 @@
   meanwhile.
 - If data is left on this device when its pairing is removed, for example an encryption key that
   cannot be deleted, that is now always remembered: the app finishes erasing at the next start, and
-  no account can be paired before that. If it cannot be remembered either, the pairing stays.
+  no account can be paired before that. If the app cannot save that a pairing is being removed,
+  nothing is removed and it says so; once saved, a removal that is cut short is finished at the
+  next start.
 - Removing the account or its key while encrypted mail is being set up no longer ends with "set up"
   on the screen or on the server. If the app locks after the key was saved, setup now finishes.
 - A draft for webmail is no longer saved to another account when the account changes meanwhile.

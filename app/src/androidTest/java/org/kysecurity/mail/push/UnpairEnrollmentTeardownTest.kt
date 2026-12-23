@@ -3,7 +3,9 @@ package org.kysecurity.mail.push
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.kysecurity.mail.pgp.AndroidEnrollmentTransport
+import org.kysecurity.mail.pgp.EnrollmentCallResult
 import org.kysecurity.mail.pgp.EnrollmentKeyStore
+import org.kysecurity.mail.pgp.EnrollmentReport
 import org.kysecurity.mail.pgp.EnrollmentTeardown
 import org.kysecurity.mail.pgp.EnrollmentTurn
 import org.kysecurity.mail.pgp.EnrollmentVault
@@ -74,6 +76,10 @@ class UnpairEnrollmentTeardownTest {
 
     private class Stopped : Error()
 
+    private companion object {
+        const val PAIRING_FILE = "push_pairing_secure"
+    }
+
     /** Runs an unpair that ends the moment the pairing is gone, with an enrollment storing behind the purge. */
     private suspend fun unpairStoppedOnceThePairingIsGone() {
         val repo = PushRuntime.graph(context).repository
@@ -130,6 +136,161 @@ class UnpairEnrollmentTeardownTest {
             stuck.deleteRecursively()
             context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE)
                 .edit().clear().commit()
+            repo.clearPairing()
+        }
+    }
+
+    /** Runs [body] while [name] can't be saved: its file is a directory with something in it, which no commit
+     *  can replace. What the file held is back afterwards, also in memory, as after a restart. */
+    private suspend fun whileUnsaveable(name: String, body: suspend () -> Unit) {
+        val file = java.io.File(context.dataDir, "shared_prefs/$name.xml")
+        val backup = java.io.File(file.path + ".bak")
+        val held = file.readBytes()
+        backup.writeText("")
+        file.delete()
+        file.mkdirs()
+        java.io.File(file, "held").writeText("x")
+        try {
+            body()
+        } finally {
+            file.deleteRecursively()
+            backup.delete()
+            file.writeBytes(held)
+            restart(name)
+        }
+    }
+
+    /** Memory forgets what never reached the disk. */
+    @Suppress("DEPRECATION")
+    private fun restart(name: String) {
+        java.io.File(context.dataDir, "shared_prefs/$name.xml").setLastModified(System.currentTimeMillis() - 60_000)
+        context.getSharedPreferences(name, android.content.Context.MODE_MULTI_PROCESS).all
+    }
+
+    private fun enroll(): EnrollmentVault = EnrollmentVault(context).also {
+        EnrollmentKeyStore.newKeyPair()
+        assertTrue(it.ensureKey() && it.store(ByteArray(12), ByteArray(48)))
+    }
+
+    /** The unpair can't even be written down: then nothing of the account may go. */
+    @Test
+    fun anUnpairThatCannotBeSavedDestroysNothing(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val vault = enroll()
+        try {
+            whileUnsaveable(PAIRING_FILE) {
+                assertEquals(listOf("pairing"), repo.clearPairing())
+                assertTrue("the unpair went on", repo.unpairDevice(PushRuntime.graph(context).deregisterClient) === UnpairOutcome.NotStarted)
+                assertTrue("the key is gone", vault.hasBlob())
+                assertEquals("the pairing can't be used any more", "sub", repo.pairingForAuthenticatedCall()?.subscriberId)
+            }
+            assertEquals("sub", SecurePairingStore(context).pairing.value?.subscriberId)
+        } finally {
+            repo.clearPairing()
+        }
+    }
+
+    /** The key is gone and the pairing can't be removed: it must not come back without the key. */
+    @Test
+    fun aPairingThatStaysOnDiskIsNotUsedAgainAndGoesAtTheNextStart(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val vault = enroll()
+        val file = java.io.File(context.dataDir, "shared_prefs/$PAIRING_FILE.xml")
+        val backup = java.io.File(file.path + ".bak")
+        var held = ByteArray(0)
+        repo.purgeStepObserverForTest = { name ->
+            if (name == "pairing") {
+                held = file.readBytes()
+                backup.writeText("")
+                file.delete(); file.mkdirs()
+                java.io.File(file, "held").writeText("x")
+            }
+        }
+        try {
+            assertEquals(listOf("pairing"), repo.clearPairing(keepContacts = true))
+        } finally {
+            repo.purgeStepObserverForTest = null
+            file.deleteRecursively()
+            backup.delete()
+            file.writeBytes(held)
+            restart(PAIRING_FILE)
+        }
+
+        try {
+            val store = SecurePairingStore(context)
+            assertTrue("the pairing is not on disk, so this proves nothing", store.hasStoredPairing())
+            assertNull("the old pairing came back without its key", store.pairing.value)
+            assertNull(store.pairingSnapshot(null))
+            assertEquals("the contacts' answer is lost", true, store.unfinishedLeaving())
+            val refused = PushRuntime.graph(context).syncCoordinator.attemptPairing(pairing.copy(subscriberId = "other"))
+            assertTrue((refused as NativeRegistrationResult.Error).wipeOwed)
+
+            repo.finishLeaving()
+            restart(PAIRING_FILE)
+            assertFalse("the next start did not remove it", store.hasStoredPairing())
+            assertNull(store.unfinishedLeaving())
+            assertFalse(vault.hasBlob())
+            assertFalse("a full wipe is owed", SecurityWipe.wipeInterrupted(context))
+        } finally {
+            repo.clearPairing()
+        }
+    }
+
+    /** The same start after a stop between the key and the pairing. */
+    @Test
+    fun aStopBeforeThePairingIsGoneIsFinishedAtTheNextStart(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        enroll()
+        repo.purgeStepObserverForTest = { name -> if (name == "pairing") throw Stopped() }
+        try {
+            repo.clearPairing(keepContacts = true)
+            org.junit.Assert.fail("the unpair was not stopped")
+        } catch (_: Stopped) {
+        } finally {
+            repo.purgeStepObserverForTest = null
+        }
+        restart(PAIRING_FILE)
+        assertTrue(SecurePairingStore(context).hasStoredPairing())
+        assertNull("the old pairing came back without its key", SecurePairingStore(context).pairing.value)
+
+        repo.finishLeaving()
+        assertFalse(SecurePairingStore(context).hasStoredPairing())
+        // The next pairing is an ordinary one.
+        repo.savePairing(pairing)
+        assertEquals("sub", SecurePairingStore(context).pairing.value?.subscriberId)
+        repo.clearPairing()
+    }
+
+    /** Not saved, nobody would send it after a restart: it is sent at once, to the account it belongs to. */
+    @Test
+    fun aRemovalThatCannotBeMarkedIsReportedAtOnce(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val sent = mutableListOf<Pair<String, EnrollmentReport>>()
+        val transport = AndroidEnrollmentTransport(context) { to, report ->
+            sent += to.subscriberId to report
+            EnrollmentCallResult.Ok
+        }
+        try {
+            val turn = EnrollmentTurn()
+            transport.reportRemoval(turn)
+            assertEquals("marked, so the worker sends it", 0, sent.size)
+            // As the worker leaves it: a mark that is on disk already needs no write, so none could fail.
+            assertTrue(EnrollmentVault(context).clearTeardownReport())
+
+            whileUnsaveable(EnrollmentVault.ACK_PREFS_FILE) {
+                assertFalse("the mark can be saved, so this proves nothing", EnrollmentVault(context).markTeardownReport())
+                transport.reportRemoval(turn)
+                assertEquals(listOf("sub" to EnrollmentReport.NotEnrolled), sent)
+            }
+
+            repo.clearPairing()
+            whileUnsaveable(EnrollmentVault.ACK_PREFS_FILE) { transport.reportRemoval(turn) }
+            assertEquals("sent for an account that was left", 1, sent.size)
+        } finally {
             repo.clearPairing()
         }
     }

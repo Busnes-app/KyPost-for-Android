@@ -50,8 +50,8 @@ internal class EnrollmentTurn private constructor(
         private const val NEVER = -1L
 
         /** Every way to leave an account runs inside this, until its pairing is gone. It opens again
-         *  whatever happens in [leave]. In memory only: a restart finds either the old pairing, whose key
-         *  is then its own, or none, and without one no enrollment starts. */
+         *  whatever happens in [leave]. In memory only: a restart finds the old pairing only if
+         *  nothing of it was destroyed yet, and otherwise none, and without one no enrollment starts. */
         suspend fun <T> whileLeaving(leave: suspend () -> T): T {
             synchronized(LOCK) { leaving++; erasures++ }
             try {
