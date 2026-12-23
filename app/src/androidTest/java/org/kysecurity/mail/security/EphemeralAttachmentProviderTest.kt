@@ -54,6 +54,30 @@ class EphemeralAttachmentProviderTest {
         assertArrayEquals(expected, readBytes)
     }
 
+    /** An attachment handed to a viewer, or finished loading, just as the account was paused. */
+    @Test
+    fun aPauseDropsWaitingAttachmentsAndOpensNone() {
+        val graph = org.kysecurity.mail.push.PushRuntime.graph(context)
+        val before = graph.securePairingStore.access.value
+        val waiting = "waiting".toByteArray()
+        val dropped = requireNotNull(EphemeralAttachmentBytes.register(waiting, "text/plain", "a.txt"))
+        try {
+            graph.securePairingStore.saveAccess(before.copy(pause = org.kysecurity.mail.push.PauseReason.SIGN_IN))
+            assertTrue(runCatching { context.contentResolver.openInputStream(dropped)?.close() }.exceptionOrNull() is java.io.IOException)
+            // What the start of the process does with a saved pause.
+            org.kysecurity.mail.push.PushGraph(context)
+            assertNull(context.contentResolver.getType(dropped))
+            assertArrayEquals(ByteArray(waiting.size), waiting)
+
+            val late = requireNotNull(EphemeralAttachmentBytes.register("late".toByteArray(), "text/plain", "b.txt"))
+            assertTrue(runCatching { context.contentResolver.openInputStream(late)?.close() }.exceptionOrNull() is java.io.IOException)
+            graph.securePairingStore.saveAccess(before.copy(pause = null))
+            assertArrayEquals("late".toByteArray(), context.contentResolver.openInputStream(late)?.use { it.readBytes() })
+        } finally {
+            graph.securePairingStore.saveAccess(before)
+        }
+    }
+
     @Test
     fun register_thenRead_roundTripsBytesAndMimeType() {
         val bytes = "hello attachment".toByteArray()

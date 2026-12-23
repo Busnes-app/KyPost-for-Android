@@ -1,7 +1,6 @@
 package org.kysecurity.mail.push
 
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -97,12 +96,18 @@ class AccountAccess internal constructor(
     /** Refusals so far, also those during a pause. Guarded by [writes]. */
     private var refusals = 0
 
-    /** A recheck waits for the running one to finish. One is enough: it asks afresh. */
-    private val waiting = AtomicBoolean()
+    /** A recheck waits for the running one to finish. One is enough: it asks afresh. Changed
+     *  together with [askedAtMs], under [writes]. */
+    private var waiting = false
 
     /** When [recheck] last asked, on [PhoneTime.elapsedMs]. */
     @Volatile
     private var askedAtMs: Long? = null
+
+    init {
+        // Mail posted just before the process ended may still be on the lock screen.
+        if (state.value.pause != null) onPaused()
+    }
 
     /** Whether nothing of the account may be shown now. Reading it is what ends an overdue
      *  confirmation, so ask this and not [state] before showing anything. */
@@ -178,18 +183,20 @@ class AccountAccess internal constructor(
 
     /** For a push during a pause: the server is likely back, but many can come at once. */
     fun recheckOnPush() {
-        if (!askedLately()) recheckAsync()
+        startRecheck { !askedLately() }
     }
 
     /** One recheck runs and at most one waits, however often this is called. */
-    fun recheckAsync() {
-        if (!waiting.compareAndSet(false, true)) return
+    fun recheckAsync() = startRecheck { true }
+
+    private fun startRecheck(wanted: () -> Boolean) {
+        synchronized(writes) {
+            if (waiting || !wanted()) return
+            waiting = true
+        }
         scope.launch {
             try {
-                rechecks.withLock {
-                    waiting.set(false)
-                    recheckLocked(CONFIRM_EVERY_MS)
-                }
+                rechecks.withLock { recheckLocked(CONFIRM_EVERY_MS, waited = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -202,19 +209,45 @@ class AccountAccess internal constructor(
      *  then confirms, pauses, or ends a revoked account. */
     suspend fun recheck(confirmAfterMs: Long = CONFIRM_EVERY_MS): Unit = rechecks.withLock { recheckLocked(confirmAfterMs) }
 
-    private suspend fun recheckLocked(confirmAfterMs: Long) {
-        val refusalsBefore = synchronized(writes) { refusals }
-        if (!isPaused && !confirmationDue(confirmAfterMs)) return
-        val asked = credentials()?.takeIf { it.hasCredential() } ?: return
-        val askedAt = clock()
-        askedAtMs = askedAt.elapsedMs
+    /** [waited]: this is the one that was [waiting]. The next may wait only once this one's time is
+     *  noted, or every push that comes in at this moment would ask again. */
+    private suspend fun recheckLocked(confirmAfterMs: Long, waited: Boolean = false) {
+        var asked: PairingData? = null
+        var askedAt = clock()
+        var refusalsBefore = 0
+        var missed = false
+        try {
+            val due = isPaused || confirmationDue(confirmAfterMs)
+            if (due) asked = credentials()?.takeIf { it.hasCredential() }
+            missed = !due
+        } finally {
+            synchronized(writes) {
+                if (waited) waiting = false
+                refusalsBefore = refusals
+                askedAt = clock()
+                if (asked != null) askedAtMs = askedAt.elapsedMs
+                // A refusal that came in just now found this one waiting and asked for no other.
+                missed = missed && state.value.pause != null
+            }
+        }
+        if (missed) recheckAsync()
+        if (asked == null) return
         val answers = PROBES.map { probe(asked, it) }
         // The device was paired again, or locked, while the answers were on their way.
         val now = credentials() ?: return
         if (now.deviceId != asked.deviceId || now.deviceSecret != asked.deviceSecret) return
         val pause = state.value.pause
         when {
-            answers.all { it == ServerAnswer.REVOKED } -> endAccount(asked)
+            answers.all { it == ServerAnswer.REVOKED } -> {
+                // Closed and hidden before anything is deleted, and still so if the deletion is cut
+                // short. Hidden again: another thread may have saved a pause and not hidden anything yet.
+                synchronized(writes) { save(state.value.copy(pause = PauseReason.REVOKED)) }
+                onPaused()
+                endAccount(asked)
+                // The device was paired again after all: that credential has its own answer coming.
+                val left = credentials()
+                if (left != null && (left.deviceId != asked.deviceId || left.deviceSecret != asked.deviceSecret)) recheckAsync()
+            }
             ServerAnswer.REVOKED in answers -> keepPaused(PauseReason.REVOKED)
             ServerAnswer.EXPIRED in answers -> keepPaused(PauseReason.SIGN_IN)
             ServerAnswer.ORG_INACTIVE in answers -> keepPaused(PauseReason.ORG_INACTIVE)

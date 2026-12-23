@@ -191,7 +191,9 @@ class EphemeralAttachmentProvider : ContentProvider() {
         val token = tokenFrom(uri)
         // acquire, not take: the token survives so a probe-then-reopen viewer still works, but the
         // read is COUNTED, so the bytes have a known last reader to be zeroed after.
-        val attachment = EphemeralAttachmentBytes.acquire(token)
+        val access = org.kysecurity.mail.push.PushRuntime.graph(requireNotNull(context)).access
+        val open = !access.isPaused
+        val attachment = access.withPause { pause -> if (open && pause == null) EphemeralAttachmentBytes.acquire(token) else null }
             ?: throw IOException("Attachment expired or unknown: $uri")
         val pipe = ParcelFileDescriptor.createReliablePipe()
         val readSide = pipe[0]

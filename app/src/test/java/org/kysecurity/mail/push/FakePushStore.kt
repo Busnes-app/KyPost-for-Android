@@ -47,6 +47,7 @@ internal class FakePushStore(
     override fun reconnectExpectation(): ReconnectExpectation? = reconnectMarker
 
     override suspend fun savePairing(pairing: PairingData, credentialState: PushRepository.PairingCredentialState) {
+        check(!refusesPairings) { "not saved" }
         events += "persist:${pairing.deviceSecret}"
         backing.value = backing.value.copy(pairing = pairing)
         // As in SecurePairingStore.savePairing: a pairing names the account again, marker spent.
@@ -59,12 +60,21 @@ internal class FakePushStore(
         leafOnly = true
     }
 
-    /** Not in [events]: only that it happened matters, not when. */
-    var accessConfirmed = false
+    /** Goes up by one each time it is read. */
+    var phoneTime = PhoneTime(wallMs = 0L, elapsedMs = 1L, boot = 1)
+        private set
 
-    override suspend fun accessConfirmed() {
-        accessConfirmed = true
+    override fun phoneTime(): PhoneTime = phoneTime.also { phoneTime = it.copy(elapsedMs = it.elapsedMs + 1) }
+
+    /** With what [accessConfirmed] was called, and how many [events] there were before. */
+    val confirmed = mutableListOf<Pair<PhoneTime, Int>>()
+
+    override suspend fun accessConfirmed(asked: PhoneTime) {
+        confirmed += asked to events.size
     }
+
+    /** As when the disk or the keystore refuses the write. */
+    var refusesPairings = false
 
     /** What the last [clearPairing] was asked to keep. */
     var keptContacts: Boolean? = null

@@ -261,7 +261,11 @@ class PushSyncCoordinatorOrderingTest {
     @Test
     fun aProvenReplacementPurgesThenActivates() = runBlocking {
         val store = FakePushStore(pairing = existing)
-        val coordinator = coordinator(store, { req -> response(req, body("secret-new"), 200) })
+        val asked = store.phoneTime
+        val coordinator = coordinator(store, { req ->
+            store.phoneTime() // Time goes by before the answer.
+            response(req, body("secret-new"), 200)
+        })
 
         val result = coordinator.attemptPairing(replacement)
 
@@ -269,7 +273,17 @@ class PushSyncCoordinatorOrderingTest {
         // No savePin: a fake Call.Factory has no handshake, so there is no chain to pin. The
         // order is the assertion — the purge lands only after the registration succeeded.
         assertEquals(listOf("clearPairing", "persist:secret-new"), store.events)
-        assertTrue("a fresh credential ends a pause", store.accessConfirmed)
+        assertEquals("a saved credential ends a pause, as of the request", listOf(asked to 2), store.confirmed)
+    }
+
+    @Test
+    fun aPairingThatCouldNotBeSavedEndsNoPause() {
+        val store = FakePushStore(pairing = existing).apply { refusesPairings = true }
+        val coordinator = coordinator(store, { req -> response(req, body("secret-again"), 200) })
+
+        assertTrue(runCatching { runBlocking { coordinator.attemptPairing(existing) } }.isFailure)
+
+        assertEquals(emptyList<Any>(), store.confirmed)
     }
 
     /** Not a replacement: same account, so the mailbox is never touched. */

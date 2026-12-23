@@ -41,8 +41,10 @@ class PushGraph(context: Context) {
             server?.toHttpUrlOrNull()?.isHostedMail() == true
         },
         onPaused = {
-            // The unlocked key and the posted mail; both come back with access.
+            // The unlocked key and the posted mail, which come back with access, and attachments
+            // handed to another app but not opened yet.
             org.kysecurity.mail.pgp.EnrollmentSession.clear()
+            org.kysecurity.mail.security.EphemeralAttachmentBytes.resetForNewSession()
             PushNotificationDispatcher.cancelMail(appContext)
         },
     )

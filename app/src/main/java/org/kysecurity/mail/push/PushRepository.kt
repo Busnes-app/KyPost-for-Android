@@ -158,7 +158,9 @@ class PushRepository(
      *  [PushSyncCoordinator.refreshTlsPin]. */
     val access: StateFlow<AccessState> get() = securePairingStore.access
 
-    override suspend fun accessConfirmed() = withContext(Dispatchers.IO) { securePairingStore.saveAccess(AccessState(PhoneTime.now(context))) }
+    override suspend fun accessConfirmed(asked: PhoneTime) = withContext(Dispatchers.IO) { securePairingStore.saveAccess(AccessState(asked)) }
+
+    override fun phoneTime() = PhoneTime.now(context)
 
     override suspend fun saveTlsPin(pin: TlsPin) = securePairingStore.saveTlsPin(pin)
 

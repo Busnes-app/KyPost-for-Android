@@ -29,8 +29,11 @@ interface PushStore {
     )
     suspend fun saveTlsPin(pin: TlsPin)
 
-    /** The server has just issued this device a credential, so any [AccountAccess] pause is over. */
-    suspend fun accessConfirmed()
+    /** The server has just issued this device a credential, so any [AccountAccess] pause is over.
+     *  [asked] is the [phoneTime] from before the request: the app may store the answer much later. */
+    suspend fun accessConfirmed(asked: PhoneTime)
+
+    fun phoneTime(): PhoneTime
 
     /** Purges every account-scoped store, then drops the pairing proof and the TOFU pin.
      *

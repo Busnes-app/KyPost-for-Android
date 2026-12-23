@@ -127,6 +127,7 @@ class HostedCallbackActivity : LockedActivity() {
         val repo = graph.repository
         val transport = HostedTransport(pinnedPairingCallFactory(this), flow.origin)
         check(!isLocked() && ProcessState.isCurrent(flow.session))
+        val asked = repo.phoneTime()
         val exchanged = transport.post("/api/auth/native/oidc/exchange", flow.exchange(raw))
         val binding = transport.post("/api/auth/sso/keyring-binding", kotlinx.serialization.json.buildJsonObject {},
             exchanged.string("setupToken"))
@@ -156,9 +157,9 @@ class HostedCallbackActivity : LockedActivity() {
                         db.groupDao().getAll().isEmpty())
                 }
                 repo.saveTlsPin(requireNotNull(transport.observed))
-                // First, or a screen could take the new pairing for an unconfirmed one.
-                repo.accessConfirmed()
                 repo.savePairing(pair, credentials)
+                // Only once the new credential is saved: a pause must outlive a save that fails.
+                repo.accessConfirmed(asked)
                 repo.setContactsOwner(owner)
                 db.withTransaction {
                     check(ProcessState.isCurrent(flow.session) && !isLocked())

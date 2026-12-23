@@ -49,22 +49,30 @@ class AccountAccessTest {
     private var hosted = true
     private val ended = Collections.synchronizedList(mutableListOf<String?>())
     private var hidden = 0
+    private var hiddenBeforeEnd = 0
+    private var endsAccount = true
 
     /** Path suffix to answer; null throws as an unreachable server does. */
     private val answers = mutableMapOf<String, Answer?>()
     private val requests = Collections.synchronizedList(mutableListOf<String>())
     private var duringProbe: () -> Unit = {}
+    private var whenCredentialsAreRead: () -> Unit = {}
     private var onHide: () -> Unit = {}
 
     private val access: AccountAccess = AccountAccess(
         state = state,
         save = { state.value = it },
-        credentials = { pairing },
+        credentials = {
+            whenCredentialsAreRead()
+            pairing
+        },
         deviceId = { pairing?.deviceId },
         calls = { client },
         endAccount = {
+            assertEquals("paused before anything is deleted", PauseReason.REVOKED, state.value.pause)
+            hiddenBeforeEnd = hidden
             ended += it.deviceId
-            state.value = AccessState()
+            if (endsAccount) state.value = AccessState()
         },
         onPaused = {
             hidden++
@@ -324,6 +332,35 @@ class AccountAccessTest {
     }
 
     @Test
+    fun aRevokedAccountIsHiddenBeforeItIsDeletedAndStaysPausedIfItIsNot() = runBlocking {
+        endsAccount = false
+        for (start in listOf(null, PauseReason.OUTAGE, PauseReason.REVOKED)) {
+            state.value = AccessState(now, start)
+            if (start == null) pass(AccountAccess.CONFIRM_EVERY_MS)
+            answer(null, revoked, revoked)
+            val before = hidden
+            access.recheck()
+
+            assertEquals("$start", before + 1, hiddenBeforeEnd)
+            assertEquals("$start", PauseReason.REVOKED, state.value.pause)
+        }
+        assertEquals(3, ended.size)
+    }
+
+    @Test
+    fun aPauseFoundAtTheStartHidesWhatIsStillPosted() {
+        fun start(pause: PauseReason?): Int {
+            var hides = 0
+            AccountAccess(
+                MutableStateFlow(AccessState(now, pause)), {}, { pairing }, { null }, { client }, {}, { hides++ }, { now }, { true },
+            )
+            return hides
+        }
+        for (reason in PauseReason.entries) assertEquals("$reason", 1, start(reason))
+        assertEquals(0, start(null))
+    }
+
+    @Test
     fun aRevocationTheOtherEndpointsDoNotShareIsLifted() {
         answer(revoked, pulled, settings)
         call()
@@ -458,6 +495,22 @@ class AccountAccessTest {
         pass(AccountAccess.ASK_AGAIN_MS)
         push()
         assertEquals(2, requests.count { it.endsWith("/pull") })
+    }
+
+    /** The next push may come in while the check is only about to begin. */
+    @Test
+    fun aPushWhileACheckBeginsAsksNoSecondTime() {
+        state.value = AccessState(now, PauseReason.ORG_INACTIVE)
+        answer(null, inactive, inactive)
+        whenCredentialsAreRead = {
+            whenCredentialsAreRead = {}
+            repeat(5) { access.recheckOnPush() }
+        }
+        duringProbe = { repeat(5) { access.recheckOnPush() } }
+        access.recheckOnPush()
+        runBlocking { rechecks.children.forEach { it.join() } }
+
+        assertEquals(1, requests.count { it.endsWith("/pull") })
     }
 
     /** A server from before the settings route took paired devices must be able to end its pause. */
