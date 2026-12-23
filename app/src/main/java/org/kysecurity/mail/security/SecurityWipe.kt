@@ -467,6 +467,12 @@ object SecurityWipe {
         context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
             .getStringSet(KEY_TRANSPORTS_OWED, emptySet()).orEmpty().toSet()
 
+    /** Whether no account may be paired yet: an old one can still be delivered in full. Not where only a queued
+     *  push is left. The phone may never reach Firebase again (Play services switched off), and what still comes
+     *  by that route is dropped. */
+    fun accountsBlocked(context: Context): Boolean =
+        transportsOwed(context).any { !it.endsWith(org.kysecurity.mail.push.ONLY_QUEUED) }
+
     /** False when that is not on disk. */
     fun oweTransports(context: Context, add: Set<String>): Boolean =
         saveTransportsOwed(context, transportsOwed(context) + add)

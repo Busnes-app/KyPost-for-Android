@@ -654,7 +654,7 @@ class ComposeActivity : LockedActivity() {
             if (bottomNav is BottomNavigationView) bottomNav.visibility = if (ime > 0) View.GONE else View.VISIBLE
             insets
         }
-        ViewCompat.requestApplyInsets(content)
+        requestInsets(content)
     }
 
     /** The session ended (account purge) while this screen was stopped: its composition belonged
