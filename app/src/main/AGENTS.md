@@ -530,8 +530,9 @@ Owns production Android app code and resources.
   and the account-scoped purge clears it because a dropped pairing has no device row to correct;
   `clearKeyringAck` removes only the two acknowledgement keys so key regeneration and `destroy`
   leave the marker alone).
-  A key stored while `NotEnrolled` was on its way makes that request late: `EnrollmentStateWorker.sendReport`,
-  which every sender goes through, enqueues the current state after it has ended, also when the run was replaced.
+  Because only a browser can deliver again, `NotEnrolled` never runs beside a setup (`RemovalReports`): the
+  ceremony's `beginSetup` waits for a report on its way, says `NotEnrolled` itself when nothing this device can open
+  is stored, and publishes no key without an answer. Until `endSetup` the worker holds its own `NotEnrolled` back.
   `NO_KEY` (the catch-all probe exception) and an ordinary `NO_BLOB` say nothing: the worker runs
   on every unlock, and a device awaiting its first delivery looks exactly like `NO_BLOB`. A 409 on
   the ceremony's own acknowledgement is `ACKNOWLEDGEMENT_REFUSED`, a terminal failure whose copy

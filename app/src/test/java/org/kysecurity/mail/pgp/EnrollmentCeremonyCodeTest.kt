@@ -213,4 +213,23 @@ class EnrollmentCeremonyCodeTest {
 
         assertEquals(EnrollmentUiState.Failed(FailureReason.RATE_LIMITED), ports.states.last())
     }
+
+    /** The server has not answered the report about older keys: it could still forget the new ones. */
+    @Test
+    fun nothingIsPublishedUntilTheServerHasAnsweredTheRemoval() = runBlocking {
+        for ((answer, reason) in listOf(
+            EnrollmentCallResult.Failed("offline") to FailureReason.PUBLISH_REJECTED,
+            EnrollmentCallResult.Unauthorized to FailureReason.UNAUTHORIZED,
+            EnrollmentCallResult.RateLimited(30L) to FailureReason.RATE_LIMITED,
+        )) {
+            val ports = FakePorts()
+            ports.transport.beginResult = answer
+
+            ports.ceremony().run()
+
+            assertEquals(EnrollmentUiState.Failed(reason), ports.states.last())
+            assertEquals(0, ports.keys.newKeyPairCalls)
+            assertEquals(0, ports.transport.publishedKeys.size)
+        }
+    }
 }

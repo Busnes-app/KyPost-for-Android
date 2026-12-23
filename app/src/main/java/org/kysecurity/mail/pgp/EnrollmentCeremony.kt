@@ -108,6 +108,10 @@ internal class EnrollmentCeremony(
     private suspend fun publishAndPoll() {
         emit(EnrollmentUiState.PublishingKey)
 
+        // Answered before anything can be delivered: see RemovalReports.
+        val begun = transport.beginSetup()
+        if (begun !is EnrollmentCallResult.Ok) return failAndDestroy(refusal(begun))
+
         // Mints a FRESH keypair, destroying any previous one. A key that outlives a ceremony is a
         // standing unauthenticated path to every envelope the relay has retained.
         keyPairLive = true
@@ -122,20 +126,18 @@ internal class EnrollmentCeremony(
             return
         }
 
-        when (transport.publishKey(encoded)) {
-            is EnrollmentCallResult.Ok -> Unit
-            is EnrollmentCallResult.Unauthorized -> return failAndDestroy(FailureReason.UNAUTHORIZED)
-            is EnrollmentCallResult.RateLimited -> return failAndDestroy(FailureReason.RATE_LIMITED)
-            // NotFound (the device row is gone), Failed, and an Envelope this route cannot send.
-            // None is retryable, and all leave a minted key that must not survive.
-            is EnrollmentCallResult.NotFound,
-            is EnrollmentCallResult.Failed,
-            is EnrollmentCallResult.Envelope,
-            is EnrollmentCallResult.Conflict,
-            -> return failAndDestroy(FailureReason.PUBLISH_REJECTED)
-        }
+        val published = transport.publishKey(encoded)
+        if (published !is EnrollmentCallResult.Ok) return failAndDestroy(refusal(published))
 
         poll()
+    }
+
+    private fun refusal(result: EnrollmentCallResult): FailureReason = when (result) {
+        is EnrollmentCallResult.Unauthorized -> FailureReason.UNAUTHORIZED
+        is EnrollmentCallResult.RateLimited -> FailureReason.RATE_LIMITED
+        // NotFound (the device row is gone), Failed, and an Envelope neither route can send.
+        // None is retryable, and all leave a minted key that must not survive.
+        else -> FailureReason.PUBLISH_REJECTED
     }
 
     /** Reopens a five-minute window against the **same** keypair: rotating would kill the code. */
@@ -438,6 +440,7 @@ internal class EnrollmentCeremony(
 
     /** Destroys the agreement key, whatever state the ceremony was in. Idempotent. */
     fun teardown() {
+        transport.endSetup()
         if (!keyPairLive) return
         keys.deleteKeyPair()
         keyPairLive = false

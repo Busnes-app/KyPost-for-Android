@@ -6,11 +6,20 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.ListenableWorker
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -58,81 +67,142 @@ class EnrollmentStateWorkerTest {
         assertEquals(1, infos.size)
     }
 
-    /** An older "not enrolled" may reach the server after the new setup's own report. */
-    @Test
-    fun aKeyStoredDuringARemovalReportIsReportedAfterIt() {
-        runBlocking {
-            assertEquals(EnrollmentCallResult.Ok, EnrollmentStateWorker.sendReport(context, EnrollmentReport.NotEnrolled) {
-                enroll()
-                assertEquals("before the older request has ended", 0, reportsWaiting())
-                EnrollmentCallResult.Ok
-            })
+    /** As KyPost-Server does it: "not enrolled" forgets the delivery, and only a delivery can be confirmed.
+     *  It takes encrypted mail from this device while [enrolled], and refuses it otherwise. */
+    private class Server(var hold: CompletableDeferred<Unit>? = null) {
+        var delivered = true
+        var enrolled = true
+        val heard = mutableListOf<EnrollmentReport>()
+        var answer: EnrollmentCallResult = EnrollmentCallResult.Ok
+
+        suspend fun take(report: EnrollmentReport): EnrollmentCallResult {
+            hold?.await()
+            heard += report
+            if (answer != EnrollmentCallResult.Ok) return answer
+            if (report == EnrollmentReport.NotEnrolled) delivered = false
+            enrolled = delivered && report != EnrollmentReport.NotEnrolled
+            return if (enrolled || report == EnrollmentReport.NotEnrolled) EnrollmentCallResult.Ok else EnrollmentCallResult.Conflict
         }
-        assertEquals(1, reportsWaiting())
+
+        /** The browser, once the person has typed the code. */
+        fun deliver() {
+            delivered = true
+            enrolled = false
+        }
     }
 
-    /** The new setup's report replaces the older run, but its request goes on. */
+    private suspend fun workerRun(server: Server) =
+        EnrollmentStateWorker.reportNow(context, 0, account = { pairing }) { _, report -> server.take(report) }
+
+    /** The removal's report is still on its way when encrypted mail is set up again. */
     @Test
-    fun aReplacedRunStillReportsAfterItsOwnRequest() {
+    fun aSetupWaitsForTheRemovalReportAndEndsEnrolled() = paired { server, transport ->
+        val vault = EnrollmentVault(context)
+        assertTrue(vault.markTeardownReport())
+        val onItsWay = CompletableDeferred<Unit>()
+        server.hold = onItsWay
+        val run = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { workerRun(server) }
+        val begun = async(Dispatchers.IO) { transport.beginSetup() }
+        delay(300)
+        assertFalse("set up while the older report can still arrive", begun.isCompleted)
+        onItsWay.complete(Unit)
+        run.join()
+        assertEquals(EnrollmentCallResult.Ok, begun.await())
+        assertFalse("told, so nothing is owed", vault.teardownReportPending())
+
+        server.deliver()
+        // The app comes back from the browser and is unlocked, which runs the worker.
+        assertTrue(vault.markTeardownReport())
+        assertEquals(ListenableWorker.Result.retry(), workerRun(server))
+        enroll(ack)
+        assertEquals(EnrollmentCallResult.Ok, transport.report(ack))
+        transport.endSetup()
+        assertEquals(ListenableWorker.Result.success(), workerRun(server))
+        assertTrue("encrypted mail is refused", server.enrolled)
+    }
+
+    /** A run that was replaced still has its request out. */
+    @Test
+    fun aSetupWaitsForARunThatWasReplaced() = paired { server, transport ->
+        assertTrue(EnrollmentVault(context).markTeardownReport())
         val sending = CountDownLatch(1)
         val answered = CountDownLatch(1)
-        runBlocking {
-            val run = launch(Dispatchers.IO) {
-                EnrollmentStateWorker.sendReport(context, EnrollmentReport.NotEnrolled) {
-                    sending.countDown()
-                    answered.await()
-                    kotlinx.coroutines.yield()
-                    EnrollmentCallResult.Ok
-                }
-            }
-            sending.await()
-            enroll()
-            run.cancel()
-            assertEquals("before the older request has ended", 0, reportsWaiting())
-            answered.countDown()
-            run.join()
-        }
-        assertEquals(1, reportsWaiting())
-    }
-
-    @Test
-    fun aRemovalThatIsStillTrueIsNotRepeated() {
-        runBlocking { EnrollmentStateWorker.sendReport(context, EnrollmentReport.NotEnrolled) { EnrollmentCallResult.Ok } }
-        assertEquals(0, reportsWaiting())
-    }
-
-    @Test
-    fun anEnrolledReportIsNotRepeated() {
-        enroll()
-        runBlocking { EnrollmentStateWorker.sendReport(context, EnrollmentReport.Legacy) { EnrollmentCallResult.Ok } }
-        assertEquals(0, reportsWaiting())
-    }
-
-    /** Reports that don't come from the worker go the same way. */
-    @Test
-    fun theTransportReportsAfterALateRemovalToo() {
-        runBlocking {
-            org.kysecurity.mail.security.SecurityWipe.startupVerdict.await()
-            PushRuntime.invalidate()
-            val repo = PushRuntime.graph(context).repository
-            repo.savePairing(
-                PairingData(
-                    subscriberId = "sub", serverUrl = "https://127.0.0.1:1",
-                    registrationUrl = "https://127.0.0.1:1/register", pairingToken = "token",
-                    deviceId = "device", deviceSecret = "secret", pairedAtEpochMs = 1L,
-                ),
-            )
-            try {
-                AndroidEnrollmentTransport(context) { _, _ -> enroll(); EnrollmentCallResult.Ok }.report(EnrollmentReport.NotEnrolled)
-                assertEquals(1, reportsWaiting())
-            } finally {
-                repo.clearPairing()
+        val run = launch(Dispatchers.IO) {
+            EnrollmentStateWorker.reportNow(context, 0, account = { pairing }) { _, report ->
+                withContext(Dispatchers.IO) { sending.countDown(); answered.await() } // as OkHttp's execute()
+                server.take(report)
             }
         }
+        withContext(Dispatchers.IO) { sending.await() }
+        run.cancel()
+        val begun = async(Dispatchers.IO) { transport.beginSetup() }
+        delay(300)
+        assertFalse(begun.isCompleted)
+        answered.countDown()
+        assertEquals(EnrollmentCallResult.Ok, begun.await())
+        transport.endSetup()
     }
 
-    private fun enroll() = EnrollmentVault(context).let { assertTrue(it.ensureKey() && it.store(ByteArray(12), ByteArray(48))) }
+    @Test
+    fun aSetupDoesNotBeginUntilTheServerHasAnswered() = paired { server, transport ->
+        val vault = EnrollmentVault(context)
+        assertTrue(vault.markTeardownReport())
+        server.answer = EnrollmentCallResult.Failed("no network")
+        assertTrue(transport.beginSetup() is EnrollmentCallResult.Failed)
+        assertTrue("forgotten", vault.teardownReportPending())
 
-    private fun reportsWaiting() = WorkManager.getInstance(context)
-        .getWorkInfosForUniqueWork(EnrollmentStateWorker.UNIQUE_NAME).get().size
+        server.answer = EnrollmentCallResult.Ok
+        assertEquals("the worker must not wait for a setup that never began", ListenableWorker.Result.success(), workerRun(server))
+        assertFalse(vault.teardownReportPending())
+    }
+
+    /** Setting it up again over a key that works must not take that key's enrollment away. */
+    @Test
+    fun aSetupOverAWorkingKeyReportsNothing() = paired { server, transport ->
+        enroll(ack)
+        assertEquals(EnrollmentCallResult.Ok, transport.beginSetup())
+        transport.endSetup()
+        assertTrue(server.heard.isEmpty() && server.enrolled)
+    }
+
+    /** The screen closes while the setup is about to begin. */
+    @Test
+    fun aSetupThatWasGivenUpHoldsNothingBack() = paired { server, transport ->
+        assertTrue(EnrollmentVault(context).markTeardownReport())
+        val answer = CompletableDeferred<Unit>()
+        server.hold = answer
+        val begun = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { transport.beginSetup() }
+        begun.cancel()
+        transport.endSetup()
+        answer.complete(Unit)
+        begun.join()
+        assertFalse(RemovalReports.setupRunning())
+    }
+
+    private val ack = EnrollmentReport.Keyring(3, "A".repeat(40), ENVELOPE_VERSION_HPKE_KEYRING)
+
+    private val pairing = PairingData(
+        subscriberId = "sub", serverUrl = "https://127.0.0.1:1",
+        registrationUrl = "https://127.0.0.1:1/register", pairingToken = "token",
+        deviceId = "device", deviceSecret = "secret", pairedAtEpochMs = 1L,
+    )
+
+    private fun paired(test: suspend CoroutineScope.(Server, AndroidEnrollmentTransport) -> Unit): Unit = runBlocking {
+        org.kysecurity.mail.security.SecurityWipe.startupVerdict.await()
+        PushRuntime.invalidate()
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val server = Server()
+        val transport = AndroidEnrollmentTransport(context) { _, report -> server.take(report) }
+        try {
+            withTimeout(20_000) { test(server, transport) }
+        } finally {
+            transport.endSetup()
+            repo.clearPairing()
+        }
+    }
+
+    private fun enroll(ack: EnrollmentReport.Keyring) = EnrollmentVault(context).let {
+        assertTrue(it.ensureKey() && it.store(ByteArray(12), ByteArray(48), VaultRecordKind.KEYRING) && it.storeKeyringAck(ack))
+    }
 }

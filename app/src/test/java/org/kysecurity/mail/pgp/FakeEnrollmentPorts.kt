@@ -135,7 +135,18 @@ internal class FakeEnrollmentTransport(
 
     override suspend fun deviceId(): String? = deviceId
 
+    var beginResult: EnrollmentCallResult = EnrollmentCallResult.Ok
+    var setupRunning = false
+        private set
+
+    override suspend fun beginSetup(): EnrollmentCallResult = beginResult.also { setupRunning = it is EnrollmentCallResult.Ok }
+
+    override fun endSetup() {
+        setupRunning = false
+    }
+
     override suspend fun publishKey(encodedPublicKey: String): EnrollmentCallResult {
+        check(setupRunning) { "published before the server had heard of every removal" }
         publishedKeys += encodedPublicKey
         return publishResult
     }
