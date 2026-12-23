@@ -1,7 +1,11 @@
 package org.kysecurity.mail.pgp
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 internal sealed class KeyringImportOutcome {
-    /** Validated, durably sealed, and installed as the session, in that order. */
+    /** Validated, durably sealed, and installed as the session, in that order. Not installed when the
+     *  app locked after the record was on disk: it is complete, and the next unlock reads it. */
     object Imported : KeyringImportOutcome()
 
     /** The exact bytes already sealed on this device; nothing was rewritten. */
@@ -43,6 +47,8 @@ internal suspend fun importKeyring(
      *  remove the record without clearing the session. */
     sealedKind: () -> VaultRecordKind?,
     sealer: VaultSealer,
+    /** The enrollment's turn: nothing is stored or held once its account was left. */
+    turn: EnrollmentTurn,
     onLocalComplete: () -> Unit,
     /** The parsed ring against what the caller was told to expect (the server's delivery record).
      *  False is [KeyringImportOutcome.InvalidRing]: nothing is touched. */
@@ -58,6 +64,8 @@ internal suspend fun importKeyring(
         OpenOutcome.NoSecureLockScreen -> return ring.dropWith(KeyringImportOutcome.NoSecureLockScreen)
         is OpenOutcome.Failed -> return ring.dropWith(KeyringImportOutcome.Failed(opened.message))
     }
+    // From here on, so a lock during the seal's prompt stores nothing and holds nothing.
+    val lastStep = turn.lastStep()
     val ack = EnrollmentReport.Keyring(ring.materialGeneration, expectedActiveFingerprint.uppercase().filterNot { it.isWhitespace() }, envelopeVersion)
     if (previousHeld) {
         // Equal inventories or active keys prove nothing about certifications or revocations;
@@ -69,7 +77,10 @@ internal suspend fun importKeyring(
             VaultRecordKind.KEYRING -> {
                 // A dual-active v2 ring may arrive under its other active fingerprint or a new
                 // transport version. Restating an old acknowledgement would be incorrect.
-                if (!sealer.rememberAcknowledgement(ack)) return ring.dropWith(KeyringImportOutcome.Failed("The acknowledgement could not be stored"))
+                // On IO: a turn waits for an erase in progress. A lock doesn't matter, no key is written.
+                val remembered = withContext(Dispatchers.IO) { turn.take { sealer.rememberAcknowledgement(ack) } }
+                    ?: return ring.dropWith(KeyringImportOutcome.Cancelled)
+                if (!remembered) return ring.dropWith(KeyringImportOutcome.Failed("The acknowledgement could not be stored"))
                 ring.wipe()
                 onLocalComplete()
                 return KeyringImportOutcome.Replayed
@@ -81,9 +92,13 @@ internal suspend fun importKeyring(
         }
     }
 
-    return when (val sealed = sealer.seal(ring.original, VaultRecordKind.KEYRING, ack)) {
+    return when (val sealed = sealer.seal(ring.original, VaultRecordKind.KEYRING, lastStep, ack)) {
         SealOutcome.Sealed -> {
-            EnrollmentSession.putKeyring(ring)
+            if (!withContext(Dispatchers.IO) { lastStep.hold { EnrollmentSession.putKeyring(ring) } }) {
+                // Only a lock: the record is this account's and stays. Otherwise the erase took it.
+                if (!turn.isCurrent()) return ring.dropWith(KeyringImportOutcome.Cancelled)
+                ring.wipe()
+            }
             onLocalComplete()
             KeyringImportOutcome.Imported
         }

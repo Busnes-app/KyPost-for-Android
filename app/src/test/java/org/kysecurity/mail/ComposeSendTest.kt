@@ -224,4 +224,30 @@ class ComposeSendTest {
         assertEquals(ComposeSend.Back.LEAVE_HELD, ComposeSend.onBack(held = true, canceling = false))
         assertEquals(ComposeSend.Back.WAIT, ComposeSend.onBack(held = true, canceling = true))
     }
+
+    /** The webmail handoff: the draft belongs to the account it was written under. */
+    @Test
+    fun aCallAfterAChangeOfAccountIsRefused() = runBlocking {
+        val session = ProcessState.generation()
+        val scope = CoroutineScope(Dispatchers.IO)
+        assertEquals(MailOutcome.Success(1), ComposeSend.callOnce(scope, session) { MailOutcome.Success(1) })
+        assertNull("nothing to adopt", ComposeSend.current())
+
+        ProcessState.advanceGeneration()
+        val refused = ComposeSend.callOnce<Int>(scope, session) { error("must not reach the relay") }
+        assertEquals(MailOutcome.Unauthorized(org.kysecurity.mail.mail.SESSION_ENDED), refused)
+    }
+
+    @Test
+    fun aChangeOfAccountStopsACallInFlight() = runBlocking {
+        val call = BlockingCall()
+        val outcome = ComposeSend.callOnce<Int>(CoroutineScope(Dispatchers.IO), ProcessState.generation()) { onCall ->
+            onCall(call)
+            Thread { ComposeSend.resetForNewSession() }.start()
+            call.execute()
+            error("must not finish")
+        }
+        assertEquals(MailOutcome.Unauthorized(org.kysecurity.mail.mail.SESSION_ENDED), outcome)
+        assertTrue(call.isCanceled())
+    }
 }

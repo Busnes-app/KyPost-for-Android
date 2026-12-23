@@ -26,9 +26,16 @@ internal object EnrollmentSession : ProcessScopedState {
     @Volatile
     private var held: Held? = null
 
+    /** Counts every clearing and replacement of the held key. An unlock takes it before it reads
+     *  the record; see [installIfCurrent]. */
+    @Volatile
+    var epoch: Long = 0L
+        private set
+
     override fun resetForNewSession() = clear()
 
     /** Clears first, so replacing a key does not strand the previous one in the heap. */
+    @Synchronized
     fun put(armoredKey: CharArray) {
         clear()
         held = Held.Legacy(armoredKey.copyOf())
@@ -47,10 +54,17 @@ internal object EnrollmentSession : ProcessScopedState {
     }
 
     /** Takes ownership of a validated ring; [clear] wipes it. */
+    @Synchronized
     fun putKeyring(ring: PgpKeyring) {
         clear()
         held = Held.Keyring(ring)
     }
+
+    /** Runs [install] unless the key was cleared or replaced since [epoch] was read: an unlock
+     *  that finishes after a lock, an unpair or a removal must not bring the key back. */
+    @Synchronized
+    fun installIfCurrent(epoch: Long, install: () -> Unit): Boolean =
+        (this.epoch == epoch).also { if (it) install() }
 
     /** True while material is held, with no copy minted to answer it. */
     fun isHeld(): Boolean = held != null
@@ -90,7 +104,9 @@ internal object EnrollmentSession : ProcessScopedState {
     @VisibleForTesting
     fun peekForTest(): String? = (held as? Held.Legacy)?.let { String(it.armor) }
 
+    @Synchronized
     fun clear() {
+        epoch++
         when (val h = held) {
             is Held.Legacy -> h.armor.fill(' ')
             is Held.Keyring -> h.ring.wipe()
@@ -103,16 +119,18 @@ internal object EnrollmentSession : ProcessScopedState {
     fun backingArrayForTest(): CharArray = (held as Held.Legacy).armor
 }
 
-/** What an opened record becomes. False means the plaintext did not match its declared kind, and
- *  nothing was installed. */
-internal fun installOpenedMaterial(kind: VaultRecordKind, plaintext: ByteArray): Boolean = when (kind) {
-    VaultRecordKind.LEGACY_ARMOR -> {
-        EnrollmentSession.putUtf8(plaintext)
-        true
+/** What an opened record becomes. Null means nothing was installed because the plaintext did not
+ *  match its declared kind. [epoch] is [EnrollmentSession.epoch] from before the record was read;
+ *  if the key was cleared since, the unlock came too late and counts as cancelled. */
+internal fun installOpenedMaterial(kind: VaultRecordKind, plaintext: ByteArray, epoch: Long): OpenOutcome? {
+    val installed = when (kind) {
+        VaultRecordKind.LEGACY_ARMOR ->
+            EnrollmentSession.installIfCurrent(epoch) { EnrollmentSession.putUtf8(plaintext) }
+        VaultRecordKind.KEYRING -> {
+            val ring = reopenPgpKeyring(plaintext) ?: return null
+            EnrollmentSession.installIfCurrent(epoch) { EnrollmentSession.putKeyring(ring) }
+                .also { if (!it) ring.wipe() }
+        }
     }
-    VaultRecordKind.KEYRING -> {
-        val ring = reopenPgpKeyring(plaintext)
-        if (ring != null) EnrollmentSession.putKeyring(ring)
-        ring != null
-    }
+    return if (installed) OpenOutcome.Opened else OpenOutcome.Cancelled
 }

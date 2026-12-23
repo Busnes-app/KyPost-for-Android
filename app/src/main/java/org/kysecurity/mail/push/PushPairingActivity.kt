@@ -159,6 +159,12 @@ class PushPairingActivity : LockedActivity() {
                     }
                 }
                 launch {
+                    viewModel.wiped.collect { message ->
+                        Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+                        org.kysecurity.mail.security.AppRestart.relaunch(this@PushPairingActivity)
+                    }
+                }
+                launch {
                     ReviewExchangeState.inFlight.collect {
                         render(viewModel.uiState.value)
                     }

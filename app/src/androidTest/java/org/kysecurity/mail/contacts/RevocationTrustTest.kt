@@ -65,6 +65,7 @@ class RevocationTrustTest {
         transport = { MailOutcome.Success(MailSendOutcome(true, "")) },
         localKeys = RoomLocalSignerKeys { db },
         accountAddress = "me@example.invalid",
+        accountFingerprint = { "unused" },
     ).send(MailDraft(to = ALICE, subject = "s", body = "b", mode = "plain"), sign = false)
 
     @Test

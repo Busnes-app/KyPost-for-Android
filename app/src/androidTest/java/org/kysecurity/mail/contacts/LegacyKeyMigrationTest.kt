@@ -81,6 +81,7 @@ class LegacyKeyMigrationTest {
             transport = { message -> sent += message; MailOutcome.Success(MailSendOutcome(true, "")) },
             localKeys = RoomLocalSignerKeys { database },
             accountAddress = "me@example.invalid",
+            accountFingerprint = { "unused" },
         )
 
     @Test

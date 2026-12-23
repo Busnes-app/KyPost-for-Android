@@ -86,21 +86,36 @@ class KeyringSessionTest {
         assertTrue(ring.members.all { m -> m.armor.all { it == 0.toByte() } })
     }
 
+    /** The key was cleared (a lock, an unpair, a removal) or replaced while the prompt was up. */
+    @Test
+    fun anUnlockThatFinishesAfterTheKeyWasClearedInstallsNothing() {
+        for ((kind, bytes) in listOf(VaultRecordKind.KEYRING to ringBytes, VaultRecordKind.LEGACY_ARMOR to "armor".toByteArray())) {
+            val epoch = EnrollmentSession.epoch
+            EnrollmentSession.clear()
+            assertEquals("$kind", OpenOutcome.Cancelled, installOpenedMaterial(kind, bytes, epoch))
+            assertFalse("$kind", EnrollmentSession.isHeld())
+
+            EnrollmentSession.put("newer".toCharArray())
+            assertEquals("$kind", OpenOutcome.Cancelled, installOpenedMaterial(kind, bytes, epoch))
+            assertEquals("$kind", "newer", EnrollmentSession.peekForTest())
+        }
+    }
+
     @Test
     fun anOpenedRecordInstallsByItsDeclaredKindOnly() {
-        assertTrue(installOpenedMaterial(VaultRecordKind.KEYRING, ringBytes))
+        assertEquals(OpenOutcome.Opened, installOpenedMaterial(VaultRecordKind.KEYRING, ringBytes, EnrollmentSession.epoch))
         assertNotNull(EnrollmentSession.withKeyring { it })
         EnrollmentSession.clear()
 
-        assertFalse("a keyring record that no longer validates installs nothing", installOpenedMaterial(VaultRecordKind.KEYRING, "{}".toByteArray()))
+        assertNull("a keyring record that no longer validates installs nothing", installOpenedMaterial(VaultRecordKind.KEYRING, "{}".toByteArray(), EnrollmentSession.epoch))
         assertFalse(EnrollmentSession.isHeld())
 
-        assertTrue(installOpenedMaterial(VaultRecordKind.LEGACY_ARMOR, "-----BEGIN PGP PRIVATE KEY BLOCK-----".toByteArray()))
+        assertEquals(OpenOutcome.Opened, installOpenedMaterial(VaultRecordKind.LEGACY_ARMOR, "-----BEGIN PGP PRIVATE KEY BLOCK-----".toByteArray(), EnrollmentSession.epoch))
         assertEquals("-----BEGIN PGP PRIVATE KEY BLOCK-----", EnrollmentSession.peekForTest())
 
         // Declared legacy but carrying JSON: it lands in the legacy holder, where the armor parser
         // refuses it, rather than being parsed as a ring.
-        assertTrue(installOpenedMaterial(VaultRecordKind.LEGACY_ARMOR, ringBytes))
+        assertEquals(OpenOutcome.Opened, installOpenedMaterial(VaultRecordKind.LEGACY_ARMOR, ringBytes, EnrollmentSession.epoch))
         assertNull(EnrollmentSession.withSigner { it })
         assertNull(EnrollmentSession.withKeyring { it })
     }

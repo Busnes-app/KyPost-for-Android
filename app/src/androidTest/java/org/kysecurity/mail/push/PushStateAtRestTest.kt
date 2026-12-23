@@ -18,7 +18,7 @@ class PushStateAtRestTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
 
     @After
-    fun clear(): Unit = runBlocking { PushRuntime.graph(context).repository.clearPairing() }
+    fun clear(): Unit = runBlocking { PushRuntime.graph(context).repository.clearPairing(routesDealtWith = true) }
 
     @Test
     fun historyAndUnifiedPushKeysAreNotStoredInTheClear(): Unit = runBlocking {

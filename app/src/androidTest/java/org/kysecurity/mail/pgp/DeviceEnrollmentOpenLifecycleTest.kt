@@ -14,8 +14,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.kysecurity.mail.R
 import org.kysecurity.mail.SystemPromptLifecycle
+import org.kysecurity.mail.security.SecurityWipe
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -33,6 +36,8 @@ class DeviceEnrollmentOpenLifecycleTest {
 
     @Before
     fun prepareStoredVault() {
+        // A screen opened before the startup check is done relaunches itself, which closes the prompt.
+        runBlocking { withTimeout(30_000) { SecurityWipe.startupVerdict.await() } }
         EnrollmentSession.clear()
         vault.destroy()
         assertTrue("the emulator needs a secure lock screen", vault.ensureKey())

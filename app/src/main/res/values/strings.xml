@@ -301,6 +301,8 @@
     <string name="compose_pgp_key_changed_title">A recipient\'s key has changed</string>
     <string name="compose_pgp_key_changed_body">The PGP key for %1$s has changed since you last saved it. Nothing was sent.\n\nThat is what a key rotation looks like — and also what an interception attempt looks like. Check the new fingerprint with them another way, then update their contact.</string>
     <string name="compose_pgp_not_enrolled">This device no longer holds your PGP key. Set it up again from the PGP screen to send encrypted mail from here.</string>
+    <string name="compose_pgp_key_unconfirmed">Couldn\'t check this device\'s PGP key against your account, so nothing was sent or saved. Try again.</string>
+    <string name="compose_pgp_key_not_the_accounts">The PGP key on this device isn\'t your account\'s current key, so nothing was sent or saved. In Security settings, remove encrypted mail from this device, then set it up again.</string>
     <string name="compose_pgp_no_lock_screen">Set a screen lock on this device to unlock your PGP key.</string>
     <string name="compose_pgp_unseal_failed">Couldn\'t unlock your PGP key: %1$s</string>
     <string name="compose_pgp_not_client_protected">This account\'s key is held by your server, so it encrypts on your behalf. Try sending again.</string>
@@ -861,6 +863,7 @@
          an adversarial server cannot pick which of these the user reads. -->
     <string name="enrollment_failed_keyring_rejected">The keys sent to this device don\'t match what your account says it sent, or they can\'t replace the keys already on this device. Nothing was saved. Start again from your browser to try once more.</string>
     <string name="enrollment_failed_acknowledgement_refused">Your account\'s encryption keys changed while this device was being set up. The keys were saved on this device, but your account no longer accepts them, so this device can\'t send encrypted mail yet. Start again from your browser to enroll it with the current keys.</string>
+    <string name="enrollment_failed_account_left">This device\'s pairing changed, or encrypted mail was removed from it, while it was being set up. Nothing was saved.</string>
     <string name="enrollment_failed_generic">Something went wrong setting up this device. Nothing was saved. You can try again.</string>
     <string name="enrollment_failed_unauthorized">Your server didn\'t accept this device. Re-pair it from the pairing screen, then try again.</string>
     <string name="enrollment_failed_rate_limited">Your server is asking this device to slow down. Try again in a few minutes.</string>

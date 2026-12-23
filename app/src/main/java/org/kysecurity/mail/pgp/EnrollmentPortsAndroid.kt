@@ -3,20 +3,12 @@ package org.kysecurity.mail.pgp
 import android.content.Context
 import android.os.SystemClock
 import org.kysecurity.mail.data.DataRuntime
+import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PushRuntime
 import org.kysecurity.mail.push.pinnedPairingCallFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-
-/** [EnrollmentKeyStore] behind the port, so the ceremony's cleanup rule is testable on the JVM. */
-internal object AndroidEnrollmentKeys : EnrollmentKeys {
-    override fun newKeyPair(): Boolean = EnrollmentKeyStore.newKeyPair()
-    override fun rawPublicKey(): ByteArray? = EnrollmentKeyStore.rawPublicKey()
-    override fun encodedPublicKey(): String? = EnrollmentKeyStore.encodedPublicKey()
-    override fun sharedSecret(epk: ByteArray): ByteArray? = EnrollmentKeyStore.sharedSecret(epk)
-    override fun deleteKeyPair(): Boolean = EnrollmentKeyStore.deleteKeyPair()
-}
 
 /** Identity from one bootstrap call. The fingerprint is hashed from the key bytes, not a field. */
 internal class AndroidIdentitySource(context: Context) : IdentitySource {
@@ -60,7 +52,11 @@ internal fun identityCheckFrom(result: PgpBootstrapResult): IdentityCheck = when
 }
 
 /** The three enrollment calls, with the pairing read at call time rather than captured. */
-internal class AndroidEnrollmentTransport(context: Context) : EnrollmentTransport {
+internal class AndroidEnrollmentTransport(
+    context: Context,
+    /** Test seam: null in production, where [clients] sends the correction. */
+    private val sendForTest: (suspend (PairingData, EnrollmentReport) -> EnrollmentCallResult)? = null,
+) : EnrollmentTransport {
     private val appContext = context.applicationContext
 
     // callFactory has no default on EnrollmentClients precisely so pinning cannot be forgotten.
@@ -86,10 +82,26 @@ internal class AndroidEnrollmentTransport(context: Context) : EnrollmentTranspor
     override suspend fun report(report: EnrollmentReport): EnrollmentCallResult =
         withContext(Dispatchers.IO) {
             val p = pairing() ?: return@withContext EnrollmentCallResult.Unauthorized
-            clients.reportState(p.serverUrl, p.deviceId!!, p.deviceSecret!!, report)
+            send(p, report)
         }
 
+    private suspend fun send(p: PairingData, report: EnrollmentReport): EnrollmentCallResult =
+        sendForTest?.invoke(p, report) ?: clients.reportState(p.serverUrl, p.deviceId!!, p.deviceSecret!!, report)
+
     override fun enqueueDurableReport() = EnrollmentStateWorker.enqueue(appContext)
+
+    override suspend fun reportRemoval(turn: EnrollmentTurn): Unit = withContext(Dispatchers.IO) {
+        // Marked again: the removal's own report may have spent the marker already. The pairing is read in
+        // the same turn, so the correction can't go to an account paired meanwhile.
+        val (marked, account) = turn.ifAccountStays { EnrollmentVault(appContext).markTeardownReport() to pairing() }
+            ?: return@withContext
+        // Not on disk, so nothing would send it after a restart: now, then. If that fails too, the
+        // worker still knows it for as long as this process lives.
+        if (!marked && account != null && teardownReportSpent(send(account, EnrollmentReport.NotEnrolled))) {
+            return@withContext
+        }
+        enqueueDurableReport()
+    }
 }
 
 /** isDeviceSecure, not [EnrollmentVault.ensureKey]: that mutates and can destroy an enrollment. */

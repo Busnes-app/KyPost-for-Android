@@ -118,27 +118,13 @@ class KyPostUnifiedPushService : PushService() {
             return
         }
 
-        val graph = PushRuntime.graph(applicationContext)
         // After the decryption check on purpose: a key mismatch means nothing will ever be readable
         // on this channel, and the heartbeat polling for it is the recovery.
-        serviceScope.launch { graph.repository.markPushReceived(System.currentTimeMillis()) }
-
-        val text = String(message.content, Charsets.UTF_8)
-        val data = runCatching {
-            json.decodeFromString<Map<String, String>>(text)
-        }.getOrNull() ?: run {
-            android.util.Log.w(TAG, "Dropping UnifiedPush message: not a valid JSON string map")
-            return
-        }
-
-        when (val incoming = IncomingPushRouter.route(data)) {
-            is IncomingPush.Mfa ->
-                PushNotificationDispatcher.showMfaChallenge(applicationContext, incoming.payload)
-            is IncomingPush.Mail -> {
-                serviceScope.launch { graph.repository.appendPayload(incoming.payload) }
-                PushNotificationDispatcher.show(applicationContext, incoming.payload)
-            }
-            null -> return
+        PushReceiver.receive(applicationContext, UNIFIED_PUSH_TRANSPORT, serviceScope) {
+            val text = String(message.content, Charsets.UTF_8)
+            runCatching { json.decodeFromString<Map<String, String>>(text) }
+                .onFailure { android.util.Log.w(TAG, "Dropping UnifiedPush message: not a valid JSON string map") }
+                .getOrDefault(emptyMap())
         }
     }
 
