@@ -32,12 +32,38 @@ class ApprovalWaitTest {
             }
         }
         assertEquals(ui, ApprovalWait.card.value)
-        // Cancelled before it starts, the body never runs and its finally would never fire.
         withTimeout(5_000) { started.await() }
 
         ApprovalWait.resetForNewSession()
 
         withTimeout(5_000) { cancelled.await() }
+        assertNull(ApprovalWait.card.value)
+    }
+
+    /** Cancelled before a thread was free for it: the wait still gets to wipe the secret, and asks nobody. */
+    @Test
+    fun aWaitCancelledBeforeItStartsStillCleansUp() {
+        val queued = ArrayDeque<Runnable>()
+        val busy = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { queued += block }
+        }
+        var asked = false
+        var wiped = false
+        ApprovalWait.start(ui, CoroutineScope(SupervisorJob() + busy)) {
+            try {
+                kotlinx.coroutines.delay(1)
+                asked = true
+            } finally {
+                wiped = true
+            }
+            denied
+        }
+        ApprovalWait.cancel()
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+
+        org.junit.Assert.assertTrue("the secret stays", wiped)
+        org.junit.Assert.assertFalse(asked)
+        assertNull(ApprovalWait.takeResult())
         assertNull(ApprovalWait.card.value)
     }
 

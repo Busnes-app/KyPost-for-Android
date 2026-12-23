@@ -2,9 +2,7 @@ package org.kysecurity.mail.security
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.work.Configuration
 import androidx.work.WorkManager
-import androidx.work.testing.WorkManagerTestInitHelper
 import org.kysecurity.mail.pgp.EnrollmentKeyStore
 import org.kysecurity.mail.pgp.EnrollmentStateWorker
 import org.kysecurity.mail.pgp.EnrollmentVault
@@ -14,7 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.security.KeyStore
@@ -31,15 +29,8 @@ class HostileLocationEnrollmentTeardownTest {
         deviceId = "device", deviceSecret = "secret", pairedAtEpochMs = 1L,
     )
 
-    @Before
-    fun initWorkManager() {
-        // An executor that never runs anything: this test is about what the toggle enqueues, and
-        // letting the worker run would fire a live credentialed call at the fixture's server URL.
-        WorkManagerTestInitHelper.initializeTestWorkManager(
-            context,
-            Configuration.Builder().setExecutor { }.build(),
-        )
-    }
+    @get:Rule
+    val workManager = org.kysecurity.mail.FakeWorkManager()
 
     @Test
     fun enablingProtectionDestroysEnrollmentButKeepsThePairing(): Unit = runBlocking {

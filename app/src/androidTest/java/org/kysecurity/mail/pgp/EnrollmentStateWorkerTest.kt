@@ -5,9 +5,7 @@ import android.content.ContextWrapper
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.work.Configuration
 import androidx.work.WorkManager
-import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.ListenableWorker
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +24,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.push.PairingData
@@ -41,17 +40,10 @@ class EnrollmentStateWorkerTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    @Before
-    fun initWorkManager() {
-        // An executor that never runs anything. The point of this test is what was *enqueued*;
-        // letting the real worker run would make a live, credentialed network call from a test.
-        WorkManagerTestInitHelper.initializeTestWorkManager(
-            context,
-            Configuration.Builder().setExecutor { }.build(),
-        )
-        EnrollmentVault(context).destroy()
-    }
+    @get:Rule
+    val workManager = org.kysecurity.mail.FakeWorkManager()
 
+    @Before
     @After
     fun noEnrollmentStays() {
         EnrollmentVault(context).destroy()
