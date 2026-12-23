@@ -22,6 +22,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.ComposeActivity
+import org.kysecurity.mail.awaitDestroyed
 import org.kysecurity.mail.data.ContactEntity
 import org.kysecurity.mail.data.DataRuntime
 import org.kysecurity.mail.security.EphemeralAttachmentBytes
@@ -201,6 +202,8 @@ class RevokedAccountTest {
             try {
                 onMain { old.recreate() }
                 assertEquals("shown", true, rebuilt.poll(20, java.util.concurrent.TimeUnit.SECONDS))
+                // close() can't work with a screen that is still on its way out.
+                scenario.awaitDestroyed()
             } finally {
                 app.unregisterActivityLifecycleCallbacks(callbacks)
             }
