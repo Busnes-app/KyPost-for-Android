@@ -917,7 +917,11 @@ class SecuritySettingsActivity : LockedActivity() {
             // save promotes it.
             appLockManager.deriveAndCacheCredentialKeys(newPin)
             if (secretToRewrap != null) {
-                PushRuntime.graph(this@SecuritySettingsActivity).repository.savePairing(secretToRewrap)
+                try {
+                    PushRuntime.graph(this@SecuritySettingsActivity).repository.savePairing(secretToRewrap)
+                } catch (e: org.kysecurity.mail.push.PairingNotSavedException) {
+                    android.util.Log.e("SecuritySettings", "The staged copy of the secret stays in use", e)
+                }
             }
         }
         true
@@ -1092,8 +1096,14 @@ class SecuritySettingsActivity : LockedActivity() {
         // the credential gate off, so the secret is deliberately written back in the clear. This is
         // the one call site in the app where a plaintext write is correct, which is precisely why
         // the posture is now stated rather than inferred from a missing key.
-        store.savePairing(currentPairing, gateEnabled = false)
-        return true
+        return try {
+            store.savePairing(currentPairing, gateEnabled = false)
+            true
+        } catch (e: org.kysecurity.mail.push.PairingNotSavedException) {
+            // Still wrapped, so the gate must stay on.
+            android.util.Log.e("SecuritySettings", "Could not unwrap the pairing secret", e)
+            false
+        }
     }
 
     /** Every change that weakens protection runs [apply] only after the same throttled PIN check

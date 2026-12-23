@@ -99,6 +99,9 @@ internal object HostedSignIn {
     }
 }
 
+internal fun signInFailure(context: Context, e: Exception): String =
+    (e as? PairingNotSavedException)?.message ?: context.getString(R.string.book_signin_failed)
+
 /** A verified HTTPS callback is still an untrusted Intent. Only a live matching flow may proceed. */
 class HostedCallbackActivity : LockedActivity() {
     override val openWhilePaused = true
@@ -113,8 +116,8 @@ class HostedCallbackActivity : LockedActivity() {
                 startActivity(Intent(this@HostedCallbackActivity, ContactsListActivity::class.java))
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                Toast.makeText(this@HostedCallbackActivity, R.string.book_signin_failed, Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@HostedCallbackActivity, signInFailure(this@HostedCallbackActivity, e), Toast.LENGTH_LONG).show()
             } finally {
                 flow.clear()
                 finish()

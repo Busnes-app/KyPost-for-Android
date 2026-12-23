@@ -1,6 +1,7 @@
 package org.kysecurity.mail.security
 
 import android.content.Context
+import org.kysecurity.mail.push.PairingNotSavedException
 import org.kysecurity.mail.push.PushRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -22,12 +23,17 @@ suspend fun rewrapPairingIfNeeded(context: Context, appLockManager: AppLockManag
         // currently-unwrapped one comes back the same either way.
         val currentPairing = securePairingStore.pairingSnapshot(credentialKeys) ?: return@withContext
         if (currentPairing.deviceSecret.isNullOrBlank()) return@withContext
-        // gateEnabled = true is checked, not assumed: the early return above already established it.
-        securePairingStore.savePairing(
-            currentPairing,
-            gateEnabled = true,
-            credentialKeys = credentialKeys,
-            credentialSalt = credentialSalt,
-        )
+        try {
+            // gateEnabled = true is checked, not assumed: the early return above already established it.
+            securePairingStore.savePairing(
+                currentPairing,
+                gateEnabled = true,
+                credentialKeys = credentialKeys,
+                credentialSalt = credentialSalt,
+            )
+        } catch (e: PairingNotSavedException) {
+            // The stored pairing is as it was, and the next unlock tries again.
+            android.util.Log.e("CredentialGateSync", "Could not re-wrap the pairing secret", e)
+        }
     }
 }

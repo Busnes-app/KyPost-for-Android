@@ -229,6 +229,10 @@ class PushRepository(
         }
     }
 
+    /** Whether no account's data is kept here, or only what an unfinished unpair has yet to remove. */
+    fun keepsNoAccount(): Boolean =
+        securePairingStore.storedAccount() == null || securePairingStore.unfinishedLeaving() != null
+
     /** The account's rows in Room, or the whole file when no graph is open in this process. */
     override fun contactsOwner(): ReconnectExpectation? = securePairingStore.contactsOwner()
 

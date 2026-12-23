@@ -281,9 +281,16 @@ class PushSyncCoordinatorOrderingTest {
         val store = FakePushStore(pairing = existing).apply { refusesPairings = true }
         val coordinator = coordinator(store, { req -> response(req, body("secret-again"), 200) })
 
-        assertTrue(runCatching { runBlocking { coordinator.attemptPairing(existing) } }.isFailure)
+        val results = runBlocking { listOf(coordinator.attemptPairing(existing), coordinator.syncCurrentPairingToken()) }
 
+        for (result in results) {
+            assertEquals(
+                "This phone could not save the pairing. Free some space and pair again.",
+                (result as NativeRegistrationResult.Error).message,
+            )
+        }
         assertEquals(emptyList<Any>(), store.confirmed)
+        assertEquals("nothing was removed", emptyList<String>(), store.events)
     }
 
     /** Not a replacement: same account, so the mailbox is never touched. */

@@ -40,7 +40,12 @@ abstract class LockedActivity : AppCompatActivity() {
     /** [onStartUnlocked] was skipped for a pause and is still owed. */
     private var startOwed = false
 
-    private fun isPaused(): Boolean = !openWhilePaused && !org.kysecurity.mail.demo.DemoMode.isActive() &&
+    /** This screen's place in [RemovedAccountCover]. */
+    private var number = 0
+
+    private fun isPaused(): Boolean = !openWhilePaused && (RemovedAccountCover.state.value.covering || accountPaused())
+
+    private fun accountPaused(): Boolean = !org.kysecurity.mail.demo.DemoMode.isActive() &&
         org.kysecurity.mail.push.PushRuntime.graph(this).access.isPaused
 
     private fun applyPause() {
@@ -83,6 +88,17 @@ abstract class LockedActivity : AppCompatActivity() {
             // harvesting taps meant for us. See [applyOverlayProtection].
             window.applyOverlayProtection()
         }
+        number = RemovedAccountCover.numberOf(savedInstanceState, keepRestored = openWhilePaused)
+        if (RemovedAccountCover.state.value.hasClosed(number)) {
+            redirectedToUnlock = true
+            if (isTaskRoot) startActivity(Intent(this, org.kysecurity.mail.MainActivity::class.java))
+            finish()
+            return
+        }
+        lifecycleScope.launch {
+            // Not only while started: a screen behind others is closed just the same.
+            RemovedAccountCover.state.collect { if (it.hasClosed(number)) finish() }
+        }
         if (!passesStartupTripwire()) return
         redirectToUnlockIfLocked()
         if (redirectedToUnlock || isFinishing) return
@@ -107,6 +123,11 @@ abstract class LockedActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        RemovedAccountCover.save(outState, number)
     }
 
     /** The side the rail was laid out for; a screen resumed after the setting changed rebuilds. */

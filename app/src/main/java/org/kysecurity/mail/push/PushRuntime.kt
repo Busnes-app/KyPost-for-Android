@@ -116,12 +116,14 @@ class PushGraph(context: Context) {
         // A registration that finished while this waited gave the device a new credential.
         if (current?.deviceId != asked.deviceId || current?.deviceSecret != asked.deviceSecret) return@withRegistrationsHeld
         withContext(NonCancellable) {
+            org.kysecurity.mail.security.RemovedAccountCover.cover()
             // Null pairing: the server has already removed this device.
             val result = repository.unpairDevice(deregisterClient, pairing = null)
             // Nothing was removed, so nothing may say it was. The pause that hides it all stays, and
             // the next recheck, or the one at the next start, asks again and tries again.
             if (result === UnpairOutcome.NotStarted) {
                 android.util.Log.e("PushGraph", "The phone could not save that the account is ending; it stays paused")
+                org.kysecurity.mail.security.RemovedAccountCover.lift()
                 return@withContext
             }
             if (result.cleanupIncomplete) {

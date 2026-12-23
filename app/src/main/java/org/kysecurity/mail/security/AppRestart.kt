@@ -32,6 +32,16 @@ object AppRestart {
     /** Ends every screen still holding a removed account's data. Back to the start screen when the
      *  app is in use, otherwise the next launch opens it. */
     suspend fun closeScreens(context: android.content.Context) = withContext(Dispatchers.Main) {
+        try {
+            closeTasks(context)
+        } finally {
+            // Closes the screens too, also those in another app's task. The start screen opened above
+            // is not built before this returns, so it is not one of them.
+            RemovedAccountCover.close()
+        }
+    }
+
+    private fun closeTasks(context: android.content.Context) {
         val inUse = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
             .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         if (inUse) {
