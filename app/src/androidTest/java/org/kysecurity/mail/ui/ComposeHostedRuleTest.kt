@@ -10,7 +10,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.chip.Chip
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -48,13 +47,21 @@ class ComposeHostedRuleTest {
     @Volatile
     private var answer = 200
 
-    /** Holds back the next lookup that asks for `out@`, until it is counted down. */
-    private val held = AtomicReference<CountDownLatch?>()
+    /** While set, lookups that ask for `out@` wait for it, also after it was taken away again. */
+    @Volatile
+    private var hold: CountDownLatch? = null
+
+    /** A lookup for `out@` alone is waiting. */
+    @Volatile
+    private var waiting = false
 
     /** The hosted lookup: `key@` has a key and `none@` doesn't, both on the server; others are outside. */
     private val server = OkHttpClient.Builder().addInterceptor { chain ->
         val sent = okio.Buffer().also { chain.request().body?.writeTo(it) }.readUtf8()
-        if ("out@" in sent) held.getAndSet(null)?.await(20, TimeUnit.SECONDS)
+        hold?.takeIf { "out@" in sent }?.let {
+            if ("key@" !in sent) waiting = true
+            it.await(20, TimeUnit.SECONDS)
+        }
         val results = Regex("[a-z]+@[a-z.]+").findAll(sent).map { it.value }.joinToString(",") {
             """{"address":"$it","hasKey":${it.startsWith("key@")},"hosted":${it.endsWith("@krotri.example")}}"""
         }
@@ -181,13 +188,15 @@ class ComposeHostedRuleTest {
         compose("key@krotri.example") { scenario ->
             try {
                 scenario.waitFor("Encrypt to turn on") { it.encrypt().isChecked && !it.encrypt().isEnabled }
-                held.set(slow)
+                hold = slow
                 scenario.onActivity {
                     val to = it.findViewById<RecipientInputView>(R.id.composeToInput)
-                    chips(to).single().performCloseIconClick()
+                    // In this order: with nobody left in between, Encrypt would be off before Send.
                     to.addRecipient("out@far.example")
+                    chips(to).first().performCloseIconClick()
                 }
-                scenario.waitFor("the first check to be on its way") { held.get() == null }
+                scenario.waitFor("the check to be on its way") { waiting }
+                hold = null
                 scenario.onActivity {
                     assertTrue("Encrypt is off already: this would prove nothing", it.encrypt().isChecked)
                     it.sendForTest()
