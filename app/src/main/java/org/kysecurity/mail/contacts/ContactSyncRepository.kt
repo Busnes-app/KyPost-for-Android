@@ -254,10 +254,38 @@ class ContactSyncRepository(
 
     /** "No": the held contacts are removed from this device; [account]'s are pulled next. */
     suspend fun removeKeptContacts(account: ReconnectExpectation): Boolean = answerKeptContacts(account) {
+        clearHeldContacts()
+    }
+
+    private suspend fun clearHeldContacts() {
         db.contactDao().clearAll()
         db.pendingContactChangeDao().clearAll()
         db.groupDao().clearAll()
         db.importedDeviceContactDao().clearAll()
+    }
+
+    /** What the phone holds that is not known to be [account]'s, or null when there is nothing: contacts, and
+     *  groups and unsent changes even without one. Owners don't count once nothing of theirs is left. */
+    internal suspend fun heldForAnother(account: ReconnectExpectation): Int? {
+        if (ownerStore?.contactsOwner() == account) return null
+        val contacts = db.contactDao().allUids().size
+        val rest = db.pendingContactChangeDao().getAllPending().isNotEmpty() || db.groupDao().getAll().isNotEmpty()
+        return contacts.takeIf { it > 0 || rest }
+    }
+
+    /** The user's answer when [account] could not sign in for them. False, changing nothing, once session
+     *  [session] has ended or they are [account]'s. */
+    internal suspend fun removeHeldForAnother(account: ReconnectExpectation, session: Long): Boolean = syncMutex.withLock {
+        val store = ownerStore ?: return@withLock false
+        if (heldForAnother(account) == null) return@withLock false
+        val removed = db.withTransaction {
+            if (!ProcessState.isCurrent(session)) return@withTransaction false
+            clearHeldContacts()
+            db.contactSyncStateDao().clearAll()
+            true
+        }
+        if (removed) store.setContactsOwner(null)
+        removed
     }
 
     private suspend fun answerKeptContacts(account: ReconnectExpectation, change: suspend () -> Unit): Boolean =

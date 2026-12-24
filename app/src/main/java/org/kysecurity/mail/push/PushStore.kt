@@ -65,6 +65,8 @@ interface PushStore {
      *  nothing, once that session has ended. */
     suspend fun storeUnifiedPushEndpoint(endpoint: String?, p256dh: String?, auth: String?, generation: Long): Boolean
     suspend fun updateSyncState(lastSyncAtEpochMs: Long?, syncError: String?)
+    /** The server has [deviceId]'s push address, or null: the last attempt to give it one failed. */
+    suspend fun markRegistered(deviceId: String?)
     /** A push arrived over the transport; resets the heartbeat's quiet clock. */
     suspend fun markPushReceived(nowEpochMs: Long, generation: Long? = null)
 

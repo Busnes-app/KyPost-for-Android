@@ -87,6 +87,18 @@ class PullHeartbeatTest {
         assertEquals(1, h.armed.get())
     }
 
+    /** After a browser sign-in the server has nowhere to push to yet, whenever the last pull was. */
+    @Test
+    fun aHostedPairingWithoutAPushAddress_pollsEveryTime() = runBlocking {
+        val store = FakePushStore(pairing = pairing.copy(serverUrl = "https://mail.staging.krotri.app"))
+        store.updateSyncState(lastSyncAtEpochMs = now - 1, syncError = null)
+        val h = Harness(store, now, """{"deliveryMode":"push","cursor":0,"notifications":[]}""")
+
+        assertEquals(PullOutcome.Pulled(0), h.coordinator.pullOnce())
+        store.markRegistered("dev-1")
+        assertEquals(PullOutcome.PushHealthy, h.coordinator.pullOnce())
+    }
+
     @Test
     fun pushModeQuietPastTheThreshold_pollsAndDeliversWhatPushMissed() = runBlocking {
         val store = pushModeStore(lastPushAt = now - threshold)

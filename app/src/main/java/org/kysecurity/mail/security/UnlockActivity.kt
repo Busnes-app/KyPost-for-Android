@@ -21,6 +21,7 @@ import org.kysecurity.mail.R
 import org.kysecurity.mail.StatusTone
 import org.kysecurity.mail.applyStatusText
 import org.kysecurity.mail.applyThemeToActivity
+import org.kysecurity.mail.hosted.HostedSignIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,8 +126,11 @@ class UnlockActivity : AppCompatActivity() {
     }
 
     private fun proceedIntoApp() {
+        // Alone, or the screens behind it would come to the front and take its unlock prompt away. It opens
+        // the app itself when it ends.
+        val signIn = HostedSignIn.intentToGoOn(this)
         startActivity(
-            Intent(this, MainActivity::class.java)
+            signIn ?: Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         finish()

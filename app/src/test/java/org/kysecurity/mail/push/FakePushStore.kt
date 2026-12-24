@@ -128,6 +128,10 @@ internal class FakePushStore(
         backing.value = backing.value.copy(lastTokenSyncAtEpochMs = lastSyncAtEpochMs, syncError = syncError)
     }
 
+    override suspend fun markRegistered(deviceId: String?) {
+        backing.value = backing.value.copy(registeredDeviceId = deviceId)
+    }
+
     override suspend fun pullCursor(subscriberId: String): Long {
         events += "readCursor:$cursor"
         return cursor

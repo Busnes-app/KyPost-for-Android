@@ -24,12 +24,15 @@ import okhttp3.TlsVersion
 import org.bouncycastle.crypto.hpke.HPKE
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.ProcessState
+import org.kysecurity.mail.contacts.ContactsRuntime
+import org.kysecurity.mail.data.ContactEntity
 import org.kysecurity.mail.data.DataRuntime
 import org.kysecurity.mail.data.HostedBook
 import org.kysecurity.mail.pgp.xwingKeyPair
@@ -38,6 +41,7 @@ import org.kysecurity.mail.push.ChannelTeardown
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PushReceiver
 import org.kysecurity.mail.push.PushRuntime
+import org.kysecurity.mail.push.ReconnectExpectation
 import org.kysecurity.mail.security.SecurityWipe
 
 /** Browser sign-in on a phone that can't reach Firebase, after another account was removed. The whole way from the
@@ -48,11 +52,13 @@ class HostedSignInOldAccountTest {
     private val repo get() = PushRuntime.graph(context).repository
     private val origin = "https://mail.staging.krotri.app"
     private val issuer = "https://id.staging.krotri.app"
-    private val asked = mutableListOf<String>()
+    private val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     @Before
     fun start(): Unit = runBlocking {
         SecurityWipe.startupVerdict.await()
+        // Before the graph is built: it answers for the server from then on, and nothing leaves the phone.
+        PushRuntime.callFactoryForTest = server(emptyMap())
         PushRuntime.invalidate()
         clean()
         ChannelTeardown.forTest = { false } // Firebase is away
@@ -67,7 +73,17 @@ class HostedSignInOldAccountTest {
         ChannelTeardown.forTest = null
         repo.clearPairing(routesDealtWith = true)
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
-        DataRuntime.graph(context).database.hostedBookDao().forget()
+        val db = DataRuntime.graph(context).database
+        db.hostedBookDao().forget()
+        db.contactDao().clearAll()
+        repo.setContactsOwner(null)
+    }
+
+    @After
+    fun realServer() {
+        PushRuntime.callFactoryForTest = null
+        PushRuntime.invalidate()
+        ContactsRuntime.invalidate()
     }
 
     @Test
@@ -80,6 +96,7 @@ class HostedSignInOldAccountTest {
     private fun goesThrough(serverTold: Boolean): Unit = runBlocking {
         repo.unpairDevice(PushRuntime.graph(context).deregisterClient, serverRemovedIt = serverTold)
         assertEquals("nothing is left over, so this proves nothing", setOf(CHANNEL_TRANSPORT), SecurityWipe.transportsOwed(context))
+        aPushAddress()
         signIn()
         assertEquals("new", repo.pairingForAuthenticatedCall()?.subscriberId)
 
@@ -98,11 +115,98 @@ class HostedSignInOldAccountTest {
         repo.unpairDevice(PushRuntime.graph(context).deregisterClient, serverRemovedIt = true)
         assertTrue(SecurityWipe.markOwed(context))
         assertTrue(runCatching { signIn() }.isFailure)
-        assertEquals(emptyList<String>(), asked)
+        assertEquals(emptyList<String>(), asked.toList())
         assertNull(repo.pairingForAuthenticatedCall())
     }
 
-    private suspend fun signIn() {
+    /** As if a distributor had answered, so nothing here needs Google. */
+    private suspend fun aPushAddress() =
+        repo.storeUnifiedPushEndpoint("https://push.example/1", "p", "a", ProcessState.generation())
+
+    private suspend fun waitFor(what: String, met: suspend () -> Boolean) {
+        val end = System.currentTimeMillis() + 15_000
+        while (!met()) {
+            assertTrue("never: $what", System.currentTimeMillis() < end)
+            Thread.sleep(50)
+        }
+    }
+
+    @Test
+    fun endsWithARegisteredPhoneThatKnowsTheKeyOfTheNextCertificate(): Unit = runBlocking {
+        repo.clearPairing(routesDealtWith = true)
+        aPushAddress()
+        signIn()
+        waitFor("registered") { !repo.state.first().registrationOwed }
+        waitFor("key learned") { repo.currentTlsPin()?.relayIdentityKey == KEY }
+        assertEquals(1, asked.count { it.endsWith("/native/refresh") })
+        assertFalse(asked.any { it.endsWith("/native/register") })
+    }
+
+    /** The registration did not get through before the app was stopped; a pull did. */
+    @Test
+    fun isRegisteredAtTheNextStartWhenTheFirstTryFailed(): Unit = runBlocking {
+        repo.clearPairing(routesDealtWith = true)
+        aPushAddress()
+        refreshCode = 503
+        signIn()
+        waitFor("tried") { asked.any { it.endsWith("/native/refresh") } }
+        repo.updateSyncState(System.currentTimeMillis(), null)
+
+        refreshCode = 200
+        PushRuntime.invalidate()
+        assertTrue(repo.state.first().registrationOwed)
+        PushRuntime.graph(context).syncCoordinator.registerIfOwed()
+        assertFalse(repo.state.first().registrationOwed)
+        assertEquals(KEY, repo.currentTlsPin()?.relayIdentityKey)
+    }
+
+    @Test
+    fun takesTheNewDeviceBackWhenTheUnlockIsCancelled(): Unit = runBlocking {
+        repo.clearPairing(routesDealtWith = true)
+        assertTrue(runCatching { signIn(cancelled = true) }.isFailure)
+        assertEquals(listOf("device-2"), takenBack)
+        assertNull(repo.pairingForAuthenticatedCall())
+    }
+
+    @Test
+    fun saysThatAnotherAccountIsConnectedAndTakesTheNewDeviceBack(): Unit = runBlocking {
+        assertTrue(runCatching { signIn() }.exceptionOrNull() is OtherAccountException)
+        assertEquals(listOf("device-2"), takenBack)
+        assertEquals("old", repo.pairingForAuthenticatedCall()?.subscriberId)
+    }
+
+    @Test
+    fun saysThatContactsAreInTheWayAndGoesThroughWithoutThem(): Unit = runBlocking {
+        val db = DataRuntime.graph(context).database
+        db.contactDao().upsertAll(listOf(ContactEntity(uid = "u", rev = 1, fn = "Jane")))
+        repo.setContactsOwner(ReconnectExpectation("old", "https://127.0.0.1:1"))
+        repo.clearPairing(keepContacts = true, routesDealtWith = true)
+
+        val held = runCatching { signIn() }.exceptionOrNull() as HeldContactsException
+        assertEquals(1, held.count)
+        assertEquals("nothing goes before the answer", listOf("u"), db.contactDao().allUids())
+
+        val contacts = ContactsRuntime.graph(context).repository
+        assertFalse("not in a session that has ended", contacts.removeHeldForAnother(held.account, ProcessState.generation() - 1))
+        assertTrue(contacts.removeHeldForAnother(held.account, ProcessState.generation()))
+        assertEquals(emptyList<String>(), db.contactDao().allUids())
+        signIn()
+        assertEquals("new", repo.pairingForAuthenticatedCall()?.subscriberId)
+    }
+
+    /** Whose they were doesn't matter once none is left. */
+    @Test
+    fun goesThroughWhenNothingOfTheOtherAccountIsLeft(): Unit = runBlocking {
+        repo.setContactsOwner(ReconnectExpectation("old", "https://127.0.0.1:1"))
+        repo.clearPairing(keepContacts = true, routesDealtWith = true)
+        signIn()
+        assertEquals("new", repo.pairingForAuthenticatedCall()?.subscriberId)
+    }
+
+    private val takenBack = mutableListOf<String?>()
+    private var refreshCode = 200
+
+    private suspend fun signIn(cancelled: Boolean = false) {
         val flow = MailHandoff(origin, issuer, "mail", ProcessState.generation())
         val start = flow.start()
         val redirect = "$origin/auth/android/callback"
@@ -122,8 +226,8 @@ class HostedSignInOldAccountTest {
         }
         val raw = "$redirect?state=s1&code=c1#kh_pk=xwing:1&kh_rv=$generation&kh_kv=1&kh=${b64url(seal(flow.seed, binding, generation))}"
         val replies = mapOf("/api/auth/native/oidc/exchange" to exchanged, "/api/auth/sso/keyring-binding" to binding)
-        HostedCompletion.complete(context, flow, raw, server(replies), { false }) { pair, scope, _ ->
-            HostedBook(subscriber = pair.subscriberId, device = pair.deviceId!!, scope = scope.encode(), iv = ByteArray(12), wrapped = ByteArray(48))
+        HostedCompletion.complete(context, flow, raw, server(replies), { false }, { takenBack += it.deviceId }) { pair, scope, _ ->
+            if (cancelled) null else HostedBook(subscriber = pair.subscriberId, device = pair.deviceId!!, scope = scope.encode(), iv = ByteArray(12), wrapped = ByteArray(48))
         }
     }
 
@@ -147,9 +251,15 @@ class HostedSignInOldAccountTest {
         return OkHttpClient.Builder().addInterceptor { chain ->
             val path = chain.request().url.encodedPath
             asked += path
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            val refresh = path.endsWith("/native/refresh")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (refresh) refreshCode else 200).message("OK")
                 .handshake(Handshake.get(TlsVersion.TLS_1_3, CipherSuite.TLS_AES_128_GCM_SHA256, listOf(certificate), emptyList()))
-                .body(replies.getValue(path).toString().toResponseBody()).build()
+                .body((replies[path]?.toString() ?: if (refresh) REFRESHED else "{}").toResponseBody()).build()
         }.build()
+    }
+
+    private companion object {
+        const val KEY = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+        const val REFRESHED = """{"ok":true,"deviceId":"device-2","transport":"unifiedpush","relayIdentityKey":"$KEY"}"""
     }
 }

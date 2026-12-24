@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Signing in with a Krotri account now sets up notifications right away and opens the inbox. The
+  sign-in goes on after you unlock the app or turn the phone. If another account or its contacts are
+  in the way, the app says so and offers to remove the contacts. A sign-in that fails leaves no
+  device behind on the server.
+- A draft that is restored twice in a row keeps Encrypt and Sign.
 - Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected
   answer. They are deleted only when you unpair, or when two separate checks confirm the phone
   was removed from your account. Every open screen of the account then closes and a notification

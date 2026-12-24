@@ -354,9 +354,13 @@ abstract class LockedActivity : AppCompatActivity() {
         if (!startOwed) onStartUnlocked()
     }
 
+    /** The app is locked, so this screen is about to finish: the last moment to keep what it was opened with. */
+    protected open fun onLockedOut() = Unit
+
     private fun redirectToUnlockIfLocked() {
         if (redirectedToUnlock || isFinishing || !isLocked()) return
         redirectedToUnlock = true
+        onLockedOut()
         startActivity(Intent(this, UnlockActivity::class.java))
         finish()
     }

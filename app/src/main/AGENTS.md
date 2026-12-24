@@ -1034,6 +1034,17 @@ Owns production Android app code and resources.
   to local contacts and group refresh. Use the non-secret stored origin even when locked.
   Recheck at Room writes. Unknown origins cannot authorize mirroring or mutation. Leave the offline sample database independent.
   Only `HostedSignIn` may install the scoped Mail subkey after verified App Link sign-in.
+  - That sign-in stores the pairing before the server has a push address. `PushState.registrationOwed`
+    says so by the device that was last registered, never by the time of the last sync, which a pull
+    writes too. `PushSyncCoordinator.registerIfOwed` settles it after the sign-in, at the start and on
+    every return to the app, also when the key for the next certificate is missing. Until then every
+    pull goes out. Self-hosted pairings owe nothing: they register while pairing.
+  - An answer that finds the app locked waits in `PendingSignIn` (memory only, gone with the sign-in, after
+    18 minutes and at `ProcessState.resetAll`); `UnlockActivity` goes on to it alone and opens nothing else.
+  - From the exchange on the server has a device for this phone. If anything fails before it is stored, the
+    app deregisters it, also when the screen is closed. Another account, and contacts that aren't this
+    account's, are named; the contacts go only when the user says so (`removeHeldForAnother`).
+  - The callback's task is hidden from the recents, so it opens the inbox in the app's own task.
   `HostedBookSync` runs from the foreground Contacts screen after a system unlock.
   Suppress automatic refresh only within 30 seconds of a successful sync on the same
   device with no pending edits. Manual refresh always bypasses this freshness window.

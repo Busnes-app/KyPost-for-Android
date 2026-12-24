@@ -14,7 +14,10 @@ object PendingPairingLink : ProcessScopedState {
 
     init { ProcessState.register(this) }
 
-    fun set(pairing: PairingData) = held.set(pairing)
+    /** False, holding nothing, once session [session] has ended: what an account that is gone asked for
+     *  pairs nobody. */
+    fun set(pairing: PairingData, session: Long): Boolean =
+        ProcessState.whileCurrent(session) { held.set(pairing) } != null
 
     fun take(): PairingData? = held.getAndSet(null)
 

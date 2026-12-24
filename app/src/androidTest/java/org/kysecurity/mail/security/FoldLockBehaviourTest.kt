@@ -18,20 +18,30 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.BuildConfig
 import org.kysecurity.mail.EmailDetailActivity
 import org.kysecurity.mail.InboxActivity
+import org.kysecurity.mail.MainActivity
+import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
 import org.kysecurity.mail.contacts.ContactsRuntime
 import org.kysecurity.mail.contacts.device.DeviceContactsRuntime
+import org.kysecurity.mail.hosted.HostedCallbackActivity
+import org.kysecurity.mail.hosted.HostedSignIn
+import org.kysecurity.mail.hosted.MailHandoff
 import org.kysecurity.mail.mail.MailRuntime
 
 /** Never let this class reach LockoutPolicy.WIPE_THRESHOLD: at most one PIN attempt per test. */
@@ -150,6 +160,53 @@ class FoldLockBehaviourTest {
             instrumentation.removeMonitor(inboxMonitor)
             instrumentation.removeMonitor(unlockMonitor)
         }
+    }
+
+    /** The browser comes back later than the lock allows. Its answer waits for the PIN and is not lost. */
+    @Test
+    fun aBrowserSignInGoesOnAfterTheUnlock() {
+        assumeTrue("Only Krotri builds sign in through the browser.", BuildConfig.HOSTED_SERVER.isNotEmpty())
+        val origin = "https://mail.staging.krotri.app"
+        val flow = MailHandoff(origin, "https://id.staging.krotri.app", "mail", ProcessState.generation())
+        val start = flow.start()
+        flow.authorize(buildJsonObject {
+            put("state", "s1")
+            put("authorize_url", "https://id.staging.krotri.app/authorize?state=s1&client_id=mail&nonce=n1&keyring_pk=${flow.pk}" +
+                "&redirect_uri=$origin/auth/android/callback&code_challenge_method=S256" +
+                "&code_challenge=${start.getValue("code_challenge").jsonPrimitive.content}")
+        })
+        HostedSignIn.waitFor(flow)
+        appLockManager.lockNow()
+        try {
+            val unlock = awaitCreated(UnlockActivity::class.java) {
+                context.startActivity(
+                    Intent(context, HostedCallbackActivity::class.java)
+                        .setData(android.net.Uri.parse("$origin/auth/android/callback?state=s1&code=c1#kh=x"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            assertNotNull("The locked app never asked for the PIN.", unlock)
+            assertTrue("The unlock prompt never reached RESUMED.", awaitResumed(unlock!!))
+            assertNotNull("The answer was not kept.", HostedSignIn.intentToGoOn(context))
+
+            // Blocked, or it would go on to the real server.
+            val goesOn = instrumentation.addMonitor(HostedCallbackActivity::class.java.name, null, true)
+            val inbox = instrumentation.addMonitor(MainActivity::class.java.name, null, true)
+            try {
+                instrumentation.runOnMainSync {
+                    unlock.findViewById<android.widget.EditText>(R.id.unlockPinField).setText(TEST_PIN)
+                    unlock.findViewById<android.view.View>(R.id.unlockSubmitButton).performClick()
+                }
+                assertTrue("The unlock did not go back to the sign-in.", awaitOnMain { goesOn.hits == 1 })
+                assertEquals("The app opened over the sign-in.", 0, inbox.hits)
+            } finally {
+                instrumentation.removeMonitor(goesOn)
+                instrumentation.removeMonitor(inbox)
+            }
+        } finally {
+            HostedSignIn.resetForNewSession()
+        }
+        assertNull("An ended sign-in still had an answer.", HostedSignIn.intentToGoOn(context))
     }
 
     /** The emulator has no real split, so the primary is re-started (onStart gate), not recreated. */

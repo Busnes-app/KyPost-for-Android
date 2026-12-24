@@ -79,6 +79,8 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
                 // The pairing token is single-use; only retry a pairing whose initial sync never completed.
                 if (state.lastTokenSyncAtEpochMs == null) {
                     graph.syncCoordinator.resyncActiveTransport()
+                } else {
+                    graph.syncCoordinator.registerIfOwed()
                 }
                 // Re-read delivery mode & drain any queued pull notifications on open.
                 graph.pullCoordinator.pullNowAsync()
