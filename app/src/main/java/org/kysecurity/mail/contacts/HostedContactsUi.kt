@@ -19,8 +19,7 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
     private var running: Job? = null
     private val freshness = BookFreshness()
 
-    /** The device whose sign-in the server refused without saying that it was removed. Its data and key stay. */
-    private var refused: String? = null
+    private val refused = RefusedSignIn()
 
     fun stop() { running?.cancel() }
 
@@ -39,7 +38,7 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 if (!automatic) HostedSignIn.begin(activity)
                 return@launch
             }
-            if (!automatic && refused == record.device) {
+            if (!automatic && refused.covers(record.wrapped)) {
                 HostedSignIn.begin(activity)
                 return@launch
             }
@@ -58,7 +57,7 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                     val complete = HostedBookSync(db, repo, graph.repository::pairingForAuthenticatedCall,
                         graph.repository::contactsOwner, remote.origin, remote::book, ::active).run(record, key, ::resolve)
                     if (complete) {
-                        refused = null
+                        refused.clear()
                         freshness.synced(record.device, android.os.SystemClock.elapsedRealtime())
                         if (!automatic) message(R.string.contacts_sync_success)
                     }
@@ -87,7 +86,7 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                                 }
                             },
                             askForSignIn = {
-                                refused = record.device
+                                refused.note(record.wrapped)
                                 activity.showBookSignIn(true)
                             },
                         ).handle(e.reason),
@@ -145,6 +144,20 @@ internal class BookUnauthorized(
             R.string.contacts_book_sign_in_needed
         }
     }
+}
+
+/**
+ * The sign-in the server refused without saying that the phone was removed; its data and key stay.
+ * Known by its wrapped key: the device ID can be the same after a new sign-in, the wrapped key never is.
+ */
+internal class RefusedSignIn {
+    private var wrapped: ByteArray? = null
+
+    fun note(wrapped: ByteArray) { this.wrapped = wrapped }
+
+    fun covers(wrapped: ByteArray) = this.wrapped?.contentEquals(wrapped) == true
+
+    fun clear() { wrapped = null }
 }
 
 // Avoid another unlock prompt on short foreground transitions after a successful sync.

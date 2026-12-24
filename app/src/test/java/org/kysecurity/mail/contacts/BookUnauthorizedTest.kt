@@ -2,6 +2,8 @@ package org.kysecurity.mail.contacts
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.kysecurity.mail.R
 
@@ -36,5 +38,17 @@ class BookUnauthorizedTest {
     fun anExpiredSessionAsksForPairingAgain() {
         assertEquals(R.string.contacts_sync_unauthorized, handle("session_expired"))
         assertEquals(listOf("end session"), done)
+    }
+
+    /** Also when the first refresh after the new sign-in fails for another reason, and so clears nothing. */
+    @Test
+    fun aNewSignInIsNotTheRefusedOne() {
+        val refused = RefusedSignIn()
+        assertFalse(refused.covers(byteArrayOf(1, 2)))
+
+        refused.note(byteArrayOf(1, 2))
+
+        assertTrue(refused.covers(byteArrayOf(1, 2)))
+        assertFalse(refused.covers(byteArrayOf(3, 4)))
     }
 }
