@@ -326,6 +326,9 @@ class DeviceEnrollmentActivity : LockedActivity() {
         headline.setText(headlineFor(state))
         detail.setText(detailFor(state))
 
+        checkAgainButton.setText(
+            if (state is EnrollmentUiState.Failed) R.string.email_pgp_retry_button else R.string.enrollment_check_again,
+        )
         checkAgainButton.visibility =
             if (offersCheckAgain(state, idle)) View.VISIBLE else View.GONE
         closeButton.setText(
@@ -389,6 +392,7 @@ class DeviceEnrollmentActivity : LockedActivity() {
         FailureReason.NO_SECURE_LOCK_SCREEN -> R.string.enrollment_failed_no_lock_screen
         FailureReason.NO_DEVICE_KEY -> R.string.enrollment_failed_no_device_key
         FailureReason.PUBLISH_REJECTED -> R.string.enrollment_failed_generic
+        FailureReason.NO_ANSWER -> R.string.enrollment_failed_no_answer
         FailureReason.ENVELOPE_MALFORMED -> R.string.enrollment_failed_generic
         FailureReason.RETIRED_ENVELOPE -> R.string.enrollment_failed_retired_envelope
         FailureReason.SEAL_FAILED -> R.string.enrollment_failed_generic
