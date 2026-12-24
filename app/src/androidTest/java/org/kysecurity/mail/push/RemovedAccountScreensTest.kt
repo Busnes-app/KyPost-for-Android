@@ -85,7 +85,9 @@ class RemovedAccountScreensTest {
     }
 
     @Test
-    fun theAppsOwnQuestionEndsThem() = endsTheScreens {
+    fun theAppsOwnQuestionEndsThem() = endsTheScreens { askNow() }
+
+    private suspend fun askNow() {
         // Opening the screens may have asked a moment ago, and then this would wait its time.
         AccountAccess::class.java.getDeclaredField("askedAtMs").apply { isAccessible = true }.set(graph.access, null)
         graph.access.recheckOnReturn()
@@ -104,7 +106,7 @@ class RemovedAccountScreensTest {
 
     /** The pairing takes its pause with it, so nothing but the cover hides the old mail by then. */
     @Test
-    fun anErrorOnceThePairingIsGoneEndsThemToo() = endsTheScreens(failAt = "pairingGone") { graph.access.recheck(0) }
+    fun anErrorOnceThePairingIsGoneEndsThemToo() = endsTheScreens(failAt = "pairingGone") { askNow() }
 
     /** Nothing is removed yet: the account stays, paused as before and not stuck, until a later try works. */
     @Test
@@ -120,7 +122,7 @@ class RemovedAccountScreensTest {
             }
         }
         removed = true
-        runBlocking { graph.access.recheck(0) }
+        runBlocking { askNow() }
 
         assertTrue(failures > 0)
         assertEquals("device", runBlocking { graph.repository.pairingForAuthenticatedCall() }?.deviceId)
@@ -188,10 +190,16 @@ class RemovedAccountScreensTest {
         waitUntil("every screen of the account has ended") { screens().none { it in old && !it.isFinishing } }
         assertNull(runBlocking { graph.repository.pairingForAuthenticatedCall() })
         waitUntil("the notice is there") { notice() != null }
-        assertFalse(SecurityWipe.wipeInterrupted(context))
         assertEquals(failAt != null, failed)
+        if (failAt == null) assertFalse(SecurityWipe.wipeInterrupted(context))
         assertFalse(RemovedAccountCover.state.value.covering)
         waitUntil("the start screen is open") { screens().any { it !in old && !it.isFinishing } }
+        // An error ends in a full wipe. In a running app Android may put the empty web view folder back; the next start removes it.
+        if (SecurityWipe.wipeInterrupted(context)) {
+            val atTheNextStart = runBlocking { SecurityWipe.enforceTripwire(context) }
+            assertTrue("$atTheNextStart", atTheNextStart is org.kysecurity.mail.security.WipeResult.Complete)
+        }
+        assertFalse(SecurityWipe.wipeInterrupted(context))
     }
 
     private fun mail() = Email(id = "1", subject = "Subject", sender = "Sender", preview = "Preview", folder = "Test")
