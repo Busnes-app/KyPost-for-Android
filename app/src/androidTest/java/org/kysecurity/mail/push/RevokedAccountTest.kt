@@ -156,6 +156,25 @@ class RevokedAccountTest {
         PushNotificationDispatcher.dismissAccountRemoved(context)
     }
 
+    /** The phone is full when the server pauses the account, and the app is stopped before it can write that down. */
+    @Test
+    fun aPauseThatCouldNotBeSavedHoldsAfterARestart() = runBlocking {
+        val open = java.io.File(context.noBackupFilesDir, ACCESS_OPEN_FILE)
+        val confirmed = AccessState(PhoneTime.now(context))
+        graph.securePairingStore.saveAccess(confirmed)
+        assertNull(restarted().securePairingStore.access.value.pause)
+        assertTrue(open.exists())
+
+        whileNothingCanBeSaved { graph.securePairingStore.saveAccess(confirmed.copy(pause = PauseReason.SIGN_IN)) }
+        assertFalse(open.exists())
+
+        // What is on the disk then: the state from before, without its file.
+        graph.securePairingStore.saveAccess(confirmed)
+        assertTrue("open again once it could be saved", open.exists() && restarted().securePairingStore.access.value.pause == null)
+        open.delete()
+        assertEquals(PauseReason.OUTAGE, restarted().securePairingStore.access.value.pause)
+    }
+
     private fun onMain(body: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(body)
 
     private fun settled() = InstrumentationRegistry.getInstrumentation().waitForIdleSync()

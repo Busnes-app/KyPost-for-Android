@@ -51,6 +51,13 @@ private const val KEY_ACCESS_CONFIRMED_ELAPSED = "access_confirmed_elapsed"
 private const val KEY_ACCESS_CONFIRMED_BOOT = "access_confirmed_boot"
 private const val KEY_ACCESS_PAUSE = "access_pause"
 
+/** True when [ACCESS_OPEN_FILE] was there as this was written. Absent before the first save with it. */
+private const val KEY_ACCESS_HAS_FILE = "access_has_file"
+
+/** Goes when a pause can't be saved: a full phone can still delete. */
+@androidx.annotation.VisibleForTesting
+internal const val ACCESS_OPEN_FILE = "access_open"
+
 /** An unpair began and this pairing is not to be used again; the value says whether contacts stay.
  *  In the file the pairing is in, so the two can only be written, or fail, together. */
 private const val KEY_LEAVING_KEEPS_CONTACTS = "pair_leaving_keeps_contacts"
@@ -153,6 +160,7 @@ private val CLEARED_KEYS = PAIRING_KEYS + listOf(
     KEY_TLS_PIN, KEY_TLS_PINS, KEY_TLS_PIN_HOST, KEY_RELAY_IDENTITY_KEY, KEY_TLS_PIN_STATEMENT_AT,
     KEY_TLS_PINS_ARE_LEAVES, KEY_LEAVING_KEEPS_CONTACTS,
     KEY_ACCESS_CONFIRMED_WALL, KEY_ACCESS_CONFIRMED_ELAPSED, KEY_ACCESS_CONFIRMED_BOOT, KEY_ACCESS_PAUSE,
+    KEY_ACCESS_HAS_FILE,
 )
 
 /** Holds pairing proof material in a Keystore-backed EncryptedSharedPreferences file.
@@ -171,6 +179,8 @@ class SecurePairingStore(context: Context) {
 
     /** Persisted, so a restart does not lift a pause or restart the outage clock. */
     val access: StateFlow<AccessState> = _access.asStateFlow()
+
+    private val accessOpen = java.io.File(context.applicationContext.noBackupFilesDir, ACCESS_OPEN_FILE)
 
     /** Cached for the request hot path. Only [saveTlsPin] and [clearPairing] may write it. */
     @Volatile
@@ -206,7 +216,9 @@ class SecurePairingStore(context: Context) {
             } else {
                 null
             },
-            pause = PauseReason.entries.firstOrNull { it.name == prefs.getString(KEY_ACCESS_PAUSE, null) },
+            pause = PauseReason.entries.firstOrNull { it.name == prefs.getString(KEY_ACCESS_PAUSE, null) }
+                // A pause was reported and could not be saved. Which one is not known, so the server is asked first.
+                ?: PauseReason.OUTAGE.takeIf { prefs.getBoolean(KEY_ACCESS_HAS_FILE, false) && !accessOpen.exists() },
         )
         _everPaired.value = pairingHistory.getBoolean(KEY_EVER_PAIRED, false)
         // Installs paired before this marker existed: whatever pairing evidence is left counts.
@@ -225,11 +237,15 @@ class SecurePairingStore(context: Context) {
                 .putInt(KEY_ACCESS_CONFIRMED_BOOT, it.boot)
         }
         access.pause?.let { editor.putString(KEY_ACCESS_PAUSE, it.name) }
+        // Without the file the next start is paused, so only a state that is open brings it back.
+        if (access.pause == null && !accessOpen.exists()) runCatching { accessOpen.createNewFile() }
+        editor.putBoolean(KEY_ACCESS_HAS_FILE, accessOpen.exists())
         // What the clocks say can be worked out again, and a screen asks for it while opening. What
         // the server said cannot.
         if (access.pause == null || access.pause == PauseReason.OUTAGE) {
             editor.apply()
         } else if (!editor.commit()) {
+            accessOpen.delete()
             android.util.Log.e("SecurePairingStore", "Could not save the pause; the next recheck tries again")
         }
         _access.value = access
@@ -240,6 +256,7 @@ class SecurePairingStore(context: Context) {
             .remove(KEY_ACCESS_CONFIRMED_ELAPSED)
             .remove(KEY_ACCESS_CONFIRMED_BOOT)
             .remove(KEY_ACCESS_PAUSE)
+            .remove(KEY_ACCESS_HAS_FILE)
 
     private fun markEverPaired() {
         if (!pairingHistory.getBoolean(KEY_EVER_PAIRED, false)) {

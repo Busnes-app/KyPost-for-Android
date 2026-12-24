@@ -303,7 +303,12 @@ class AccountAccess internal constructor(
                 if (response.code != 200) {
                     val answer = answerOf(response)
                     val refusesEveryDevice = probe.olderServersRefuse && response.code == 401 && answer == ServerAnswer.UNCLEAR
-                    return@use if (refusesEveryDevice) ServerAnswer.NEUTRAL else answer
+                    return@use when {
+                        refusesEveryDevice -> ServerAnswer.NEUTRAL
+                        // Good enough for any other request. But this one asks about access, and a missing route says nothing of it.
+                        answer == ServerAnswer.NEUTRAL && response.code != 403 -> ServerAnswer.UNCLEAR
+                        else -> answer
+                    }
                 }
                 val body = jsonObject(response.body.string())
                 if (body != null && probe.recognises(body)) ServerAnswer.VALID else ServerAnswer.UNCLEAR

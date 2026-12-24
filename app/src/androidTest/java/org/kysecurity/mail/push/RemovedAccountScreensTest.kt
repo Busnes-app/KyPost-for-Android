@@ -84,7 +84,11 @@ class RemovedAccountScreensTest {
     }
 
     @Test
-    fun theAppsOwnQuestionEndsThem() = endsTheScreens { graph.access.recheckOnReturn() }
+    fun theAppsOwnQuestionEndsThem() = endsTheScreens {
+        // Opening the screens may have asked a moment ago, and then this would wait its time.
+        AccountAccess::class.java.getDeclaredField("askedAtMs").apply { isAccessible = true }.set(graph.access, null)
+        graph.access.recheckOnReturn()
+    }
 
     @Test
     fun aRefusedPullEndsThem() = endsTheScreens { graph.pullCoordinator.pullOnce(evenIfHealthy = true) }

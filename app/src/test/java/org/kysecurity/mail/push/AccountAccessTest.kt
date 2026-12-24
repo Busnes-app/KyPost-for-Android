@@ -486,11 +486,14 @@ class AccountAccessTest {
         }
 
         // A reported expiry or revocation is not lifted while one of the two is still unclear.
-        for (reason in listOf(PauseReason.SIGN_IN, PauseReason.REVOKED)) {
+        for (reason in listOf(PauseReason.SIGN_IN, PauseReason.ORG_INACTIVE, PauseReason.REVOKED)) {
             state.value = AccessState(pause = reason)
             answer(null, pulled, null)
             access.recheck()
             assertEquals(reason, state.value.pause)
+            answer(null, pulled, oldServer)
+            access.recheck()
+            assertEquals("a missing route is no answer", reason, state.value.pause)
             answer(null, pulled, settings)
             access.recheck()
             assertFalse(access.isPaused)
