@@ -29,7 +29,7 @@ class PushGraph(context: Context) {
     /** The single [AccountAccess] for the process. */
     val access = AccountAccess(
         state = securePairingStore.access,
-        save = securePairingStore::saveAccess,
+        save = securePairingStore::saveAccessOfAccount,
         credentials = { repository.pairingForAuthenticatedCall() },
         deviceId = { securePairingStore.pairing.value?.deviceId },
         calls = { pinnedOrFallbackCallFactory },

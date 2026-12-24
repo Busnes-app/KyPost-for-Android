@@ -229,7 +229,15 @@ class SecurePairingStore(context: Context) {
         }
     }
 
-    fun saveAccess(access: AccessState) {
+    /** Held while the pairing goes together with its [access], and while [access] is saved. */
+    private val accessWrites = Any()
+
+    /** For [AccountAccess]. What it worked out just before the account went is dropped: it would pause nobody. */
+    internal fun saveAccessOfAccount(access: AccessState) = synchronized(accessWrites) {
+        if (_pairing.value != null || reconnectExpectation() != null) saveAccess(access)
+    }
+
+    fun saveAccess(access: AccessState): Unit = synchronized(accessWrites) {
         val editor = prefs.edit().removeAccess()
         access.confirmed?.let {
             editor.putLong(KEY_ACCESS_CONFIRMED_WALL, it.wallMs)
@@ -515,7 +523,7 @@ class SecurePairingStore(context: Context) {
      *  A second reconnect finds no pairing to name and must leave the first marker standing. */
     suspend fun clearPairing(rememberForReconnect: Boolean = false): Boolean = pinWrites.withLock {
         val leaving = _pairing.value
-        val gone = withContext(Dispatchers.IO + NonCancellable) {
+        withContext(Dispatchers.IO + NonCancellable) {
             // Deliberate unpair or reconnect: there genuinely is no pin any more, so the marker goes
             // too and the next pairing gets a clean TOFU window rather than being refused as "lost".
             // Before the commit that ends an unpair, or a stop in between left the marker for good.
@@ -548,16 +556,18 @@ class SecurePairingStore(context: Context) {
                     .putString(KEY_RECONNECT_SRV, leaving.serverUrl)
                 else -> Unit
             }
-            if (!commitOrUndo(CLEARED_KEYS, editor)) return@withContext false
-            if (rememberForReconnect) tlsPinTripwire.edit().clear().commit()
-            true
+            val cleared = synchronized(accessWrites) {
+                commitOrUndo(CLEARED_KEYS, editor).also {
+                    if (it) {
+                        _pairing.value = null
+                        cachedTlsPin = null
+                        if (!rememberForReconnect) _access.value = AccessState()
+                    }
+                }
+            }
+            if (cleared && rememberForReconnect) tlsPinTripwire.edit().clear().commit()
+            cleared
         }
-        if (gone) {
-            _pairing.value = null
-            cachedTlsPin = null
-            if (!rememberForReconnect) _access.value = AccessState()
-        }
-        gone
     }
 
     private fun SharedPreferences.Editor.clearWrappedSecret(): SharedPreferences.Editor =

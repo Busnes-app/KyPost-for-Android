@@ -10,6 +10,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.kysecurity.mail.BuildConfig
 
@@ -69,11 +70,13 @@ abstract class LockedActivity : AppCompatActivity() {
      *  steps, because a confirmation or another pairing moves the end, and a delay stands still while the
      *  phone sleeps. */
     private suspend fun coverWhenTimeIsUp() {
-        while (true) {
-            // A pause is saved by asking, and each screen that shows mail follows what is saved.
-            if (accountPaused()) applyPause()
-            val left = org.kysecurity.mail.push.PushRuntime.graph(this).access.timeLeftMs()?.takeIf { it > 0 }
-            kotlinx.coroutines.delay(minOf(left ?: TIME_STEP_MS, TIME_STEP_MS))
+        org.kysecurity.mail.push.PushRuntime.graph(this).access.state.collectLatest {
+            while (true) {
+                // A pause is saved by asking, and each screen that shows mail follows what is saved.
+                if (accountPaused()) applyPause()
+                val left = org.kysecurity.mail.push.PushRuntime.graph(this).access.timeLeftMs()?.takeIf { it > 0 }
+                kotlinx.coroutines.delay(minOf(left ?: TIME_STEP_MS, TIME_STEP_MS))
+            }
         }
     }
 

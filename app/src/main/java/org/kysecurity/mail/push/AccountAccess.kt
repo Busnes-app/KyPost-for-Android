@@ -120,6 +120,8 @@ class AccountAccess internal constructor(
                 // state is never taken for an unconfirmed account.
                 if (!hosted() || current.confirmedWithin(OUTAGE_LIMIT_MS, clock())) return false
                 save(current.copy(pause = PauseReason.OUTAGE))
+                // Not saved when the account went meanwhile.
+                if (state.value.pause == null) return false
             }
             onPaused()
             recheckAsync()

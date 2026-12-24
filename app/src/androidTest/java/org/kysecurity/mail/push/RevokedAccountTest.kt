@@ -175,6 +175,25 @@ class RevokedAccountTest {
         assertEquals(PauseReason.OUTAGE, restarted().securePairingStore.access.value.pause)
     }
 
+    /** A screen finds the day over at the moment the account is removed, and saves that a little later. */
+    @Test
+    fun aPauseThatComesAfterItsAccountIsDropped() = runBlocking {
+        val late = AccessState(pause = PauseReason.OUTAGE)
+        val store = graph.securePairingStore
+        store.saveAccess(AccessState())
+        store.clearPairing()
+        store.saveAccessOfAccount(late)
+        assertEquals(AccessState(), store.access.value)
+        assertNull(restarted().securePairingStore.access.value.pause)
+
+        // Reconnect keeps the mail, so that can still be paused.
+        store.savePairing(pairing, gateEnabled = false)
+        store.clearPairing(rememberForReconnect = true)
+        store.saveAccessOfAccount(late)
+        assertEquals(PauseReason.OUTAGE, store.access.value.pause)
+        assertEquals(PauseReason.OUTAGE, restarted().securePairingStore.access.value.pause)
+    }
+
     private fun onMain(body: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(body)
 
     private fun settled() = InstrumentationRegistry.getInstrumentation().waitForIdleSync()
