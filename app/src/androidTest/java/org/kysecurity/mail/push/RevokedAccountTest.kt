@@ -83,8 +83,10 @@ class RevokedAccountTest {
             ChannelTeardown.forTest = null
         }
 
-        assertNull(graph.securePairingStore.pairing.value)
-        assertEquals(emptySet<String>(), SecurityWipe.transportsOwed(context))
+        // Written down, so what still comes by it is not used, but nobody has to wait for it.
+        assertEquals(setOf(CHANNEL_TRANSPORT), SecurityWipe.transportsOwed(context))
+        assertANewPairingIsOpen(graph)
+        SecurityWipe.transportCut(context, CHANNEL_TRANSPORT)
     }
 
     @Test

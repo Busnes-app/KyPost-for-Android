@@ -342,6 +342,7 @@ class PushRepository(
         step("inviteAnswers") {
             context.deleteSharedPreferences(org.kysecurity.mail.mail.InviteAnswers.PREFS_NAME)
         }
+        step("mfaChallenges") { MfaChallengeTracker(context).clearAll() }
         // Scoping makes a stale value unreadable, not absent — these files must actually be deleted.
         // contacts_state is legacy: kept in this list so older installs do not keep the old file.
         listOf(

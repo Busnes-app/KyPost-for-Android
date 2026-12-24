@@ -303,6 +303,20 @@ class OldAccountPushTest {
         }
     }
 
+    /** A sign-in request that waits for an answer goes with its account. */
+    @Test
+    fun anUnpairForgetsTheRequestsThatWait(): Unit = runBlocking {
+        firebaseReachable = true
+        val tracker = PushRuntime.graph(context).mfaChallengeTracker
+        anOldPushArrivesByFirebase(challenge + ("deviceId" to "device-old"))
+        assertTrue("it never waited, so this proves nothing", tracker.isPending("challenge-of-the-old-account"))
+
+        unpair(serverRemovedIt = true)
+
+        assertFalse(tracker.isPending("challenge-of-the-old-account"))
+        assertEquals(0, tracker.liveCount())
+    }
+
     /** The unpair begins at the last moment: when it has been decided to show the push, and before it is. */
     @Test
     fun anUnpairThatBeginsAsAPushIsShownEndsTheSessionAfterwards(): Unit = runBlocking {
