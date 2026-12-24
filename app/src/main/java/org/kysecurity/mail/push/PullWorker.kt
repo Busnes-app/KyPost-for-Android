@@ -34,7 +34,14 @@ class PullWorker(
         }
 
         val graph = PushRuntime.graph(applicationContext)
-        graph.access.recheck(AccountAccess.CONFIRM_IDLE_MS)
+        try {
+            graph.access.recheck(AccountAccess.CONFIRM_IDLE_MS)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The next one asks again; a pause it found holds until then.
+            android.util.Log.e("PullWorker", "Could not recheck access", e)
+        }
         if (graph.access.isPaused) return Result.success()
         val asked = inputData.getBoolean(PullScheduler.NOW, false)
         val puller = PullScheduler.pullerForTest ?: graph.pullCoordinator

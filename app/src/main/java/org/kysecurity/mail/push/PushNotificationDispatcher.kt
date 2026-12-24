@@ -158,13 +158,13 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             .build()
     }
 
-    /** Withdraws posted mail; sign-in approvals stay. */
+    /** Withdraws posted mail; sign-in approvals and [showAccountRemoved] stay. */
     fun cancelMail(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         // A row posted a moment ago may not be listed as active yet.
         synchronized(assignedIds) { assignedIds.filterValues { it.startsWith("mail-") }.keys.toList() }
             .forEach { manager.cancel(it) }
-        manager.activeNotifications.filter { it.notification.channelId == CHANNEL_ID }
+        manager.activeNotifications.filter { it.notification.channelId == CHANNEL_ID && it.id != ACCOUNT_REMOVED_ID }
             .forEach { manager.cancel(it.tag, it.id) }
     }
 

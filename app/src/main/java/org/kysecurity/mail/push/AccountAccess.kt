@@ -120,11 +120,31 @@ class AccountAccess internal constructor(
                 // state is never taken for an unconfirmed account.
                 if (!hosted() || current.confirmedWithin(OUTAGE_LIMIT_MS, clock())) return false
                 save(current.copy(pause = PauseReason.OUTAGE))
+                // Not saved when the account went meanwhile.
+                if (state.value.pause == null) return false
             }
             onPaused()
             recheckAsync()
             return true
         }
+
+    /** How long the account may still be shown if the server is never heard again, on the clock nobody can
+     *  set. Zero while paused, null when no limit applies. An open screen asks [isPaused] when it is over. */
+    fun timeLeftMs(): Long? {
+        val current = state.value
+        if (current.pause != null) return 0L
+        if (!hosted()) return null
+        val now = clock()
+        if (!current.confirmedWithin(OUTAGE_LIMIT_MS, now)) return 0L
+        return OUTAGE_LIMIT_MS - (now.elapsedMs - requireNotNull(current.confirmed).elapsedMs)
+    }
+
+    /** What [use] returns, or null without running it while the account is paused. A pause that begins
+     *  meanwhile waits for it, and then hides what it left. */
+    fun <T : Any> ifOpen(use: () -> T?): T? {
+        val open = !isPaused
+        return withPause { pause -> if (open && pause == null) use() else null }
+    }
 
     /** Runs [post] with the present pause. None can begin until it returns, so what it shows is
      *  there for [onPaused] to hide. [isPaused] is for the caller to read first. */
@@ -285,7 +305,12 @@ class AccountAccess internal constructor(
                 if (response.code != 200) {
                     val answer = answerOf(response)
                     val refusesEveryDevice = probe.olderServersRefuse && response.code == 401 && answer == ServerAnswer.UNCLEAR
-                    return@use if (refusesEveryDevice) ServerAnswer.NEUTRAL else answer
+                    return@use when {
+                        refusesEveryDevice -> ServerAnswer.NEUTRAL
+                        // Any server that reports a pause has both routes, so a missing one is no answer about access.
+                        answer == ServerAnswer.NEUTRAL && response.code != 403 -> ServerAnswer.UNCLEAR
+                        else -> answer
+                    }
                 }
                 val body = jsonObject(response.body.string())
                 if (body != null && probe.recognises(body)) ServerAnswer.VALID else ServerAnswer.UNCLEAR

@@ -125,6 +125,10 @@ class PausedActivity : LockedActivity() {
                     checkAgain = false
                     PushRuntime.graph(this@PausedActivity).access.recheck()
                 } while (checkAgain)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("PausedActivity", "Could not recheck access", e)
             } finally {
                 retry.isEnabled = true
             }

@@ -10,6 +10,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.kysecurity.mail.BuildConfig
 
@@ -65,6 +66,20 @@ abstract class LockedActivity : AppCompatActivity() {
         }
     }
 
+    /** While the screen is open: without a connection no request goes out that would find the day over. In
+     *  steps, because a confirmation or another pairing moves the end, and a delay stands still while the
+     *  phone sleeps. */
+    private suspend fun coverWhenTimeIsUp() {
+        org.kysecurity.mail.push.PushRuntime.graph(this).access.state.collectLatest {
+            while (true) {
+                // A pause is saved by asking, and each screen that shows mail follows what is saved.
+                if (accountPaused()) applyPause()
+                val left = org.kysecurity.mail.push.PushRuntime.graph(this).access.timeLeftMs()?.takeIf { it > 0 }
+                kotlinx.coroutines.delay(minOf(left ?: TIME_STEP_MS, TIME_STEP_MS))
+            }
+        }
+    }
+
     /** [AppLockManager.isLockedNow], not the flow value: the grace window may have expired. */
     protected fun isLocked(): Boolean = SecurityRuntime.graph(this).appLockManager.isLockedNow()
 
@@ -116,6 +131,9 @@ abstract class LockedActivity : AppCompatActivity() {
         railPosition = org.kysecurity.mail.getStoredRailPosition(this)
         onCreateUnlocked(savedInstanceState)
         org.kysecurity.mail.applySideInsets(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { coverWhenTimeIsUp() }
+        }
         if (!openWhilePaused) {
             lifecycleScope.launch {
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -344,6 +362,8 @@ abstract class LockedActivity : AppCompatActivity() {
     }
 
     private companion object {
+        const val TIME_STEP_MS = 30_000L
+
         /** One-shot: later screens must not bounce the task again on the same verdict. NOT reset
          *  by [NoticeLatches] — [AppRestart.relaunch] keeps the process, so the verdict this
          *  latched on is still there, and clearing it would relaunch the task again forever. */

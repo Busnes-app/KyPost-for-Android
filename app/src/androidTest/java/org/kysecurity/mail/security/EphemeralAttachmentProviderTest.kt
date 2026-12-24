@@ -73,7 +73,14 @@ class EphemeralAttachmentProviderTest {
 
             val late = requireNotNull(EphemeralAttachmentBytes.register("late".toByteArray(), "text/plain", "b.txt"))
             assertTrue(runCatching { context.contentResolver.openInputStream(late)?.close() }.exceptionOrNull() is java.io.IOException)
+            assertNull("its name and size", context.contentResolver.query(late, null, null, null, null))
+            assertNull(context.contentResolver.getType(late))
+            val ended = "ended".toByteArray()
+            assertNull("kept during a pause", EphemeralAttachmentBytes.registerIfOpen(context, ended, "text/plain", "c.txt"))
+            assertArrayEquals(ByteArray(ended.size), ended)
+
             graph.securePairingStore.saveAccess(before.copy(pause = null))
+            assertEquals("b.txt", context.contentResolver.query(late, null, null, null, null)?.use { it.moveToFirst(); it.getString(0) })
             assertArrayEquals("late".toByteArray(), context.contentResolver.openInputStream(late)?.use { it.readBytes() })
         } finally {
             graph.securePairingStore.saveAccess(before)

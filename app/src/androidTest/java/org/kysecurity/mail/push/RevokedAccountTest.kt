@@ -84,8 +84,10 @@ class RevokedAccountTest {
             ChannelTeardown.forTest = null
         }
 
-        assertNull(graph.securePairingStore.pairing.value)
-        assertEquals(emptySet<String>(), SecurityWipe.transportsOwed(context))
+        // Written down, so what still comes by it is not used, but nobody has to wait for it.
+        assertEquals(setOf(CHANNEL_TRANSPORT), SecurityWipe.transportsOwed(context))
+        assertANewPairingIsOpen(graph)
+        SecurityWipe.transportCut(context, CHANNEL_TRANSPORT)
     }
 
     @Test
@@ -100,6 +102,16 @@ class RevokedAccountTest {
     @Test
     fun aPairingThatIsNotOnDiskLeavesTheAccountPausedAsItWas() = runBlocking {
         val fresh = pairing.copy(deviceSecret = "secret-2", pairingToken = "token-2")
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val notices = context.getSystemService(android.app.NotificationManager::class.java)
+        fun noticeIsThere() = notices.activeNotifications.any { it.id == PushNotificationDispatcher.ACCOUNT_REMOVED_ID }
+        PushNotificationDispatcher.showAccountRemoved(context, allDeleted = true)
+        val shownBy = System.currentTimeMillis() + 10_000
+        while (!noticeIsThere() && System.currentTimeMillis() < shownBy) Thread.sleep(50)
+        assertTrue("never shown, so this proves nothing", noticeIsThere())
         for (credentials in listOf(
             PushRepository.PairingCredentialState.NotGated,
             PushRepository.PairingCredentialState.Unavailable,
@@ -114,6 +126,8 @@ class RevokedAccountTest {
             }
             assertEquals(pairing, graph.securePairingStore.pairing.value)
             assertTrue(graph.access.isPaused)
+            Thread.sleep(500) // a notice is withdrawn a moment after it is asked for
+            assertTrue("no other account came, so the notice stays: $credentials", noticeIsThere())
 
             // A later write must not bring the refused one along.
             graph.securePairingStore.saveAccess(AccessState(pause = PauseReason.SIGN_IN))
@@ -122,6 +136,108 @@ class RevokedAccountTest {
             assertEquals(PauseReason.SIGN_IN, next.access.state.value.pause)
             assertEquals(listOf("u"), contacts.allUids())
         }
+        PushNotificationDispatcher.dismissAccountRemoved(context)
+    }
+
+    /** The phone is full when the server pauses the account, and the app is stopped before it can write that down. */
+    @Test
+    fun aPauseThatCouldNotBeSavedHoldsAfterARestart() = runBlocking {
+        val open = java.io.File(context.noBackupFilesDir, ACCESS_OPEN_FILE)
+        val confirmed = AccessState(PhoneTime.now(context))
+        graph.securePairingStore.saveAccess(confirmed)
+        assertNull(restarted().securePairingStore.access.value.pause)
+        assertTrue(open.exists())
+
+        whileNothingCanBeSaved { graph.securePairingStore.saveAccess(confirmed.copy(pause = PauseReason.SIGN_IN)) }
+        assertFalse(open.exists())
+
+        // What is on the disk then: the state from before, without its file.
+        graph.securePairingStore.saveAccess(confirmed)
+        assertTrue("open again once it could be saved", open.exists() && restarted().securePairingStore.access.value.pause == null)
+        open.delete()
+        assertEquals(PauseReason.OUTAGE, restarted().securePairingStore.access.value.pause)
+    }
+
+    private val openFile get() = java.io.File(context.noBackupFilesDir, ACCESS_OPEN_FILE)
+
+    /** What an older version left behind: a pairing and none of the marks. */
+    private fun asLeftByAnOlderVersion() {
+        val store = graph.securePairingStore
+        store.saveAccess(AccessState(PhoneTime.now(context)))
+        val saved = SecurePairingStore::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+            .get(store) as android.content.SharedPreferences
+        assertTrue("another key, so this proves nothing", saved.contains("access_has_file"))
+        saved.edit().remove("access_has_file").commit()
+        openFile.delete()
+    }
+
+    /** Another start: only what is on the disk counts, not the copy of the preferences this process holds. */
+    private fun restartedFromDisk(): PushGraph {
+        val file = java.io.File(context.dataDir, "shared_prefs/push_pairing_secure.xml")
+        val onDisk = file.readBytes()
+        assertTrue(context.deleteSharedPreferences("push_pairing_secure"))
+        file.writeBytes(onDisk)
+        PushRuntime.invalidate()
+        return graph
+    }
+
+    /** An update from a version that kept no such file, on a phone without a connection. */
+    @Test
+    fun anAccountFromAVersionWithoutTheFileIsNotPaused() = runBlocking {
+        asLeftByAnOlderVersion()
+        val updated = restartedFromDisk()
+        assertNull(updated.securePairingStore.access.value.pause)
+        assertFalse(updated.access.isPaused)
+
+        // Both marks are on the disk now: without the file the next start is paused.
+        assertTrue(openFile.delete())
+        assertEquals(PauseReason.OUTAGE, restartedFromDisk().securePairingStore.access.value.pause)
+    }
+
+    @Test
+    fun theFirstPauseAfterAnUpdateHoldsAlsoIfItCouldNotBeSaved() = runBlocking {
+        asLeftByAnOlderVersion()
+        val updated = restartedFromDisk()
+        whileNothingCanBeSaved { updated.securePairingStore.saveAccess(AccessState(pause = PauseReason.SIGN_IN)) }
+
+        val next = restartedFromDisk()
+        assertEquals(PauseReason.OUTAGE, next.securePairingStore.access.value.pause)
+        assertTrue(next.access.isPaused)
+        assertEquals(pairing, next.securePairingStore.pairing.value)
+    }
+
+    @Test
+    fun anUpdateOnAFullPhoneIsPausedUntilTheServerAnswers() = runBlocking {
+        asLeftByAnOlderVersion()
+        var updated: PushGraph? = null
+        whileNothingCanBeSaved { updated = restarted() }
+        val store = updated!!.securePairingStore
+        assertEquals(PauseReason.OUTAGE, store.access.value.pause)
+
+        store.saveAccessOfAccount(AccessState(PhoneTime.now(context))) // what a good answer saves
+        assertNull(store.access.value.pause)
+        assertFalse(updated!!.access.isPaused)
+        Thread.sleep(500) // that write is not waited for
+        assertNull(restartedFromDisk().securePairingStore.access.value.pause)
+    }
+
+    /** A screen finds the day over at the moment the account is removed, and saves that a little later. */
+    @Test
+    fun aPauseThatComesAfterItsAccountIsDropped() = runBlocking {
+        val late = AccessState(pause = PauseReason.OUTAGE)
+        val store = graph.securePairingStore
+        store.saveAccess(AccessState())
+        store.clearPairing()
+        store.saveAccessOfAccount(late)
+        assertEquals(AccessState(), store.access.value)
+        assertNull(restarted().securePairingStore.access.value.pause)
+
+        // Reconnect keeps the mail, so that can still be paused.
+        store.savePairing(pairing, gateEnabled = false)
+        store.clearPairing(rememberForReconnect = true)
+        store.saveAccessOfAccount(late)
+        assertEquals(PauseReason.OUTAGE, store.access.value.pause)
+        assertEquals(PauseReason.OUTAGE, restarted().securePairingStore.access.value.pause)
     }
 
     private fun onMain(body: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(body)

@@ -1393,6 +1393,11 @@ class EmailDetailActivity : LockedActivity() {
         ioExecutor.execute {
             val outcome = mailRepository.downloadAttachment(emailId, emailFolder, info.index)
             val downloaded = (outcome as? MailOutcome.Success)?.value
+            // It ended during a pause: nothing is kept, and no message may name the file.
+            if (org.kysecurity.mail.push.PushRuntime.graph(this).access.isPaused) {
+                downloaded?.bytes?.fill(0)
+                return@execute
+            }
             if (downloaded == null) {
                 val message = outcome.userFacingMessage() ?: getString(R.string.attachment_save_failed, info.name)
                 runOnUiThread {
@@ -1444,7 +1449,7 @@ class EmailDetailActivity : LockedActivity() {
         // Null when the held-plaintext ceiling is reached — say so rather than launching a chooser
         // for a URI that will fail to open. See EphemeralAttachmentBytes.register.
         val uri = org.kysecurity.mail.security.EphemeralAttachmentBytes
-            .register(downloaded.bytes, mimeType, downloaded.name)
+            .registerIfOpen(this, downloaded.bytes, mimeType, downloaded.name)
             ?: run {
                 Toast.makeText(this, R.string.attachment_too_many_open, Toast.LENGTH_LONG).show()
                 return
