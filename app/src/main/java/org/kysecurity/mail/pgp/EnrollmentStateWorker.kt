@@ -11,7 +11,10 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PushRuntime
 import org.kysecurity.mail.push.pinnedPairingCallFactory
 import java.util.concurrent.TimeUnit
@@ -106,70 +109,126 @@ internal class LastReportAnswer(private val now: () -> Long = SystemClock::elaps
 @VisibleForTesting
 internal val lastReportAnswer = LastReportAnswer()
 
-/** Tells the server once what this device holds and remembers what it answered. Null when there is
- *  nothing to say or nobody to say it to. */
+/**
+ * Keeps "not enrolled" away from a setup.
+ *
+ * Why the phone waits: the report makes the server forget what it delivered to this device. The server
+ * confirms only what it delivered, and only a browser can deliver again. A report that arrives after the
+ * delivery would leave a device that holds its keys refused. So it is answered before a setup publishes
+ * its key, or sent after the setup has ended, and never while one is under way.
+ *
+ * What stays possible: a request the phone gave up on can still be taken by the server later than the
+ * whole setup, the code typed in the browser included.
+ *
+ * How the person repairs that: encrypted sending is refused with a message to enroll again in the
+ * Security settings. Doing so makes a new delivery, and nothing is lost.
+ *
+ * ponytail: ruling it out needs the server to know which delivery a removal is about.
+ */
+internal object RemovalReports {
+    /** Held from the probe to the answer, also when the run that sends is replaced. */
+    val turn = Mutex()
+
+    @Volatile private var setup: Any? = null
+
+    fun setupRunning(): Boolean = setup != null
+
+    /** [settle] tells the server what is still owed; without a definite answer no setup begins. */
+    suspend fun beginSetup(owner: Any, settle: suspend () -> EnrollmentCallResult): EnrollmentCallResult = turn.withLock {
+        var ready = false
+        // Before the request: a screen that closes meanwhile ends the setup, and nothing may begin it again.
+        setup = owner
+        try {
+            settle().also { ready = it is EnrollmentCallResult.Ok }
+        } finally {
+            if (!ready) endSetup(owner)
+        }
+    }
+
+    fun endSetup(owner: Any) {
+        if (setup === owner) setup = null
+    }
+
+    /** For a removal that comes while [owner]'s own setup is ending. */
+    suspend fun send(owner: Any, send: suspend () -> EnrollmentCallResult): EnrollmentCallResult = turn.withLock {
+        if (setup != null && setup !== owner) EnrollmentCallResult.Failed("Another setup is running") else send()
+    }
+}
+
+/** One attempt at a state report. No [result]: there was nothing to say, or nobody to say it to. */
+internal class StateReport(val result: EnrollmentCallResult?, val setupRunning: Boolean = false)
+
+/** Read at run time, never carried in the worker's inputData: WorkManager writes input to its own
+ *  database in plaintext, and this is the credential every authenticated call uses.
+ *
+ *  Null when unpaired: there is no device row left to correct (SecurityWipe's path lands here). Or gated
+ *  and locked: then only a PIN unlock helps, and UnlockActivity re-enqueues the worker. */
+private suspend fun reportingAccount(context: Context): PairingData? =
+    PushRuntime.graph(context).repository.pairingForAuthenticatedCall()
+        ?.takeIf { !it.deviceId.isNullOrBlank() && !it.deviceSecret.isNullOrBlank() }
+
+internal typealias SendReport = suspend (PairingData, EnrollmentReport) -> EnrollmentCallResult
+
+/** The pinned factory, as every client carrying the device credential uses; the default is unpinned. */
+private fun toPairedServer(context: Context): SendReport = { pairing, report ->
+    EnrollmentClients(callFactory = pinnedPairingCallFactory(context))
+        .reportState(pairing.serverUrl, pairing.deviceId!!, pairing.deviceSecret!!, report)
+}
+
+/** Tells the server once what this device holds and remembers what it answered.
+ *
+ *  Account and state are read inside the turn: a setup may have come and gone while this one waited. */
 internal suspend fun reportEnrollmentState(
     context: Context,
     /** False when a recent answer to the same report will do; see [LastReportAnswer]. */
     evenIfAnswered: Boolean = true,
-    /** Test seam: null in production, where [EnrollmentClients] asks the paired server. */
-    sendForTest: (suspend (EnrollmentReport) -> EnrollmentCallResult)? = null,
-): EnrollmentCallResult? {
+    account: suspend () -> PairingData? = { reportingAccount(context) },
+    send: SendReport = toPairedServer(context),
+): StateReport {
     // Before the credential is even read. This tells the server what key material this device
     // holds; after an abandoned wipe that is a claim the app has no business making, on a device
     // it failed to erase.
     if (org.kysecurity.mail.security.SecurityWipe.blockedByAbandonedWipe(context)) {
         android.util.Log.e("EnrollmentStateWorker", "Skipping state report: a previous wipe was abandoned")
-        return null
+        return StateReport(null)
     }
 
-    val turn = EnrollmentTurn()
-    // Read at run time, never carried in the worker's inputData: WorkManager writes input to its own
-    // database in plaintext, and this is the credential every authenticated call uses.
-    val pairing = PushRuntime.graph(context).repository.pairingForAuthenticatedCall()
-        // Unpaired: there is no device row left to correct. SecurityWipe's path lands here.
-        ?: return null
-    val deviceId = pairing.deviceId
-    val deviceSecret = pairing.deviceSecret
-    // Gated and locked: only a PIN unlock helps, and UnlockActivity re-enqueues the worker.
-    if (deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return null
+    return RemovalReports.turn.withLock {
+        val turn = EnrollmentTurn()
+        val pairing = account() ?: return StateReport(null)
+        val vault = EnrollmentVault(context)
+        val removal = vault.teardownReport()
+        val ack = vault.keyringAck()
+        val report = enrollmentReportFor(probeEnrollment(vault), ack, removal != null) ?: return StateReport(null)
+        if (report == EnrollmentReport.NotEnrolled && RemovalReports.setupRunning()) return StateReport(null, setupRunning = true)
 
-    val vault = EnrollmentVault(context)
-    val removal = vault.teardownReport()
-    val ack = vault.keyringAck()
-    val report = enrollmentReportFor(probeEnrollment(vault), ack, removal != null) ?: return null
-
-    // The pinned factory, as every client carrying the device credential uses; the default is unpinned.
-    val device = pairing.serverUrl to deviceId
-    lastReportAnswer.notBefore(device, report)?.let { return EnrollmentCallResult.RateLimited(it) }
-    if (!evenIfAnswered && lastReportAnswer.isRecent(device, report)) return null
-    val result = EnrollmentStateWorker.sendReport(context, report) {
-        sendForTest?.invoke(report)
-            ?: EnrollmentClients(callFactory = pinnedPairingCallFactory(context))
-                .reportState(pairing.serverUrl, deviceId, deviceSecret, report)
-    }
-    lastReportAnswer.remember(device, report, result)
-    // Only the removal this was about: one marked meanwhile has its own run, which must find it.
-    if (removal != null && teardownReportSpent(result)) vault.clearTeardownReport(removal)
-    val newer = newerGeneration(report, result)
-    // Only while the account and the record are still the ones the server answered about.
-    turn.take {
-        if (vault.keyringAck() == ack) {
-            if (newer != null) vault.markKeysChanged(newer) else if (result is EnrollmentCallResult.Ok) vault.clearKeysChanged()
+        val device = pairing.serverUrl to pairing.deviceId
+        lastReportAnswer.notBefore(device, report)?.let { return StateReport(EnrollmentCallResult.RateLimited(it)) }
+        if (!evenIfAnswered && lastReportAnswer.isRecent(device, report)) return StateReport(null)
+        val result = send(pairing, report)
+        lastReportAnswer.remember(device, report, result)
+        // Only the removal this was about: one marked meanwhile has its own run, which must find it.
+        if (removal != null && teardownReportSpent(result)) vault.clearTeardownReport(removal)
+        val newer = newerGeneration(report, result)
+        // Only while the account and the record are still the ones the server answered about.
+        turn.take {
+            if (vault.keyringAck() == ack) {
+                if (newer != null) vault.markKeysChanged(newer) else if (result is EnrollmentCallResult.Ok) vault.clearKeysChanged()
+            }
         }
+        StateReport(result)
     }
-    return result
 }
 
 /** Whether the account's mail keys are newer than the ones here, for a message none of them opens.
  *  Opening one message after another doesn't ask the server each time. */
 internal suspend fun accountKeysChanged(
     context: Context,
-    sendForTest: (suspend (EnrollmentReport) -> EnrollmentCallResult)? = null,
+    send: SendReport = toPairedServer(context),
 ): Boolean = withContext(Dispatchers.IO) {
     val vault = EnrollmentVault(context)
     vault.keysChanged() || run {
-        reportEnrollmentState(context, evenIfAnswered = false, sendForTest)
+        reportEnrollmentState(context, evenIfAnswered = false, send = send)
         vault.keysChanged()
     }
 }
@@ -180,14 +239,7 @@ internal class EnrollmentStateWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result {
-        val result = reportEnrollmentState(applicationContext) ?: return Result.success()
-        return when (enrollmentReportOutcome(result, runAttemptCount)) {
-            EnrollmentReportOutcome.DONE -> Result.success()
-            EnrollmentReportOutcome.RETRY -> Result.retry()
-            EnrollmentReportOutcome.GIVE_UP -> Result.failure()
-        }
-    }
+    override suspend fun doWork(): Result = reportNow(applicationContext, runAttemptCount)
 
     companion object {
         const val UNIQUE_NAME = "kypost_enrollment_state_report"
@@ -200,20 +252,18 @@ internal class EnrollmentStateWorker(
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
 
-        /** [send]s [report]. A key stored while "not enrolled" was on its way makes that untrue, and the
-         *  server may have taken it after the setup's own report: then the state now is sent once more,
-         *  after this request. Also when this run was replaced, which does not call the request back. */
-        internal suspend fun sendReport(
+        internal suspend fun reportNow(
             context: Context,
-            report: EnrollmentReport,
-            send: suspend () -> EnrollmentCallResult,
-        ): EnrollmentCallResult = try {
-            send()
-        } finally {
-            if (report == EnrollmentReport.NotEnrolled) {
-                val vault = EnrollmentVault(context)
-                val now = enrollmentReportFor(probeEnrollment(vault), vault.keyringAck())
-                if (now != null && now != EnrollmentReport.NotEnrolled) enqueue(context)
+            runAttemptCount: Int,
+            account: suspend () -> PairingData? = { reportingAccount(context) },
+            send: SendReport = toPairedServer(context),
+        ): Result {
+            val report = reportEnrollmentState(context, account = account, send = send)
+            if (report.setupRunning) return Result.retry()
+            return when (enrollmentReportOutcome(report.result ?: return Result.success(), runAttemptCount)) {
+                EnrollmentReportOutcome.DONE -> Result.success()
+                EnrollmentReportOutcome.RETRY -> Result.retry()
+                EnrollmentReportOutcome.GIVE_UP -> Result.failure()
             }
         }
 

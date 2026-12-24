@@ -10,15 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** [EnrollmentKeyStore] behind the port, so the ceremony's cleanup rule is testable on the JVM. */
-internal object AndroidEnrollmentKeys : EnrollmentKeys {
-    override fun newKeyPair(): Boolean = EnrollmentKeyStore.newKeyPair()
-    override fun rawPublicKey(): ByteArray? = EnrollmentKeyStore.rawPublicKey()
-    override fun encodedPublicKey(): String? = EnrollmentKeyStore.encodedPublicKey()
-    override fun sharedSecret(epk: ByteArray): ByteArray? = EnrollmentKeyStore.sharedSecret(epk)
-    override fun deleteKeyPair(): Boolean = EnrollmentKeyStore.deleteKeyPair()
-}
-
 /** Identity from one bootstrap call. The fingerprint is hashed from the key bytes, not a field. */
 internal class AndroidIdentitySource(context: Context) : IdentitySource {
     private val appContext = context.applicationContext
@@ -77,6 +68,27 @@ internal class AndroidEnrollmentTransport(
 
     override suspend fun deviceId(): String? = withContext(Dispatchers.IO) { pairing()?.deviceId }
 
+    /** Nothing this phone can open is stored, so it says so and waits for the answer. That is also the
+     *  second try for a report that got none. */
+    override suspend fun beginSetup(): EnrollmentCallResult = withContext(Dispatchers.IO) {
+        RemovalReports.beginSetup(this@AndroidEnrollmentTransport) {
+            val vault = EnrollmentVault(appContext)
+            val removal = vault.teardownReport()
+            val p = pairing()
+            val status = probeEnrollment(vault)
+            when {
+                // Keys that work, or no telling: the server hears nothing.
+                status != EnrollmentStatus.NO_BLOB && status != EnrollmentStatus.KEY_INVALIDATED -> EnrollmentCallResult.Ok
+                p == null -> EnrollmentCallResult.Unauthorized
+                else -> send(p, EnrollmentReport.NotEnrolled).also {
+                    if (removal != null && teardownReportSpent(it)) vault.clearTeardownReport(removal)
+                }
+            }
+        }
+    }
+
+    override fun endSetup() = RemovalReports.endSetup(this)
+
     override suspend fun publishKey(encodedPublicKey: String): EnrollmentCallResult =
         withContext(Dispatchers.IO) {
             val p = pairing() ?: return@withContext EnrollmentCallResult.Unauthorized
@@ -95,9 +107,7 @@ internal class AndroidEnrollmentTransport(
         }
 
     private suspend fun send(p: PairingData, report: EnrollmentReport): EnrollmentCallResult =
-        EnrollmentStateWorker.sendReport(appContext, report) {
-            sendForTest?.invoke(p, report) ?: clients.reportState(p.serverUrl, p.deviceId!!, p.deviceSecret!!, report)
-        }
+        sendForTest?.invoke(p, report) ?: clients.reportState(p.serverUrl, p.deviceId!!, p.deviceSecret!!, report)
 
     override fun enqueueDurableReport() = EnrollmentStateWorker.enqueue(appContext)
 
@@ -108,8 +118,9 @@ internal class AndroidEnrollmentTransport(
             ?: return@withContext
         // Not on disk, so nothing would send it after a restart: now, then. If that fails too, the
         // worker still knows it for as long as this process lives.
-        if (!marked && account != null && teardownReportSpent(send(account, EnrollmentReport.NotEnrolled))) {
-            return@withContext
+        if (!marked && account != null) {
+            val result = RemovalReports.send(this@AndroidEnrollmentTransport) { send(account, EnrollmentReport.NotEnrolled) }
+            if (teardownReportSpent(result)) return@withContext
         }
         enqueueDurableReport()
     }

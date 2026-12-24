@@ -18,5 +18,5 @@ internal const val TEST_SYNC_SERVER = "https://127.0.0.1:1"
 internal fun pairForSyncTest(context: Context) = runBlocking { PushRuntime.graph(context).repository.savePairing(TEST_SYNC_PAIRING) }
 
 internal fun unpairAfterSyncTest(context: Context) {
-    runBlocking { PushRuntime.graph(context).repository.clearPairing() }
+    runBlocking { PushRuntime.graph(context).repository.clearPairing(routesDealtWith = true) }
 }

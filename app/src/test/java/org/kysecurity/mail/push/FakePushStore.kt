@@ -49,7 +49,7 @@ internal class FakePushStore(
     override suspend fun savePairing(pairing: PairingData, credentialState: PushRepository.PairingCredentialState) {
         if (refusesPairings) throw PairingNotSavedException()
         events += "persist:${pairing.deviceSecret}"
-        backing.value = backing.value.copy(pairing = pairing)
+        backing.value = backing.value.copy(pairing = pairing.copy(spkiPin = null)) // the link's pin isn't stored
         // As in SecurePairingStore.savePairing: a pairing names the account again, marker spent.
         reconnectMarker = null
     }
@@ -78,9 +78,11 @@ internal class FakePushStore(
 
     /** What the last [clearPairing] was asked to keep. */
     var keptContacts: Boolean? = null
+    var onClearPairing: () -> Unit = {}
 
-    override suspend fun clearPairing(keepContacts: Boolean): List<String> {
+    override suspend fun clearPairing(keepContacts: Boolean, routesDealtWith: Boolean): List<String> {
         events += "clearPairing"
+        onClearPairing()
         keptContacts = keepContacts
         // Unconditional, as in SecurePairingStore.clearPairing(): the destructive clear drops the
         // marker whether or not the purge it wraps could prove itself complete.
@@ -136,7 +138,8 @@ internal class FakePushStore(
         this.cursor = maxOf(this.cursor, cursor)
     }
 
-    override suspend fun markPushReceived(nowEpochMs: Long) {
+    override suspend fun markPushReceived(nowEpochMs: Long, generation: Long?) {
+        if (generation != null && !org.kysecurity.mail.ProcessState.isCurrent(generation)) return
         backing.value = backing.value.copy(lastPushReceivedAtEpochMs = nowEpochMs)
     }
 

@@ -31,9 +31,9 @@ object AppRestart {
 
     /** Ends every screen still holding a removed account's data. Back to the start screen when the
      *  app is in use, otherwise the next launch opens it. */
-    suspend fun closeScreens(context: android.content.Context) = withContext(Dispatchers.Main) {
+    suspend fun closeScreens(context: android.content.Context, allDeleted: Boolean) = withContext(Dispatchers.Main) {
         try {
-            closeTasks(context)
+            closeTasks(context, allDeleted)
         } finally {
             // Closes the screens too, also those in another app's task. The start screen opened above
             // is not built before this returns, so it is not one of them.
@@ -41,11 +41,13 @@ object AppRestart {
         }
     }
 
-    private fun closeTasks(context: android.content.Context) {
+    private fun closeTasks(context: android.content.Context, allDeleted: Boolean) {
         val inUse = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
             .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         if (inUse) {
-            android.widget.Toast.makeText(context, org.kysecurity.mail.R.string.access_removed, android.widget.Toast.LENGTH_LONG).show()
+            // The notification says the rest if something is left.
+            val said = if (allDeleted) org.kysecurity.mail.R.string.access_removed else org.kysecurity.mail.R.string.account_removed_title
+            android.widget.Toast.makeText(context, said, android.widget.Toast.LENGTH_LONG).show()
             context.startActivity(
                 Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
@@ -57,7 +59,7 @@ object AppRestart {
 
     /** [DataRuntime] backs the three graphs above it, so those must be dropped too — otherwise
      *  they keep a DAO handle on the closed database. */
-    private fun invalidateGraphs() {
+    internal fun invalidateGraphs() {
         // Quiesce BEFORE dropping DataRuntime, which closes the database it owns. Mail mutations are
         // deliberately fired on a pool that outlives the screen that started them, so closing the
         // database out from under one is an uncaught exception on a non-UI thread — a process kill.

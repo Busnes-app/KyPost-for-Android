@@ -19,6 +19,7 @@ import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
 import org.kysecurity.mail.contacts.ContactsListActivity
 import org.kysecurity.mail.data.DataRuntime
+import org.kysecurity.mail.data.HostedBook
 import org.kysecurity.mail.push.*
 import org.kysecurity.mail.security.LockedActivity
 import org.kysecurity.mail.signon.KyIdentitySignOnClient
@@ -83,9 +84,9 @@ internal object HostedSignIn {
             } catch (e: CancellationException) {
                 flow?.clear()
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 flow?.clear()
-                Toast.makeText(activity, R.string.book_signin_failed, Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, signInFailure(activity, e), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -99,8 +100,11 @@ internal object HostedSignIn {
     }
 }
 
-internal fun signInFailure(context: Context, e: Exception): String =
-    (e as? PairingNotSavedException)?.message ?: context.getString(R.string.book_signin_failed)
+/** An unfinished erase is the one thing that keeps an account out, and only a restart ends it: say that. */
+internal fun signInFailure(context: Context, e: Exception): String = when {
+    PushRuntime.graph(context).repository.eraseUnfinished() -> context.getString(R.string.push_pairing_blocked_wipe)
+    else -> (e as? PairingNotSavedException)?.message ?: context.getString(R.string.book_signin_failed)
+}
 
 /** A verified HTTPS callback is still an untrusted Intent. Only a live matching flow may proceed. */
 class HostedCallbackActivity : LockedActivity() {
@@ -112,7 +116,10 @@ class HostedCallbackActivity : LockedActivity() {
         val flow = HostedSignIn.claim(raw) ?: return finish()
         lifecycleScope.launch {
             try {
-                complete(flow, raw)
+                HostedCompletion.complete(this@HostedCallbackActivity, flow, raw, pinnedPairingCallFactory(this@HostedCallbackActivity),
+                    { isLocked() }) { pair, scope, secret ->
+                    MailVault.wrap(this@HostedCallbackActivity, pair.subscriberId, requireNotNull(pair.deviceId), scope.encode(), secret)
+                }
                 startActivity(Intent(this@HostedCallbackActivity, ContactsListActivity::class.java))
             } catch (e: CancellationException) {
                 throw e
@@ -124,12 +131,20 @@ class HostedCallbackActivity : LockedActivity() {
             }
         }
     }
+}
 
-    private suspend fun complete(flow: MailHandoff, raw: String) {
-        val graph = PushRuntime.graph(this)
+/** What the callback does, apart from its screen. [wrap] asks the person to unlock. */
+internal object HostedCompletion {
+    suspend fun complete(
+        context: Context, flow: MailHandoff, raw: String, calls: okhttp3.Call.Factory, isLocked: () -> Boolean,
+        wrap: suspend (PairingData, MailScope, ByteArray) -> HostedBook?,
+    ) {
+        val graph = PushRuntime.graph(context)
         val repo = graph.repository
-        val transport = HostedTransport(pinnedPairingCallFactory(this), flow.origin)
-        check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.eraseUnfinished())
+        val transport = HostedTransport(calls, flow.origin)
+        check(!isLocked() && ProcessState.isCurrent(flow.session))
+        // Before the code is spent. It also cuts what the previous account could still come by.
+        check(graph.syncCoordinator.mayRegister()) { "an erase is unfinished" }
         val asked = repo.phoneTime()
         val exchanged = transport.post("/api/auth/native/oidc/exchange", flow.exchange(raw))
         val binding = transport.post("/api/auth/sso/keyring-binding", kotlinx.serialization.json.buildJsonObject {},
@@ -139,12 +154,10 @@ class HostedCallbackActivity : LockedActivity() {
             val pair = PairingData(exchanged.string("subscriberId"), flow.origin,
                 flow.origin + "/api/notifications/native/register", "native-oidc",
                 exchanged.string("deviceId"), exchanged.string("deviceSecret"), System.currentTimeMillis())
-            val db = DataRuntime.graph(this).database
+            val db = DataRuntime.graph(context).database
             val owner = ReconnectExpectation(pair.subscriberId, pair.serverUrl)
             check(!repo.replacesAnotherAccount(pair) && repo.contactsOwner()?.let { it == owner } != false)
-            val row = requireNotNull(MailVault.wrap(
-                this, pair.subscriberId, requireNotNull(pair.deviceId), scope.encode(), secret,
-            ))
+            val row = requireNotNull(wrap(pair, scope, secret))
             graph.syncCoordinator.withRegistrationsHeld {
                 check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.replacesAnotherAccount(pair) &&
                     !repo.eraseUnfinished())

@@ -51,7 +51,7 @@ class UnpairEnrollmentTeardownTest {
         vault.ensureKey()
         vault.store(ByteArray(12), ByteArray(48))
 
-        repo.clearPairing()
+        repo.clearPairing(routesDealtWith = true)
 
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         assertFalse("agreement key survived the unpair", ks.containsAlias(EnrollmentKeyStore.ALIAS))
@@ -73,7 +73,7 @@ class UnpairEnrollmentTeardownTest {
             }
         }
         try {
-            assertEquals(emptyList<String>(), repo.clearPairing())
+            assertEquals(emptyList<String>(), repo.clearPairing(routesDealtWith = true))
         } finally {
             repo.purgeStepObserverForTest = null
         }
@@ -101,7 +101,7 @@ class UnpairEnrollmentTeardownTest {
             if (name == "pairingGone") throw Stopped()
         }
         try {
-            repo.clearPairing(keepContacts = true)
+            repo.clearPairing(keepContacts = true, routesDealtWith = true)
             org.junit.Assert.fail("the unpair was not stopped")
         } catch (_: Stopped) {
         } finally {
@@ -146,7 +146,7 @@ class UnpairEnrollmentTeardownTest {
             stuck.deleteRecursively()
             context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE)
                 .edit().clear().commit()
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         }
     }
 
@@ -190,14 +190,14 @@ class UnpairEnrollmentTeardownTest {
         val vault = enroll()
         try {
             whileUnsaveable(PAIRING_FILE) {
-                assertEquals(listOf("pairing"), repo.clearPairing())
+                assertEquals(listOf("pairing"), repo.clearPairing(routesDealtWith = true))
                 assertTrue("the unpair went on", repo.unpairDevice(PushRuntime.graph(context).deregisterClient) === UnpairOutcome.NotStarted)
                 assertTrue("the key is gone", vault.hasBlob())
                 assertEquals("the pairing can't be used any more", "sub", repo.pairingForAuthenticatedCall()?.subscriberId)
             }
             assertEquals("sub", SecurePairingStore(context).pairing.value?.subscriberId)
         } finally {
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         }
     }
 
@@ -219,7 +219,7 @@ class UnpairEnrollmentTeardownTest {
             }
         }
         try {
-            assertEquals(listOf("pairing"), repo.clearPairing(keepContacts = true))
+            assertEquals(listOf("pairing"), repo.clearPairing(keepContacts = true, routesDealtWith = true))
         } finally {
             repo.purgeStepObserverForTest = null
             file.deleteRecursively()
@@ -244,7 +244,7 @@ class UnpairEnrollmentTeardownTest {
             assertFalse(vault.hasBlob())
             assertFalse("a full wipe is owed", SecurityWipe.wipeInterrupted(context))
         } finally {
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         }
     }
 
@@ -256,7 +256,7 @@ class UnpairEnrollmentTeardownTest {
         enroll()
         repo.purgeStepObserverForTest = { name -> if (name == "pairing") throw Stopped() }
         try {
-            repo.clearPairing(keepContacts = true)
+            repo.clearPairing(keepContacts = true, routesDealtWith = true)
             org.junit.Assert.fail("the unpair was not stopped")
         } catch (_: Stopped) {
         } finally {
@@ -271,7 +271,7 @@ class UnpairEnrollmentTeardownTest {
         // The next pairing is an ordinary one.
         repo.savePairing(pairing)
         assertEquals("sub", SecurePairingStore(context).pairing.value?.subscriberId)
-        repo.clearPairing()
+        repo.clearPairing(routesDealtWith = true)
     }
 
     /** Not saved, nobody would send it after a restart: it is sent at once, to the account it belongs to. */
@@ -297,11 +297,11 @@ class UnpairEnrollmentTeardownTest {
                 assertEquals(listOf("sub" to EnrollmentReport.NotEnrolled), sent)
             }
 
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
             whileUnsaveable(EnrollmentVault.ACK_PREFS_FILE) { transport.reportRemoval(turn) }
             assertEquals("sent for an account that was left", 1, sent.size)
         } finally {
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         }
     }
 
@@ -319,11 +319,30 @@ class UnpairEnrollmentTeardownTest {
             transport.reportRemoval(turn)
             assertTrue(vault.teardownReportPending())
 
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
             transport.reportRemoval(turn)
             assertFalse(vault.teardownReportPending())
         } finally {
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
+        }
+    }
+
+    /** From then on a push has to prove whose it is. If that can't be written down, nothing goes yet. */
+    @Test
+    fun anUnpairThatCannotNoteThatAnAccountWasHereRemovesNothing(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val vault = enroll()
+        val name = "org.kysecurity.mail.wipe_state"
+        context.getSharedPreferences(name, android.content.Context.MODE_PRIVATE).edit().clear().putBoolean("there", true).commit()
+        try {
+            whileUnsaveable(name) {
+                assertEquals(listOf("pushTransport"), repo.clearPairing(routesDealtWith = true))
+                assertTrue("the key is gone", vault.hasBlob())
+                assertEquals("sub", repo.state.first().pairing?.subscriberId)
+            }
+        } finally {
+            repo.clearPairing(routesDealtWith = true)
         }
     }
 
@@ -338,20 +357,27 @@ class UnpairEnrollmentTeardownTest {
         val prefs = context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         val file = java.io.File(context.dataDir, "shared_prefs/org.kysecurity.mail.wipe_state.xml")
-        val backup = java.io.File(file.path + ".bak").apply { writeText("") }
-        file.deleteRecursively(); file.mkdirs()
-        java.io.File(file, "held").writeText("x")
+        val backup = java.io.File(file.path + ".bak")
+        // Once the unpair is under way: it notes in the same file that an account was here, before anything goes.
+        repo.purgeStepObserverForTest = { step ->
+            if (step != "leaving" && !file.isDirectory) {
+                backup.writeText("")
+                file.delete(); file.mkdirs()
+                java.io.File(file, "held").writeText("x")
+            }
+        }
         try {
+            assertEquals(listOf("enrollment", "wipeMarker"), repo.clearPairing(routesDealtWith = true))
             assertFalse("the marker can be written, so this proves nothing", SecurityWipe.markOwed(context))
             assertFalse("a mark that is only in memory counts as written", SecurityWipe.markOwed(context))
-            assertEquals(listOf("enrollment", "wipeMarker"), repo.clearPairing())
             assertEquals("sub", repo.state.first().pairing?.subscriberId)
         } finally {
+            repo.purgeStepObserverForTest = null
             stuck.deleteRecursively()
             file.deleteRecursively()
             backup.delete()
             prefs.edit().clear().commit()
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         }
     }
 
@@ -365,7 +391,7 @@ class UnpairEnrollmentTeardownTest {
         val stuck = java.io.File(context.filesDir, EnrollmentVault.RECORD_FILE).apply { deleteRecursively(); mkdirs() }
         java.io.File(stuck, "held").writeText("x")
         try {
-            val residue = graph.repository.clearPairing()
+            val residue = graph.repository.clearPairing(routesDealtWith = true)
 
             assertEquals(listOf("enrollment"), residue)
             assertNull(graph.repository.state.first().pairing)
@@ -390,7 +416,7 @@ class UnpairEnrollmentTeardownTest {
         vault.ensureKey()
         vault.store(ByteArray(12), ByteArray(48))
 
-        repo.clearPairing()
+        repo.clearPairing(routesDealtWith = true)
 
         assertFalse("teardown marker survived the unpair", vault.teardownReportPending())
     }

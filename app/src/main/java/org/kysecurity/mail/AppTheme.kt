@@ -26,6 +26,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.doOnAttach
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 
 const val THEME_STORAGE_KEY = "kypost-theme"
@@ -346,6 +347,14 @@ fun barBottomInset(insets: WindowInsetsCompat): Int = barBottomInset(
 internal fun barBottomInset(systemBarsBottom: Int, imeBottom: Int): Int =
     (systemBarsBottom - imeBottom).coerceAtLeast(0)
 
+/** Gets [view] its insets once it is on screen. AppCompat hands the content view insets only when they
+ *  change, whoever asks: content built late gets the last ones again, or it stays behind the bars. */
+internal fun requestInsets(view: View) = view.doOnAttach {
+    val content = it.rootView.findViewById<View>(android.R.id.content)
+    val last = content?.getTag(R.id.tag_content_insets) as? WindowInsetsCompat
+    if (last != null) ViewCompat.dispatchApplyWindowInsets(content, last) else ViewCompat.requestApplyInsets(it)
+}
+
 /** Pads the view's bottom by the system navigation-bar inset so edge-to-edge content (e.g. the
  *  bottom navigation bar) clears the gesture/nav area. */
 fun applyBottomInset(view: View) {
@@ -355,7 +364,7 @@ fun applyBottomInset(view: View) {
         v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, basePaddingBottom + bottomInset)
         insets
     }
-    ViewCompat.requestApplyInsets(view)
+    requestInsets(view)
 }
 
 /** Rail equivalent of [applyBottomInset]: a full-height rail also needs the top inset. The side
@@ -374,7 +383,7 @@ fun applyRailInsets(view: View) {
         )
         insets
     }
-    ViewCompat.requestApplyInsets(view)
+    requestInsets(view)
 }
 
 /** Keeps every screen clear of a side navigation bar and of a cutout on a short edge (a phone or
@@ -383,11 +392,12 @@ fun applyRailInsets(view: View) {
 fun applySideInsets(activity: Activity) {
     val content = activity.findViewById<View>(android.R.id.content) ?: return
     ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
+        v.setTag(R.id.tag_content_insets, insets)
         val side = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         v.setPadding(side.left, v.paddingTop, side.right, v.paddingBottom)
         insets.inset(side.left, 0, side.right, 0)
     }
-    ViewCompat.requestApplyInsets(content)
+    requestInsets(content)
 }
 
 /** Pads [root] clear of the bars at the top and of the keyboard. The top inset already includes the
@@ -410,7 +420,7 @@ fun applyTopInsetWithHeader(root: View) {
         )
         insets
     }
-    ViewCompat.requestApplyInsets(root)
+    requestInsets(root)
 }
 
 fun applyPrimaryNavigationTheme(context: Context, nav: com.google.android.material.navigation.NavigationBarView) {

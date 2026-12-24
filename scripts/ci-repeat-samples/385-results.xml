@@ -1,0 +1,53 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuites tests="16" failures="2" errors="0" skipped="0" time="0.000" timestamp="2026-12-23T12:25:35" hostname="localhost">
+  <testsuite name="org.kysecurity.mail.BrandLabelsTest" tests="1" failures="0" errors="0" skipped="0" time="0.006" timestamp="2026-12-23T12:25:35" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="applicationAndLauncherLabels" classname="org.kysecurity.mail.BrandLabelsTest" time="0.006" />
+  </testsuite>
+  <testsuite name="org.kysecurity.mail.BundledFontsTest" tests="2" failures="0" errors="0" skipped="0" time="0.008" timestamp="2026-12-23T12:25:35" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="theBrandFontsLoadFromTheApk" classname="org.kysecurity.mail.BundledFontsTest" time="0.004" />
+    <testcase name="emojiCompatDoesNotStartWithTheApp" classname="org.kysecurity.mail.BundledFontsTest" time="0.004" />
+  </testsuite>
+  <testsuite name="org.kysecurity.mail.ComposeIntentParserTest" tests="4" failures="0" errors="0" skipped="0" time="0.008" timestamp="2026-12-23T12:25:35" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="mailtoWithOnlyAToHeader" classname="org.kysecurity.mail.ComposeIntentParserTest" time="0.002" />
+    <testcase name="shareKeepsCcAndBcc" classname="org.kysecurity.mail.ComposeIntentParserTest" time="0.003" />
+    <testcase name="fromAndItsRequirementAreReadOnlyFromInAppLaunches" classname="org.kysecurity.mail.ComposeIntentParserTest" time="0.003" />
+    <testcase name="mailtoKeepsHeaderRecipients" classname="org.kysecurity.mail.ComposeIntentParserTest" time="0.000" />
+  </testsuite>
+  <testsuite name="org.kysecurity.mail.KeywordSettingsBoundsTest" tests="7" failures="0" errors="0" skipped="0" time="0.254" timestamp="2026-12-23T12:25:35" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="keywordOrder_persistsAndAppendsNewKeywords" classname="org.kysecurity.mail.KeywordSettingsBoundsTest" time="0.031" />
+    <testcase name="rememberKeywords_evictsOldestFirst" classname="org.kysecurity.mail.KeywordSettingsBoundsTest" time="0.037" />
+    <testcase name="rememberKeywords_writesNothingUnderHostileLocationProtection" classname="org.kysecurity.mail.KeywordSettingsBoundsTest" time="0.038" />
+    <testcase name="getOrderedKeywords_hidesSystemKeywordsAlreadyStored" classname="org.kysecurity.mail.KeywordSettingsBoundsTest" time="0.012" />
+    <testcase name="rememberKeywords_capsTheRememberedSetSize" classname="org.kysecurity.mail.KeywordSettingsBoundsTest" time="0.104" />
+    <testcase name="rememberKeywords_dropsOverlongLabels" classname="org.kysecurity.mail.KeywordSettingsBoundsTest" time="0.019" />
+    <testcase name="rememberKeywords_dropsImapSystemKeywords" classname="org.kysecurity.mail.KeywordSettingsBoundsTest" time="0.013" />
+  </testsuite>
+  <testsuite name="org.kysecurity.mail.SignInFooterTest" tests="1" failures="1" errors="0" skipped="0" time="1.882" timestamp="2026-12-23T12:25:35" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="signOnScreenNarrowAtTheLargestFont" classname="org.kysecurity.mail.SignInFooterTest" time="1.882">
+      <failure>Test failed with status -1</failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="android-test" tests="1" failures="1" errors="0" skipped="0" time="0.000" timestamp="2026-12-23T12:25:35" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="testRunFailed" classname="android-test" time="0.000">
+      <failure>Test run failed to complete. Expected 574 tests, received 14</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

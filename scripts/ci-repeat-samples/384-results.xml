@@ -1,0 +1,19 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuites tests="2" failures="2" errors="0" skipped="0" time="0.000" timestamp="2026-12-23T11:02:26" hostname="localhost">
+  <testsuite name="org.kysecurity.mail.ui.ComposeDraftEditTest" tests="1" failures="1" errors="0" skipped="0" time="67.856" timestamp="2026-12-23T11:02:26" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="sendingTheEditDeletesTheOldDraft" classname="org.kysecurity.mail.ui.ComposeDraftEditTest" time="67.856">
+      <failure>Test failed with status -1</failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="android-test" tests="1" failures="1" errors="0" skipped="0" time="0.000" timestamp="2026-12-23T11:02:26" hostname="localhost">
+    <properties>
+      <property name="device" value="emulator-5554" />
+    </properties>
+    <testcase name="testRunFailed" classname="android-test" time="0.000">
+      <failure>Test run failed to complete. Expected 3 tests, received 0</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

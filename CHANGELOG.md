@@ -4,12 +4,15 @@
 
 - Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected
   answer. They are deleted only when you unpair, or when two separate checks confirm the phone
-  was removed from your account. When your sign-in expires or your organization is not
+  was removed from your account. Every open screen of the account then closes and a notification
+  says whether everything is gone. If something could not be deleted, the next start tries again,
+  and no account can be added before that. When your sign-in expires or your organization is not
   active, the app hides them behind an "Access paused" screen until that changes. Krotri accounts
   also need a connection after the phone restarts and at least once every 24 hours; without one,
   the app opens again as soon as the server answers. The phone's date and time settings play no
   part in this. Self-hosted accounts stay open however long their server is away. A
   refresh with missing data no longer clears the inbox, contacts or groups.
+- Security settings no longer sometimes starts behind the top bar.
 - Removed the empty strip under the top bar on Inbox, message, Contacts and most settings screens.
 - The Krotri Mail logo and the search arrow and icon are now visible on light themes.
 - Self-hosted KyPost now has a separate GitHub APK. It installs alongside Krotri Mail and requires its own pairing.
@@ -112,10 +115,23 @@
   no account can be paired before that. If the app cannot save that a pairing is being removed,
   nothing is removed and it says so; once saved, a removal that is cut short is finished at the
   next start.
+- Removing the pairing or erasing the app while offline no longer lets the old account's
+  notifications arrive later. They are not shown, and the app tries to turn them off at each start and
+  before pairing. Another account can be paired meanwhile. Switching accounts
+  always gives the new account its own push registration, so a notification that was still on its way
+  for the old one doesn't arrive. One that arrives while a pairing is being removed isn't kept either.
+  A notification that says it is for another pairing than this phone's isn't shown. Once this phone
+  has had another account, one that doesn't say whose it is isn't shown either: the app asks your
+  own server for it at once.
+- An account paired right after the app erased itself, without restarting, is no longer lost at the
+  next start. The pairing screen now starts over after such an erase.
 - Removing the account or its key while encrypted mail is being set up no longer ends with "set up"
   on the screen or on the server. If the app locks after the key was saved, setup now finishes.
-- Setting up encrypted mail right after its keys were removed no longer leaves this device listed as
-  not set up on the server when the older report arrives last.
+- Setting up encrypted mail right after its keys were removed, or after the screen lock was changed, no
+  longer ends with the server refusing encrypted mail from this device. Setup begins only when the
+  server has answered the report about the older keys.
+- After "Remove from this device" the server is told right away that this device has no mail keys. Before,
+  it heard so only at the next setup.
 - A draft for webmail is no longer saved to another account when the account changes meanwhile.
 - Bringing kept contacts into another account no longer stalls on an unusable PGP
   key when the relay supports `omitUnusableKey`. The relay imports that contact

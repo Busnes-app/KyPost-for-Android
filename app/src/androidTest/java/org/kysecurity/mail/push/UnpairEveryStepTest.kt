@@ -45,6 +45,8 @@ class UnpairEveryStepTest {
         runBlocking { SecurityWipe.startupVerdict.await() }
     }
 
+    private var online = true
+
     private enum class Trouble { STOP, ONE_FAILED_WRITE, NO_WRITES_FROM_HERE }
 
     @Test
@@ -53,12 +55,19 @@ class UnpairEveryStepTest {
     @Test
     fun afterAReconnect() = everyStep(afterReconnect = true)
 
-    private fun everyStep(afterReconnect: Boolean) = runBlocking {
+    /** Neither the server nor Firebase can be reached. */
+    @Test
+    fun whileOldPushesCannotBeStopped() = everyStep(afterReconnect = false, online = false)
+
+    private fun everyStep(afterReconnect: Boolean, online: Boolean = true) = runBlocking {
         val steps = mutableListOf<String>()
+        this@UnpairEveryStepTest.online = online
+        ChannelTeardown.forTest = { this@UnpairEveryStepTest.online }
         try {
             unpair(pairedPhone(afterReconnect)) { steps += it }
             theNextStart(mayBeUntouched = false)
             assertTrue("$steps", steps.containsAll(listOf("leaving", "deregister", "transport", "database", "pushState", "pairing", "pairingCommit", "pairingGone")))
+            assertEquals("$steps", !online, "pushTransport" in steps)
 
             val broken = mutableListOf<String>()
             for (trouble in Trouble.entries) for ((at, name) in steps.withIndex()) {
@@ -81,6 +90,7 @@ class UnpairEveryStepTest {
             assertEquals(broken.joinToString("\n"), 0, broken.size)
         } finally {
             writes(allowed = true)
+            ChannelTeardown.forTest = null
             clean()
             ComposeDraftCache.take() // resetAll seals it; later classes need it open.
         }
@@ -134,7 +144,7 @@ class UnpairEveryStepTest {
     private suspend fun clean(): PushRepository {
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
         store = SecurePairingStore(context)
-        return PushRepository(context, store).also { assertEquals(emptyList<String>(), it.clearPairing()) }
+        return PushRepository(context, store).also { assertEquals(emptyList<String>(), it.clearPairing(routesDealtWith = true)) }
     }
 
     /** The account as an install from before the contacts' owner was recorded has it. */
@@ -170,10 +180,20 @@ class UnpairEveryStepTest {
         val resumed = mutableListOf<String>()
         start.purgeStepObserverForTest = { resumed += it }
         start.finishLeaving()
-        assertEquals("old pushes still arrive", unfinished, "transport" in resumed)
+        assertEquals("the first screen waits for Firebase", false, "transport" in resumed)
 
         val next = restarted()
         assertEquals("still unfinished", false, next.eraseUnfinished())
+        // The server was never told: only a transport that is cut keeps the old account out.
+        assertEquals("the old account can deliver and nobody knows", unfinished || !online, SecurityWipe.transportsOwed(context).isNotEmpty())
+        next.cutOwedTransports()
+        assertEquals(online, SecurityWipe.transportsOwed(context).isEmpty())
+        if (!online) {
+            online = true
+            next.cutOwedTransports()
+            online = false
+        }
+        assertEquals("still owed", emptySet<String>(), SecurityWipe.transportsOwed(context))
         assertEquals("a pin is missed", TlsPinState.NeverPaired, next.tlsPinState())
         assertEquals(null, next.reconnectExpectation())
         next.savePairing(pairing("other"))

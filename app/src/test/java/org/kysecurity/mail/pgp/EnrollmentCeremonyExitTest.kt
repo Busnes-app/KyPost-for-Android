@@ -359,6 +359,11 @@ class EnrollmentCeremonyExitTest {
             ports.ceremony().run()
             val terminal = ports.states.last()
             val deletions = ports.keys.deleteCalls
+            assertEquals(
+                "$name: holds later removal reports back exactly while it can go on",
+                expectedCleanup(terminal) == Cleanup.KEEPS_THE_KEYPAIR,
+                ports.transport.setupRunning,
+            )
             when (expectedCleanup(terminal)) {
                 Cleanup.DESTROYS_THE_KEYPAIR ->
                     assertEquals("$name: $terminal must destroy the keypair", 1, deletions)

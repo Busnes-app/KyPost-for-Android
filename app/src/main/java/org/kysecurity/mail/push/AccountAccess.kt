@@ -171,8 +171,8 @@ class AccountAccess internal constructor(
         recheckAsync()
     }
 
-    private fun confirmationDue(afterMs: Long = CONFIRM_EVERY_MS): Boolean {
-        if (!hosted()) return false
+    private fun confirmationDue(afterMs: Long = CONFIRM_EVERY_MS, selfHosted: Boolean = false): Boolean {
+        if (!selfHosted && !hosted()) return false
         return !state.value.confirmedWithin(afterMs, clock()) && !askedLately()
     }
 
@@ -209,15 +209,21 @@ class AccountAccess internal constructor(
      *  then confirms, pauses, or ends a revoked account. */
     suspend fun recheck(confirmAfterMs: Long = CONFIRM_EVERY_MS): Unit = rechecks.withLock { recheckLocked(confirmAfterMs) }
 
+    /** At the start and on each return to the app, for self-hosted accounts too: with push on, no other
+     *  request may go out for hours that would learn of a removal. */
+    suspend fun recheckOnReturn(): Unit = rechecks.withLock {
+        recheckLocked(if (hosted()) CONFIRM_EVERY_MS else ASK_SELF_HOSTED_MS, selfHosted = true)
+    }
+
     /** [waited]: this is the one that was [waiting]. The next may wait only once this one's time is
      *  noted, or every push that comes in at this moment would ask again. */
-    private suspend fun recheckLocked(confirmAfterMs: Long, waited: Boolean = false) {
+    private suspend fun recheckLocked(confirmAfterMs: Long, waited: Boolean = false, selfHosted: Boolean = false) {
         var asked: PairingData? = null
         var askedAt = clock()
         var refusalsBefore = 0
         var missed = false
         try {
-            val due = isPaused || confirmationDue(confirmAfterMs)
+            val due = isPaused || confirmationDue(confirmAfterMs, selfHosted)
             if (due) asked = credentials()?.takeIf { it.hasCredential() }
             missed = !due
         } finally {
@@ -306,6 +312,9 @@ class AccountAccess internal constructor(
 
         /** The same for a phone that lies unused: often enough that it opens unlocked. */
         internal const val CONFIRM_IDLE_MS = 60 * 60 * 1000L
+
+        /** How often a self-hosted account is asked about on a return to the app. */
+        internal const val ASK_SELF_HOSTED_MS = 15 * 60 * 1000L
 
         /** The least time between two unasked-for confirmations, so a failing one is no burden. */
         internal const val ASK_AGAIN_MS = 60 * 1000L

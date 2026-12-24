@@ -22,6 +22,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.ComposeActivity
+import org.kysecurity.mail.awaitDestroyed
 import org.kysecurity.mail.data.ContactEntity
 import org.kysecurity.mail.data.DataRuntime
 import org.kysecurity.mail.security.EphemeralAttachmentBytes
@@ -70,6 +71,20 @@ class RevokedAccountTest {
         assertNull(graph.securePairingStore.pairing.value)
         assertEquals(emptyList<String>(), contacts.allUids())
         assertEquals("nothing is left to pause", AccessState(), graph.access.state.value)
+    }
+
+    /** The server removed this phone itself and sends it nothing: the next account can come at once. */
+    @Test
+    fun aRevokedAccountKeepsNoOtherAccountOut() = runBlocking {
+        ChannelTeardown.forTest = { false }
+        try {
+            graph.endRevokedAccount(pairing)
+        } finally {
+            ChannelTeardown.forTest = null
+        }
+
+        assertNull(graph.securePairingStore.pairing.value)
+        assertEquals(emptySet<String>(), SecurityWipe.transportsOwed(context))
     }
 
     @Test
@@ -201,6 +216,8 @@ class RevokedAccountTest {
             try {
                 onMain { old.recreate() }
                 assertEquals("shown", true, rebuilt.poll(20, java.util.concurrent.TimeUnit.SECONDS))
+                // close() can't work with a screen that is still on its way out.
+                scenario.awaitDestroyed()
             } finally {
                 app.unregisterActivityLifecycleCallbacks(callbacks)
             }

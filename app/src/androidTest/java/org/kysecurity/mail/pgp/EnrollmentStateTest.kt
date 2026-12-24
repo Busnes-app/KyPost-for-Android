@@ -20,7 +20,7 @@ class EnrollmentStateTest {
 
     @Test
     fun noKeyReportsNotEnrolled() {
-        assertEquals(EnrollmentStatus.NO_KEY, probeEnrollment(vault))
+        assertEquals(EnrollmentStatus.NO_BLOB, probeEnrollment(vault))
     }
 
     /** A key with no sealed blob is not enrollment. This is the app-reinstall shape: the Keystore
@@ -47,7 +47,7 @@ class EnrollmentStateTest {
         vault.store(ByteArray(12), ByteArray(48))
         vault.destroy()
 
-        assertEquals(EnrollmentStatus.NO_KEY, probeEnrollment(vault))
+        assertEquals(EnrollmentStatus.NO_BLOB, probeEnrollment(vault))
     }
 
     /** Cipher.init on GCM succeeds against any key, so a fresh key must never keep an old blob. */

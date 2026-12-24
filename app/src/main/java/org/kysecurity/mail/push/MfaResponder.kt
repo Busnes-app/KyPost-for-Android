@@ -2,6 +2,7 @@ package org.kysecurity.mail.push
 
 import android.content.Context
 import android.widget.Toast
+import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,6 +16,8 @@ object MfaResponder {
         matchDigits: String = "",
         decisionKeys: org.kysecurity.mail.security.CredentialKeys? = null,
     ): Boolean {
+        // The session it was asked in: if that ends while the answer is on its way, nothing is put back.
+        val session = ProcessState.generation()
         val appContext = context.applicationContext
         val challengeId = payload.challengeId
 
@@ -28,7 +31,7 @@ object MfaResponder {
             showResultToast(appContext, appContext.getString(R.string.mfa_respond_not_paired))
             // Nothing was sent, so the challenge is still open and the notification is still gone
             // (autoCancel removed it on tap). Same reasoning as the Error branch below.
-            PushNotificationDispatcher.repostMfaChallenge(appContext, payload)
+            PushNotificationDispatcher.repostMfaChallenge(appContext, payload, session)
             return false
         }
 
@@ -52,7 +55,7 @@ object MfaResponder {
                     appContext,
                     appContext.getString(R.string.mfa_respond_failed, result.message),
                 )
-                PushNotificationDispatcher.repostMfaChallenge(appContext, payload)
+                PushNotificationDispatcher.repostMfaChallenge(appContext, payload, session)
                 false
             }
         }

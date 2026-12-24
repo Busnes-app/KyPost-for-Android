@@ -35,6 +35,16 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
     private val pairedChannel = Channel<Unit>(Channel.CONFLATED)
     val paired: Flow<Unit> = pairedChannel.receiveAsFlow()
 
+    private val wipedChannel = Channel<String>(Channel.CONFLATED)
+
+    /** The device was erased from here; carries what to tell the user. This screen still holds [graph],
+     *  whose stores can't be read again after a restart, so it must relaunch and never pair with it. */
+    val wiped: Flow<String> = wipedChannel.receiveAsFlow()
+
+    /** Sends [wiped] when a wipe has replaced [graph]. */
+    private fun wipedHere(message: String): Boolean =
+        (PushRuntime.graph(getApplication()) !== graph).also { if (it) wipedChannel.trySend(message) }
+
     val uiState: StateFlow<PushHomeUiState> = combine(
         graph.repository.state,
         graph.repository.everPaired,
@@ -160,6 +170,7 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
     fun cancelApproval() = ApprovalWait.cancel()
 
     private fun reportPairing(result: NativeRegistrationResult) {
+        if (result is NativeRegistrationResult.Error && wipedHere(result.message)) return
         if (result is NativeRegistrationResult.Success) {
             // If the server put this user in pull mode, start fetching immediately.
             graph.pullCoordinator.pullNowAsync()
@@ -215,8 +226,10 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
                 // than leave the device pairable with another account's mail and contacts on it.
                 if (result.cleanupIncomplete) {
                     android.util.Log.e("PushHome", "Wiping: unpair could not purge ${result.residue}")
-                    localMessage.value = "Could not remove this account's data (${result.residue}); erasing this device instead"
+                    val message = "Could not remove this account's data (${result.residue}); erasing this device instead"
+                    localMessage.value = message
                     org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(getApplication())
+                    wipedHere(message)
                 }
             }
         }
@@ -321,30 +334,30 @@ internal object ApprovalWait : org.kysecurity.mail.ProcessScopedState {
         org.kysecurity.mail.ProcessState.register(this)
     }
 
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     @Synchronized
     fun start(ui: PendingApprovalUi, scope: CoroutineScope, wait: suspend () -> NativeRegistrationResult) {
         job?.cancel()
         card.value = ui
         result.value = null
-        lateinit var started: Job
         val mine = Any()
-        started = scope.launch(runningWait.asContextElement(mine), start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        token = mine
+        // ATOMIC: [wait] wipes the pending secret on its way out, so it has to run even when it is cancelled
+        // before its thread gets to it. It then ends at its first suspension, without asking the server.
+        job = scope.launch(runningWait.asContextElement(mine), start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             var outcome: NativeRegistrationResult? = null
             try {
                 outcome = wait()
             } finally {
-                finished(started, outcome)
+                finished(mine, outcome)
             }
         }
-        job = started
-        token = mine
-        started.start()
     }
 
     @Synchronized
-    private fun finished(which: Job, outcome: NativeRegistrationResult?) {
+    private fun finished(which: Any, outcome: NativeRegistrationResult?) {
         // A cancelled or superseded wait reports nothing.
-        if (job !== which) return
+        if (token !== which) return
         job = null
         token = null
         card.value = null

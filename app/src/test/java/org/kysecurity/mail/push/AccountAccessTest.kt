@@ -176,6 +176,26 @@ class AccountAccessTest {
     }
 
     @Test
+    fun aReturnToTheAppAsksAboutASelfHostedAccountEveryFifteenMinutes() {
+        hosted = false
+        state.value = AccessState()
+        answer(null, pulled, settings)
+        runBlocking { access.recheck() }
+        assertEquals("nothing else asks", emptyList<String>(), requests)
+
+        repeat(2) { runBlocking { access.recheckOnReturn() } }
+        assertEquals(1, requests.count { it.endsWith("/pull") })
+        pass(AccountAccess.ASK_SELF_HOSTED_MS - 1)
+        runBlocking { access.recheckOnReturn() }
+        assertEquals(1, requests.count { it.endsWith("/pull") })
+
+        pass(1)
+        answer(null, revoked, revoked)
+        runBlocking { access.recheckOnReturn() }
+        assertEquals(listOf<String?>("device-1"), ended)
+    }
+
+    @Test
     fun anAccountFromAnEarlierVersionOpensAfterOneCheck() {
         state.value = AccessState()
         assertTrue(access.isPaused)

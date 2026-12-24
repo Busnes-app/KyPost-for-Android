@@ -28,6 +28,9 @@ Owns Android instrumentation tests executed on emulator/device.
 - `ActivityScenario.close()` waits 45s whenever androidx.test's EmptyActivity is already on top.
   A test that ends in `CREATED` moves back to `RESUMED` first; a for-result launch whose screen
   finished calls `awaitDestroyed()` (`ScenarioClose.kt`) after its last assertion.
+- A test that must not let queued work run uses the `FakeWorkManager` rule. Never call
+  `WorkManagerTestInitHelper` directly: the suite shares one process, and the fake would stay for every
+  later test, where queued work then never starts.
 - `KeyguardGuard` (a JUnit `RunListener`, registered as the `listener` runner argument in
   `app/build.gradle.kts`) runs before every test class. It applies CI stay-awake settings once per
   run, checks `PowerManager.isInteractive` and `KeyguardManager.isKeyguardLocked` in-process first,
@@ -42,9 +45,16 @@ Owns Android instrumentation tests executed on emulator/device.
   to `/data/local/tmp`. Its lock directory lets one caller in at a time; two interleaved PIN
   entries corrupt each other. Don't add a second PIN-typing path.
 - CI runs `ComposeDraftEditTest` alone before the suite and stops the leg if it fails; it holds
-  the regression for the editor's late "empty" report (queue run 47108953212). Its only retry is
-  `scripts/ci-gms-retry.sh`: one rerun when logcat shows Android killed the app because Play
-  services died (the WebView holds its FontsProvider; #364). Don't widen that match.
+  the regression for the editor's late "empty" report (queue run 47108953212).
+- `scripts/ci-repeat.sh` runs a device step of `ci.yml` once more when the emulator was at fault: the
+  adb connection was lost during the test run and the device log and result file show no failed test
+  and no app crash (#385), or, for the `ComposeDraftEditTest` step only, Android killed the app because
+  Play services died (the WebView holds its FontsProvider; #364). One repeat per leg in total, always
+  the whole step, announced by a "Device step repeated" warning and in the job summary; the first run's
+  logs are in the leg's artifact under `first-run`. Anything unclear fails (`ci_repeat_decision.py`).
+  Don't widen those matches. A test that changes a device setting must have it reset there too, because
+  a test that was cut off cannot put it back. An emulator that stops answering ends the leg.
+- CI scripts call adb through `scripts/ci-adb.sh`, which gives every call a time limit.
 - Independent composition launches clear the preceding scenario’s in-memory draft unless the test
   explicitly exercises restoration. `ComposeSharedAttachmentTest` and `ComposeAttachmentBudgetTest`
   serve foreign `content://` fixtures from `TestForeignAttachmentProvider` (plain Java — Android

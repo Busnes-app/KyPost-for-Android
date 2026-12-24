@@ -89,9 +89,6 @@ jobs:
           python3 scripts/test-release-publication.py
           python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
-      - name: CI Play services retry regression
-        run: sh scripts/test-ci-gms-retry.sh
-
       - name: unit tests, lint and signing-secret check
         run: |
           ./gradlew \
@@ -457,10 +454,13 @@ jobs:
             # The action reports the boot complete before adb is reliably answering — the first
             # run logged "Unable to connect to adb daemon" and three adb exit-code-1s during
             # startup. Wait explicitly rather than racing it.
-            adb wait-for-device
+            #
+            # Every adb call here goes through scripts/ci-adb.sh, which gives it a time limit: a frozen
+            # emulator never answers, and `adb logcat -d` once waited 40 minutes for one.
+            . scripts/ci-adb.sh; ADB_LIMIT=120 adb wait-for-device
 
             # The KyFdroid leg must have no Play services at all, or it is not testing what F-Droid users run.
-            adb shell pm list packages > /tmp/pkgs.txt || true
+            . scripts/ci-adb.sh; adb shell pm list packages > /tmp/pkgs.txt || true
             echo "com.google.android.gms packages: $(grep -c com.google.android.gms /tmp/pkgs.txt)"
             if [ "${{ matrix.flavor }}" = KyFdroid ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "The KyFdroid leg has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
 
@@ -468,11 +468,11 @@ jobs:
             # screen, BY DESIGN — the envelope's protection IS the lock screen. On a bare
             # emulator that makes EnrollmentVaultTest, EnrollmentStateTest and the enrollment
             # round-trip test fail as though the code were broken. Set one first.
-            adb shell locksettings set-pin 1234
+            . scripts/ci-adb.sh; adb shell locksettings set-pin 1234
 
             # Prove it took, rather than assuming. A silent failure here reads downstream as
             # a Keystore bug and costs an afternoon.
-            adb shell locksettings verify --old 1234 | tee /tmp/lockcheck.txt
+            . scripts/ci-adb.sh; adb shell locksettings verify --old 1234 | tee /tmp/lockcheck.txt
             if ! grep -qi "verified successfully" /tmp/lockcheck.txt; then echo "The emulator has no secure lock screen; the vault suites cannot pass." >&2; exit 1; fi
 
             # Dismiss the keyguard the PIN just armed, keep the screen on, and require the keyguard to
@@ -488,20 +488,22 @@ jobs:
 
             # Proved, not assumed. Diagnostic only: a reading that cannot be taken must not fail a leg
             # over a field name.
-            adb shell dumpsys power > /tmp/pwr.txt 2>/dev/null || true
+            . scripts/ci-adb.sh; adb shell dumpsys power > /tmp/pwr.txt 2>/dev/null || true
             grep -oE "mWakefulness=[a-zA-Z]+|mStayOnWhilePluggedInSetting=[0-9]+|mScreenOffTimeoutSetting=[0-9]+" /tmp/pwr.txt | head -5 || true
 
             # Prove it took, exactly like the PIN check above -- this is the step whose silent
             # failure cost the "every recreate test fails on API 36" investigation. Fails only on a
             # POSITIVE reading of mKeyguardShowing=true, so an API level that names the field
             # differently cannot fail the required 31/34 legs over a diagnostic.
-            adb shell dumpsys activity activities > /tmp/acts.txt 2>/dev/null || true
+            . scripts/ci-adb.sh; adb shell dumpsys activity activities > /tmp/acts.txt 2>/dev/null || true
             grep -iE "mKeyguardShowing|KeyguardController|isKeyguardShowing" /tmp/acts.txt | head -10 || true
             if grep -q "mKeyguardShowing=true" /tmp/acts.txt; then echo "The keyguard is still up; no Activity can reach RESUMED and every UI test would fail for that reason alone." >&2; exit 1; fi
             if ! grep -qE "ResumedActivity: ActivityRecord" /tmp/acts.txt; then echo "WARNING: nothing is resumed on this device; UI tests may fail for reasons that are not this app." >&2; fi
 
             # Clear the buffer so the dump below is this run's work, not the emulator's boot.
-            adb logcat -c || true
+            . scripts/ci-adb.sh; adb logcat -c || true
+            # Room for the whole leg: ci-repeat.sh repeats nothing when the start of a step is gone.
+            . scripts/ci-adb.sh; adb logcat -G 16M || true
 
             # WATCH THE KEYGUARD, AND PUT IT BACK DOWN, every 10 s for the whole job, and stop another
             # app's ANR dialog from holding focus: `ci-keyguard.sh watch`. Between test classes the
@@ -518,14 +520,19 @@ jobs:
 
             # FAIL FAST on the composer's body-ready race (queue run 47108953212): this class alone,
             # first, and the leg stops here on a failure instead of after the suite. The suite runs
-            # it again. The only retry is ci-gms-retry.sh's single rerun when Play services died and
-            # Android killed the app with it (#364); every other failure stops the leg.
-            sh scripts/ci-gms-retry.sh ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
+            # it again.
+            #
+            # scripts/ci-repeat.sh runs a step once more when the emulator was at fault and no test had
+            # failed: the adb connection was lost during the run (#385), or, for this step only, Play
+            # services died and Android killed the app with it (#364). One repeat per leg in total, with
+            # a warning and a line in the job summary. If the emulator stopped answering, the leg ends.
+            bash scripts/ci-repeat.sh gate ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.kysecurity.mail.ui.ComposeDraftEditTest -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { echo "ComposeDraftEditTest failed; the suite was not run" >&2; exit 1; }
 
             # `|| echo` rather than letting gradle fail the line: each line here is its own sh -c,
             # so a bare non-zero exit ends the script and the dump never runs. The marker file
             # re-raises the failure at the end, so nothing is silenced.
-            ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notAnnotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || echo failed > /tmp/testfail.txt
+            bash scripts/ci-repeat.sh suite ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notAnnotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || echo failed > /tmp/testfail.txt
+            bash scripts/ci-repeat.sh alive
 
             # @SystemPromptLifecycle tests run LAST, in their own pass. Recreating under an open
             # SystemUI prompt has intermittently killed window focus for the rest of the boot
@@ -537,20 +544,22 @@ jobs:
             # crashes API 31 SystemUI (NPE in SystemUIToast for the missing package); its restart
             # re-arms the keyguard, and the next prompt test fails behind it (PR #288 run 41253786863).
             mv app/build/outputs/androidTest-results/connected app/build/outputs/androidTest-results/suite || true
-            ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.annotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 || echo failed > /tmp/testfail.txt
+            bash scripts/ci-repeat.sh prompts ./gradlew -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' connected${{ matrix.flavor }}DebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.annotation=org.kysecurity.mail.SystemPromptLifecycle -Pandroid.testInstrumentationRunnerArguments.ciDevicePin=1234 || echo failed > /tmp/testfail.txt
+            bash scripts/ci-repeat.sh alive
 
             # NAME THE WINDOW HOLDING FOCUS. When focus dies, every UI test reports has-window-focus=false
             # and nothing says who has it. Diagnostic only.
             echo "===== window and input focus after the suite ====="
-            adb shell dumpsys window displays 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp|mFocusedWindow" || true
-            adb shell dumpsys input 2>/dev/null | grep -A1 -E "^ *Focus(edApplications|edWindows|Requests):" || true
+            . scripts/ci-adb.sh; adb shell dumpsys window displays 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp|mFocusedWindow" || true
+            . scripts/ci-adb.sh; adb shell dumpsys input 2>/dev/null | grep -A1 -E "^ *Focus(edApplications|edWindows|Requests):" || true
 
             # A coarse regression tripwire, not a benchmark leaderboard. API 34 Play is the one
             # stable representative: running this on all four legs would buy noise, not coverage.
             # `am start -W` measures the real launcher path, including lock/pairing routing; the
             # script discards one warm-up and gates the median of three cold starts.
             if [ "${{ matrix.api-level }}-${{ matrix.flavor }}" = "34-KrotriPlay" ]; then sh scripts/check-startup-time.sh || echo failed > /tmp/testfail.txt; fi
-            if [ "${{ matrix.api-level }}" = "34" ]; then bash scripts/ci-screenshots.sh ${{ matrix.flavor }} || echo failed > /tmp/testfail.txt; fi
+            if [ "${{ matrix.api-level }}" = "34" ]; then bash scripts/ci-repeat.sh screenshots bash scripts/ci-screenshots.sh ${{ matrix.flavor }} || echo failed > /tmp/testfail.txt; fi
+            bash scripts/ci-repeat.sh alive
 
             # READ THE KEYGUARD AGAIN. Everything above proves it was down when the suite STARTED
             # and never looks again, so a re-arm partway through arrives as a pile of app-looking
@@ -562,7 +571,7 @@ jobs:
             #
             # Diagnostic only. It never fails the job on its own -- the marker file below already
             # does that -- so an API level that names the field differently cannot fail a leg here.
-            adb shell dumpsys activity activities > /tmp/acts-after.txt 2>/dev/null || true
+            . scripts/ci-adb.sh; adb shell dumpsys activity activities > /tmp/acts-after.txt 2>/dev/null || true
             echo "===== keyguard and wakefulness through the run (transitions and repairs; blank field = adb did not answer) ====="
             awk '{ s = $2 " " $3; if (s != prev || /REPAIRING/) { print; prev = s } }' /tmp/keyguard-watch.txt 2>/dev/null || true
             echo "===== last five polls ====="
@@ -570,7 +579,7 @@ jobs:
             if grep -q "mKeyguardShowing=true" /tmp/acts-after.txt; then echo "THE KEYGUARD CAME BACK UP DURING THE RUN: it was verified down before the suite started. No Activity can reach RESUMED behind it, so any lifecycle failure above is this and not the app." >&2; fi
             if ! grep -q "mKeyguardShowing=true" /tmp/acts-after.txt; then echo "keyguard still down after the suite; lifecycle failures above are not the keyguard."; fi
 
-            adb logcat -d > /tmp/logcat.txt 2>/dev/null || true
+            . scripts/ci-adb.sh; ADB_LIMIT=120 adb logcat -d > /tmp/logcat.txt 2>/dev/null || true
             echo "===== crashes and ANRs ====="
             grep -nE "FATAL EXCEPTION|AndroidRuntime|ANR in|Process .* has died" /tmp/logcat.txt | head -40 || true
             echo "===== this app's own logging ====="
@@ -602,6 +611,7 @@ jobs:
           path: |
             app/build/outputs/androidTest-results/
             /tmp/logcat.txt
+            /tmp/first-run/
             /tmp/keyguard-watch.txt
           if-no-files-found: ignore
           retention-days: 7

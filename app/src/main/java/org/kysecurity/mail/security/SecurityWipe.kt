@@ -11,7 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.kysecurity.mail.contacts.contactsDataStore
 import org.kysecurity.mail.mail.mailSyncDataStore
 import org.kysecurity.mail.push.pushDataStore
@@ -50,6 +49,9 @@ private const val WIPE_STATE_PREFS = "org.kysecurity.mail.wipe_state"
 private const val KEY_WIPE_IN_PROGRESS = "wipe_in_progress"
 private const val KEY_WIPE_ATTEMPTS = "wipe_attempts"
 
+/** See [SecurityWipe.transportsOwed]. */
+private const val KEY_TRANSPORTS_OWED = "transports_owed"
+
 /** The files that may outlive the wipe, and the ONLY ones: destruction that is still owed, and
  *  the posture the wipe re-asserts.
  *
@@ -79,6 +81,9 @@ private val PREFS_NAMES_RETAINED_FINAL = setOf(
 
 /** Set when the wipe gives up. Must NOT clear [KEY_WIPE_IN_PROGRESS]; that marker outlives it. */
 private const val KEY_WIPE_ABANDONED = "wipe_abandoned"
+
+/** See [SecurityWipe.accountLeft]. */
+private const val KEY_ACCOUNT_LEFT = "account_left"
 
 /** The step names of the abandoned wipe, so the permanent state can name what was left behind on
  *  every later launch rather than only on the run that gave up. */
@@ -136,7 +141,15 @@ object SecurityWipe {
                 try {
                     runWipe(context, webViewMayBeLoaded)
                 } finally {
-                    org.kysecurity.mail.MailBackgroundExecutor.resume()
+                    // The process goes on. Graphs from before still hold the deleted files' contents and
+                    // the key set whose master key is gone: what they save now, a new pairing too, can't
+                    // be read after a restart. Here, not only in AppRestart: not every caller relaunches.
+                    // Before resume, or mail work in between uses them and creates the database again.
+                    try {
+                        AppRestart.invalidateGraphs()
+                    } finally {
+                        org.kysecurity.mail.MailBackgroundExecutor.resume()
+                    }
                 }
             }
         }
@@ -208,6 +221,7 @@ object SecurityWipe {
             // Lives in our sandbox but is not ours to name elsewhere. Holds the WebPush ECDH
             // private key and auth secret.
             appContext.deleteDatabase("unifiedpush-connector")
+            check(!appContext.getDatabasePath("unifiedpush-connector").exists()) { "the UnifiedPush store survived" }
         }
         step("unifiedPushPrefs") {
             // `UnifiedPush.unregister` keeps the distributor selection; nothing else removes it.
@@ -269,7 +283,7 @@ object SecurityWipe {
 
         // BEFORE the sharedPrefs sweep: clearPairing() writes, and would recreate the files.
         step("clearPairingState") {
-            val residue = PushRuntime.graph(appContext).repository.clearPairing()
+            val residue = PushRuntime.graph(appContext).repository.clearPairing(routesDealtWith = true)
             check(residue.isEmpty()) { "account-scoped purge left $residue" }
         }
 
@@ -326,14 +340,7 @@ object SecurityWipe {
         // What the teardown actually is depends on the channel — see ChannelPush. On the
         // Firebase-free build it is a no-op that completes instantly, so this whole branch is
         // free there rather than skipped.
-        // withTimeoutOrNull does bound it.
-        // `== true` and not `!= null`: tearDown reports its own outcome, and a channel whose
-        // teardown failed must not read as success just because it returned rather than timed out.
-        val fcmTornDown = runCatching {
-            withTimeoutOrNull(FCM_TEARDOWN_TIMEOUT_MS) {
-                org.kysecurity.mail.push.ChannelPush.tearDown(appContext)
-            } == true
-        }.onFailure { android.util.Log.e(TAG, "push teardown threw", it) }.getOrDefault(false)
+        val fcmTornDown = org.kysecurity.mail.push.ChannelTeardown.run(appContext, FCM_TEARDOWN_TIMEOUT_MS)
         if (!fcmTornDown) {
             android.util.Log.e(
                 TAG,
@@ -356,6 +363,15 @@ object SecurityWipe {
                 "Local wipe finished but server deregistration failed (${deregistered.message}); " +
                     "the relay may keep pushing to this device until it is removed server-side",
             )
+        }
+
+        // Firebase would still deliver: the erased account's senders and subjects would reach the next one. Not a
+        // failed wipe, see above, but nothing that comes this way is used before it is cut. A wipe that stops
+        // before this line is resumed and comes here again.
+        if (!fcmTornDown) {
+            step("pushTransportMark") {
+                check(oweTransports(appContext, setOf(org.kysecurity.mail.push.CHANNEL_TRANSPORT))) { "could not save it" }
+            }
         }
 
         // ABSOLUTELY LAST, and it is a `step` because a survivor is exactly what an incomplete
@@ -440,6 +456,40 @@ object SecurityWipe {
         return editor.commit()
     }
 
+    /** The routes by which an account that is gone may still be delivered to this phone. Nobody is kept from
+     *  pairing for them, since some phones never reach Google again; but nothing that comes by one is used
+     *  ([org.kysecurity.mail.push.pushVerdict]), and cutting it is tried at each start and before each pairing.
+     *  In this file because it outlives both sweeps of a wipe. */
+    fun transportsOwed(context: Context): Set<String> =
+        context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_TRANSPORTS_OWED, emptySet()).orEmpty().toSet()
+
+    /** False when that is not on disk. */
+    fun oweTransports(context: Context, add: Set<String>): Boolean =
+        saveTransportsOwed(context, transportsOwed(context) + add)
+
+    /** [name] can deliver nothing any more. If this can't be saved, the next start cuts it again. */
+    fun transportCut(context: Context, name: String) {
+        val owed = transportsOwed(context)
+        if (name in owed) saveTransportsOwed(context, owed - name)
+    }
+
+    private fun saveTransportsOwed(context: Context, owed: Set<String>): Boolean =
+        context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE).edit()
+            .apply { if (owed.isEmpty()) remove(KEY_TRANSPORTS_OWED) else putStringSet(KEY_TRANSPORTS_OWED, owed) }
+            .commit()
+
+    /** Whether another pairing has been on this phone. Never taken back, and a wipe keeps it: Google may hold a
+     *  push of that account for weeks. An install that left an account before this existed doesn't know it. */
+    fun accountLeft(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ACCOUNT_LEFT, false)
+
+    /** False when that is not on disk. */
+    fun markAccountLeft(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ACCOUNT_LEFT, true).commit()
+
     private fun wipeAttempts(appContext: Context): Int =
         appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE).getInt(KEY_WIPE_ATTEMPTS, 0)
 
@@ -502,6 +552,8 @@ object SecurityWipe {
             .putBoolean(KEY_HOSTILE_LOCATION_WAS_ENABLED, posture)
             .putInt(KEY_WIPE_ATTEMPTS, attempts)
             .putBoolean(KEY_WIPE_ABANDONED, false)
+            // Here too: the pairing's file goes even when the push graph can't be opened.
+            .putBoolean(KEY_ACCOUNT_LEFT, true)
             .commit()
         return posture
     }

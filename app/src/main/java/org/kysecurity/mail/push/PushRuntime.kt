@@ -50,7 +50,7 @@ class PushGraph(context: Context) {
     )
 
     // Shares one pinned-or-fallback factory; unpinned only before the first pairing. See [TlsPinState].
-    private val pinnedOrFallbackCallFactory: Call.Factory = PinnedOrFallbackCallFactory(
+    private val pinnedOrFallbackCallFactory: Call.Factory = PushRuntime.callFactoryForTest ?: PinnedOrFallbackCallFactory(
         pinnedProvider = PinnedCallFactoryProvider(tlsPinProvider = { repository.currentTlsPin() }, rollover = tlsPinRollover, access = access),
         pinStateProvider = { repository.tlsPinState() },
         fallback = unpinnedPairingClient(access),
@@ -60,12 +60,7 @@ class PushGraph(context: Context) {
         repository = repository,
         pullClient = PullNotificationClient(callFactory = pinnedOrFallbackCallFactory),
         // The same two exits a pushed message takes in the messaging services.
-        notifier = { incoming ->
-            when (incoming) {
-                is IncomingPush.Mfa -> PushNotificationDispatcher.showMfaChallenge(appContext, incoming.payload)
-                is IncomingPush.Mail -> PushNotificationDispatcher.show(appContext, incoming.payload)
-            }
-        },
+        notifier = { incoming, session -> PushReceiver.show(appContext, incoming, session) },
         ensurePeriodic = { PullScheduler.ensurePeriodic(appContext) },
         refreshCapabilities = { org.kysecurity.mail.pgp.EnrollmentStateWorker.enqueue(appContext) },
     )
@@ -92,6 +87,9 @@ class PushGraph(context: Context) {
                 android.util.Log.w("PushGraph", "Replaced account not deregistered: $result")
             }
         },
+        cutReplacedTransport = { repository.cutReplacedTransport() },
+        renewUnifiedPush = { UnifiedPushRegistrar.registerAgain(appContext) },
+        cutOwed = { repository.cutOwedTransports() },
     )
     val mfaResponseClient = MfaResponseClient(callFactory = pinnedOrFallbackCallFactory)
 
@@ -117,8 +115,8 @@ class PushGraph(context: Context) {
         if (current?.deviceId != asked.deviceId || current?.deviceSecret != asked.deviceSecret) return@withRegistrationsHeld
         withContext(NonCancellable) {
             org.kysecurity.mail.security.RemovedAccountCover.cover()
-            // Null pairing: the server has already removed this device.
-            val result = repository.unpairDevice(deregisterClient, pairing = null)
+            // The server has removed this device: there is nobody to tell and nothing it still sends.
+            val result = repository.unpairDevice(deregisterClient, pairing = null, serverRemovedIt = true)
             // Nothing was removed, so nothing may say it was. The pause that hides it all stays, and
             // the next recheck, or the one at the next start, asks again and tries again.
             if (result === UnpairOutcome.NotStarted) {
@@ -126,11 +124,16 @@ class PushGraph(context: Context) {
                 org.kysecurity.mail.security.RemovedAccountCover.lift()
                 return@withContext
             }
+            var allDeleted = true
             if (result.cleanupIncomplete) {
                 android.util.Log.e("PushGraph", "Wiping: revocation could not purge ${result.residue}")
-                org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext)
+                // What is left now is tried again at the next start, and no account is paired before that.
+                allDeleted = runCatching { org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext) }
+                    .onFailure { android.util.Log.e("PushGraph", "The wipe did not finish", it) }
+                    .getOrNull() is org.kysecurity.mail.security.WipeResult.Complete
             }
-            org.kysecurity.mail.security.AppRestart.closeScreens(appContext)
+            org.kysecurity.mail.security.AppRestart.closeScreens(appContext, allDeleted)
+            PushNotificationDispatcher.showAccountRemoved(appContext, allDeleted)
         }
     }
 
@@ -142,6 +145,11 @@ class PushGraph(context: Context) {
 
 object PushRuntime {
     private val holder = SingletonGraph(::PushGraph)
+
+    /** Answers for the server in a graph that is built while this is set. */
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    internal var callFactoryForTest: Call.Factory? = null
 
     fun graph(context: Context): PushGraph = holder.get(context)
 

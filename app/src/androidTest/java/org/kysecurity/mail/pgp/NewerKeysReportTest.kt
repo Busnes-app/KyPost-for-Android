@@ -69,7 +69,7 @@ class NewerKeysReportTest {
 
     private fun report(answer: () -> EnrollmentCallResult): EnrollmentReport? = runBlocking {
         var sent: EnrollmentReport? = null
-        reportEnrollmentState(context) { sent = it; answer() }
+        reportEnrollmentState(context) { _, report -> sent = report; answer() }
         sent
     }
 
@@ -89,20 +89,20 @@ class NewerKeysReportTest {
     @Test
     fun oneMessageAfterAnotherAsksTheServerOnce() = runBlocking {
         var asked = 0
-        repeat(3) { assertFalse(accountKeysChanged(context) { asked++; EnrollmentCallResult.Ok }) }
+        repeat(3) { assertFalse(accountKeysChanged(context) { _, _ -> asked++; EnrollmentCallResult.Ok }) }
         assertEquals(1, asked)
 
-        reportEnrollmentState(context) { asked++; EnrollmentCallResult.Ok }
+        reportEnrollmentState(context) { _, _ -> asked++; EnrollmentCallResult.Ok }
         assertEquals("the unlock's own report still goes out", 2, asked)
     }
 
     @Test
     fun noReportGoesOutBeforeTheServerWantsOne() = runBlocking {
-        reportEnrollmentState(context) { EnrollmentCallResult.RateLimited(1_800L) }
+        reportEnrollmentState(context) { _, _ -> EnrollmentCallResult.RateLimited(1_800L) }
         var asked = 0
-        val result = reportEnrollmentState(context) { asked++; EnrollmentCallResult.Ok }
+        val result = reportEnrollmentState(context) { _, _ -> asked++; EnrollmentCallResult.Ok }.result
         assertTrue("$result", result is EnrollmentCallResult.RateLimited)
-        assertFalse(accountKeysChanged(context) { asked++; EnrollmentCallResult.Ok })
+        assertFalse(accountKeysChanged(context) { _, _ -> asked++; EnrollmentCallResult.Ok })
         assertEquals(0, asked)
     }
 

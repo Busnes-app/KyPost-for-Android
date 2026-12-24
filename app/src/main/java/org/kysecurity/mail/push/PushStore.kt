@@ -56,7 +56,7 @@ interface PushStore {
      *  [keepContacts] keeps the contacts, groups and contact outbox (owner decision Q2): they are an
      *  intended survivor, held for [org.kysecurity.mail.contacts.ContactsOwnerStore]'s account until
      *  the user decides where they go. */
-    suspend fun clearPairing(keepContacts: Boolean = false): List<String>
+    suspend fun clearPairing(keepContacts: Boolean = false, routesDealtWith: Boolean = false): List<String>
 
     suspend fun updateDelivery(mode: DeliveryMode, pullEndpoint: String?)
     suspend fun updateTransport(transport: PushTransport?)
@@ -66,7 +66,7 @@ interface PushStore {
     suspend fun storeUnifiedPushEndpoint(endpoint: String?, p256dh: String?, auth: String?, generation: Long): Boolean
     suspend fun updateSyncState(lastSyncAtEpochMs: Long?, syncError: String?)
     /** A push arrived over the transport; resets the heartbeat's quiet clock. */
-    suspend fun markPushReceived(nowEpochMs: Long)
+    suspend fun markPushReceived(nowEpochMs: Long, generation: Long? = null)
 
     suspend fun pullCursor(subscriberId: String): Long
     suspend fun advancePullCursor(subscriberId: String, cursor: Long)

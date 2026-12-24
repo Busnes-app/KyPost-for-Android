@@ -26,7 +26,7 @@ fun bindLegalFooter(footer: View) {
         view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom + insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom)
         insets
     }
-    ViewCompat.requestApplyInsets(footer)
+    requestInsets(footer)
 }
 
 /** Repaints the footer in the stored theme; call on every resume, as the theme may have changed. */
