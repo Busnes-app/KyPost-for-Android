@@ -6,9 +6,12 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onData
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,9 +25,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.hamcrest.CoreMatchers.anything
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -322,6 +327,38 @@ class ComposeHostedRuleTest {
         scenario.waitFor("the send to end") { it.sendEnabledForTest() == true }
         assertEquals("a readable copy left with the tap that added the recipient", 0, source.sends.size)
         scenario.onActivity { assertTrue("nobody was named", "out@far.example" in it.notice()) }
+    }
+
+    /** The time is asked for after the tap on Schedule; whoever is named behind that question was not
+     *  named before the tap. */
+    @Test
+    fun choosingATimeIsNoSecondTap() {
+        source.scheduled = { MailOutcome.Success(emptyList()) }
+        val slow = CountDownLatch(1)
+        hold = slow
+        compose("out@far.example") { scenario ->
+            fun chooseATime() = onData(anything()).inRoot(isDialog()).atPosition(0).perform(click())
+            try {
+                scenario.onActivity {
+                    assertFalse("named already: this would prove nothing", it.readableNamedForTest())
+                    it.scheduleForTest()
+                }
+                onView(withText(R.string.compose_schedule_title)).inRoot(isDialog()).check(matches(isDisplayed()))
+            } finally {
+                hold = null
+                slow.countDown()
+            }
+            scenario.waitFor("the check to name the recipient") { it.readableNamedForTest() }
+            chooseATime()
+            scenario.waitFor("Send to be offered again") { it.sendEnabledForTest() == true }
+            scenario.onActivity {
+                assertNull("a readable copy was let through with the tap before it was named", it.sentDraftForTest())
+                assertTrue("nobody was named", "out@far.example" in it.notice())
+                it.scheduleForTest()
+            }
+            chooseATime()
+            scenario.waitFor("the message to be let through") { it.sentDraftForTest()?.sendAt != null }
+        }
     }
 
     /** The account's own domain is known without the server. */

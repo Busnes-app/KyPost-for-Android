@@ -225,7 +225,7 @@ class ComposeActivity : LockedActivity() {
     internal fun bodyPlaceholderShownForTest(): Boolean = bodyPlaceholder.isVisible
 
     @androidx.annotation.VisibleForTesting
-    internal fun sendForTest() = sendEmail()
+    internal fun sendForTest() = sendEmail(named = namedReadable)
 
     @androidx.annotation.VisibleForTesting
     internal fun readableNamedForTest(): Boolean = namedReadable.isNotEmpty()
@@ -245,7 +245,14 @@ class ComposeActivity : LockedActivity() {
 
     /** Exactly what "Send without a subject?" runs when confirmed. */
     @androidx.annotation.VisibleForTesting
-    internal fun confirmSendWithoutSubjectForTest() = sendEmail(allowEmptySubject = true)
+    internal fun confirmSendWithoutSubjectForTest() = sendEmail(allowEmptySubject = true, named = namedReadable)
+
+    @androidx.annotation.VisibleForTesting
+    internal fun scheduleForTest() = askWhenToSend()
+
+    /** The message Send let through, whatever became of it then. */
+    @androidx.annotation.VisibleForTesting
+    internal fun sentDraftForTest(): MailDraft? = sentDraft
 
     @androidx.annotation.VisibleForTesting
     internal fun activeDialogForTest(): AlertDialog? = activeDialog
@@ -790,7 +797,7 @@ class ComposeActivity : LockedActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
             MENU_SEND -> {
-                sendEmail()
+                sendEmail(named = namedReadable)
                 true
             }
             MENU_SCHEDULE -> {
@@ -1166,6 +1173,8 @@ class ComposeActivity : LockedActivity() {
     /** Asks the relay first: one older than KyPost-Server #388 ignores sendAt and sends at once. */
     private fun askWhenToSend() {
         if (sendJob?.isActive == true || sending != null || sendMenuItem?.isEnabled != true) return
+        // At this tap: a check can name somebody behind the picker.
+        val named = namedReadable
         lifecycleScope.launch {
             val supported = withContext(Dispatchers.IO) { MailRuntime.graph(this@ComposeActivity).repository.listScheduled() }
             if (isFinishing || isDestroyed) return@launch
@@ -1175,7 +1184,7 @@ class ComposeActivity : LockedActivity() {
             }
             // Five minutes' margin: the server needs one, and the unlock prompt comes first.
             pickWhen(this@ComposeActivity, R.string.compose_schedule_title, Duration.ofMinutes(5), Duration.ofDays(365)) {
-                sendEmail(sendAt = it)
+                sendEmail(sendAt = it, named = named)
             }
         }
     }
@@ -1184,12 +1193,12 @@ class ComposeActivity : LockedActivity() {
     private fun commitTypedRecipients(): Boolean =
         listOf(toInput, ccInput, bccInput).map { it.commitTypedEmail() }.all { it }
 
-    /** [named]: who was named before this tap, so it is read before the typed address becomes a chip.
-     *  A check that starts then, or this send's own, may name more; they wait for the next tap. */
+    /** [named]: who was named before the tap that began this, so it is read before the typed address
+     *  becomes a chip, and before any question that follows the tap. No default: each caller says. A check that starts then, or this send's own, may name more; they wait for the next tap. */
     private fun sendEmail(
         allowEmptySubject: Boolean = false,
         sendAt: Instant? = null,
-        named: Set<String> = namedReadable,
+        named: Set<String>,
     ) {
         if (handoffBusy || sending != null || hostedCheckRunning || sendJob?.isActive == true) return
         if (!custodyPermitsSend()) return
@@ -1353,7 +1362,7 @@ class ComposeActivity : LockedActivity() {
         AlertDialog.Builder(this)
             .setTitle(R.string.compose_empty_subject_title)
             .setNegativeButton(R.string.compose_empty_subject_add) { _, _ -> subjectField.requestFocus() }
-            .setPositiveButton(R.string.compose_empty_subject_send) { _, _ -> sendEmail(true, sendAt, named) }
+            .setPositiveButton(R.string.compose_empty_subject_send) { _, _ -> sendEmail(allowEmptySubject = true, sendAt = sendAt, named = named) }
             .showThemed()
     }
 

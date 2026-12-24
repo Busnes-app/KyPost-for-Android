@@ -673,7 +673,7 @@ Owns production Android app code and resources.
   `recipient-addresses.json`): the lookup, the domain rule and the message use it, and an entry
   without one stops the send with what is wrong. Who was named before Send is
   read first at the tap, before a typed address becomes a chip: a check that starts then, even one
-  that answers inside the tap, has told nobody, and neither has the question about a missing subject.
+  that answers inside the tap, has told nobody, and neither has the question about a missing subject or about when to send.
   Self-hosted servers are unchanged.
 - **A Sent copy that records a readable copy** (`X-KyPost-Readable-Recipients` in the ciphertext,
   written by webmail) decides the reader's badge (`pgp/SentCopies.kt`): "Partly encrypted" or "Not
