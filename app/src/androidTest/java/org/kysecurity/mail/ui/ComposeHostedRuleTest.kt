@@ -2,11 +2,15 @@ package org.kysecurity.mail.ui
 
 import android.content.DialogInterface
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.chip.Chip
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -24,6 +28,7 @@ import org.kysecurity.mail.ComposeDraftCache
 import org.kysecurity.mail.ComposePgpController
 import org.kysecurity.mail.ComposeSend
 import org.kysecurity.mail.R
+import org.kysecurity.mail.RecipientInputView
 import org.kysecurity.mail.mail.MailOutcome
 import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.mail.MailSendOutcome
@@ -43,9 +48,13 @@ class ComposeHostedRuleTest {
     @Volatile
     private var answer = 200
 
+    /** Holds back the next lookup that asks for `out@`, until it is counted down. */
+    private val held = AtomicReference<CountDownLatch?>()
+
     /** The hosted lookup: `key@` has a key and `none@` doesn't, both on the server; others are outside. */
     private val server = OkHttpClient.Builder().addInterceptor { chain ->
         val sent = okio.Buffer().also { chain.request().body?.writeTo(it) }.readUtf8()
+        if ("out@" in sent) held.getAndSet(null)?.await(20, TimeUnit.SECONDS)
         val results = Regex("[a-z]+@[a-z.]+").findAll(sent).map { it.value }.joinToString(",") {
             """{"address":"$it","hasKey":${it.startsWith("key@")},"hosted":${it.endsWith("@krotri.example")}}"""
         }
@@ -163,6 +172,45 @@ class ComposeHostedRuleTest {
             assertFalse(source.sends.single().encrypt)
         }
     }
+
+    /** Send can hear from the server before the check that ran for the new recipient does. */
+    @Test
+    fun aRecipientChangedJustBeforeSendIsNamedBeforeAReadableCopyLeaves() {
+        source.sendOutcomes.add(MailOutcome.Success(MailSendOutcome(sentSaved = true, warning = "")))
+        val slow = CountDownLatch(1)
+        compose("key@krotri.example") { scenario ->
+            try {
+                scenario.waitFor("Encrypt to turn on") { it.encrypt().isChecked && !it.encrypt().isEnabled }
+                held.set(slow)
+                scenario.onActivity {
+                    val to = it.findViewById<RecipientInputView>(R.id.composeToInput)
+                    chips(to).single().performCloseIconClick()
+                    to.addRecipient("out@far.example")
+                }
+                scenario.waitFor("the first check to be on its way") { held.get() == null }
+                scenario.onActivity {
+                    assertTrue("Encrypt is off already: this would prove nothing", it.encrypt().isChecked)
+                    it.sendForTest()
+                }
+                scenario.waitFor("Send to be offered again") { it.sendEnabledForTest() == true }
+                scenario.onActivity {
+                    assertFalse(it.encrypt().isChecked)
+                    assertTrue("nobody was named", "out@far.example" in it.notice())
+                }
+                assertEquals("a readable copy left before it was named", 0, source.sends.size)
+            } finally {
+                slow.countDown()
+            }
+            // Turning Encrypt off started one more check; it has to name the recipient again.
+            scenario.waitFor("the notice") { "out@far.example" in it.notice() && it.readableNamedForTest() }
+            scenario.onActivity { it.sendForTest() }
+            scenario.waitForSends(1)
+            assertFalse(source.sends.single().encrypt)
+        }
+    }
+
+    private fun chips(view: ViewGroup): List<Chip> = (0 until view.childCount).map(view::getChildAt)
+        .flatMap { if (it is Chip) listOf(it) else if (it is ViewGroup) chips(it) else emptyList() }
 
     @Test
     fun aFailedLookupSendsNothing() {

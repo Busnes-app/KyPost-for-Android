@@ -226,6 +226,9 @@ class ComposeActivity : LockedActivity() {
     internal fun sendForTest() = sendEmail()
 
     @androidx.annotation.VisibleForTesting
+    internal fun readableNamedForTest(): Boolean = namedReadable.isNotEmpty()
+
+    @androidx.annotation.VisibleForTesting
     internal fun sendEnabledForTest(): Boolean? = sendMenuItem?.isEnabled
 
     @androidx.annotation.VisibleForTesting
@@ -274,6 +277,9 @@ class ComposeActivity : LockedActivity() {
 
     /** The lookup at Send is running; guards a double-tap like [sendJob]. */
     private var hostedCheckRunning = false
+
+    /** What the hosted check at Send allowed was an encrypted message. */
+    private var mustStayEncrypted = false
 
     /** The draft as sent, so the post-409 re-send reuses it byte-for-byte with one flag flipped. */
     private var sentDraft: MailDraft? = null
@@ -1213,18 +1219,23 @@ class ComposeActivity : LockedActivity() {
         }
     }
 
+    private fun encryptIsOn(): Boolean = encryptChip.isChecked && encryptChip.visibility == View.VISIBLE
+
     /** A hosted server takes mail to its own addresses only encrypted. Asked for exactly the
      *  recipients of this send; false once the user has been told why it stops. */
     private suspend fun hostedServerPermitsSend(addresses: List<String>): Boolean {
         val check = pgpController.hostedCheck(addresses)
         if (isFinishing || isDestroyed) return false
-        val encrypting = encryptChip.isChecked && encryptChip.visibility == View.VISIBLE
-        val step = hostedSendStep(check, encrypting, canEncryptHere(), namedReadable)
+        // Who was named before this tap: the answer below may name more, and they wait for the next one.
+        val named = namedReadable
         if (check is HostedCheck.Known) {
             // The answer is newer than any preflight still running.
             preflightJob?.cancel()
             applyHostedCheck(check)
         }
+        // Read after the answer is applied, which can turn Encrypt on or back off.
+        val step = hostedSendStep(check, encryptIsOn(), canEncryptHere(), named)
+        mustStayEncrypted = check != HostedCheck.NotHosted && encryptIsOn()
         when (step) {
             HostedSendStep.GO, HostedSendStep.ENCRYPT -> return true
             HostedSendStep.STOP_UNKNOWN ->
@@ -1276,11 +1287,13 @@ class ComposeActivity : LockedActivity() {
             if (isFinishing || isDestroyed) return@launch
             // Asked again: custody can resolve between the tap and this callback.
             if (!custodyPermitsSend()) return@launch
+            // Encrypt went off since the hosted check: that check allowed an encrypted message only.
+            if (mustStayEncrypted && !encryptIsOn()) return@launch applySendAvailability()
             val draft = MailDraft(
                 to = to, cc = cc, bcc = bcc, subject = subject, body = html, mode = "html",
                 attachments = attachments.toList(),
                 sign = signChip.isChecked && signChip.visibility == View.VISIBLE,
-                encrypt = encryptChip.isChecked && encryptChip.visibility == View.VISIBLE,
+                encrypt = encryptIsOn(),
                 // Never on for a first attempt. Only the post-409 re-send sets it, and only after
                 // the user confirmed the dialog naming the addresses.
                 allowPickupFallback = false,
