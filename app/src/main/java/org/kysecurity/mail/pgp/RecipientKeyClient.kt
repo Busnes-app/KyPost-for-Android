@@ -8,6 +8,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -31,6 +34,12 @@ sealed class RecipientKeyResult {
     ) : RecipientKeyResult()
 
     data class Failed(val message: String) : RecipientKeyResult()
+
+    /** 429 `key_lookup_limit`: too many new addresses today. */
+    object LookupLimit : RecipientKeyResult()
+
+    /** 413: more addresses than one request takes. */
+    object TooMany : RecipientKeyResult()
 }
 
 @Serializable
@@ -54,6 +63,10 @@ private data class RecipientCheckResponseDto(
     /** The server refuses anything readable to a [RecipientKeyStatusDto.hosted] address. */
     val encryptedOnly: Boolean = false,
 )
+
+/** True for the 429 that counts new addresses. Any other 429 is the lockout after bad credentials. */
+internal fun isKeyLookupLimit(code: Int, body: String): Boolean = code == 429 &&
+    ((runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()?.get("code") as? JsonPrimitive)?.contentOrNull == "key_lookup_limit")
 
 /** Cheap contacts-only preflight; [RecipientResolveClient] returns actual key material. */
 class RecipientKeyClient(
@@ -82,7 +95,9 @@ class RecipientKeyClient(
         val (code, rawBody) = result.getOrNull()
             ?: return RecipientKeyResult.Failed(result.exceptionOrNull()?.message ?: "Network error")
 
-        // Only 200 is JSON here; every other status returns plain text, so no decoder runs over it.
+        if (isKeyLookupLimit(code, rawBody)) return RecipientKeyResult.LookupLimit
+        if (code == 413) return RecipientKeyResult.TooMany
+        // Every other status than 200 returns plain text, so no decoder runs over it.
         if (code != 200) return RecipientKeyResult.Failed("Recipient key check failed ($code)")
         val parsed = runCatching { json.decodeFromString<RecipientCheckResponseDto>(rawBody) }.getOrNull()
             ?: return RecipientKeyResult.Failed("Malformed recipient key response")

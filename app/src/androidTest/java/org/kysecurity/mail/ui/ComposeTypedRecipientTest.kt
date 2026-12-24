@@ -84,4 +84,27 @@ class ComposeTypedRecipientTest {
             MailSignature.save(context, saved)
         }
     }
+
+    /** The rotation keeps what the chip would hold; a name with a comma stays one recipient. */
+    @Test
+    fun namesWithCommasAndOtherLettersSurviveTypingAndTheSnapshot() {
+        val intent = ComposeActivity.internalIntent(instrumentation.targetContext)
+            .putExtra(ComposeActivity.EXTRA_TO, "\"Smith, Bob\" <bob@example.com>, eve@example.com")
+        ActivityScenario.launch<ComposeActivity>(intent).afterSplash().use { scenario ->
+            scenario.onActivity {
+                val to = it.findViewById<RecipientInputView>(R.id.composeToInput)
+                assertEquals(listOf("\"Smith, Bob\" <bob@example.com>", "eve@example.com"), to.recipientEmails())
+                val cc = it.findViewById<RecipientInputView>(R.id.composeCcInput)
+                val field = cc.findViewById<EditText>(R.id.recipientInputField)
+                field.setText("\"Jones,")
+                assertEquals("a comma inside the quotes ends nothing", "\"Jones,", field.text.toString())
+                field.setText("\"Jones, Ann\" <ann@b\u00fccher.example>")
+            }
+            scenario.recreate()
+            scenario.onActivity {
+                assertEquals("ann@xn--bcher-kva.example", it.restoredDraftForTest?.cc)
+                assertEquals(2, it.findViewById<RecipientInputView>(R.id.composeToInput).recipientEmails().size)
+            }
+        }
+    }
 }

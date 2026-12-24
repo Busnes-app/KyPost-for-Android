@@ -36,6 +36,9 @@ import org.kysecurity.mail.data.DataRuntime
 import androidx.core.view.isVisible
 import org.kysecurity.mail.mail.AddressFault
 import org.kysecurity.mail.mail.addressFault
+import org.kysecurity.mail.mail.KEY_LOOKUP_LIMIT_MESSAGE
+import org.kysecurity.mail.mail.MailAccount
+import org.kysecurity.mail.mail.mailAccount
 import org.kysecurity.mail.mail.MAX_SEND_DELAY_SECONDS
 import org.kysecurity.mail.mail.MailDraft
 import org.kysecurity.mail.mail.MailOutcome
@@ -45,6 +48,7 @@ import org.kysecurity.mail.mail.OutgoingAttachment
 import org.kysecurity.mail.mail.plusBase
 import org.kysecurity.mail.mail.SCHEDULED_CLAIMED_MESSAGE
 import org.kysecurity.mail.mail.userFacingMessage
+import org.kysecurity.mail.pgp.CheckedRecipients
 import org.kysecurity.mail.pgp.ClientEncryptedDraftSaver
 import org.kysecurity.mail.pgp.DraftEncryption
 import org.kysecurity.mail.pgp.HostedCheck
@@ -287,8 +291,12 @@ class ComposeActivity : LockedActivity() {
     /** Who the screen has said gets a readable copy, in lower case. */
     private var namedReadable: Set<String> = emptySet()
 
-    /** The lookup at Send is running; guards a double-tap like [sendJob]. */
-    private var hostedCheckRunning = false
+    /** From the tap on Send or Send later until [sendJob] or [sending] takes over, or the send stops.
+     *  Nothing else may start a send, a save or a handoff meanwhile. */
+    private var sendStarting = false
+
+    /** [lockEncrypt] is moving the chip, for a check whose answer already covers it. */
+    private var lockMovesEncrypt = false
 
     /** What the hosted check at Send allowed was an encrypted message. */
     private var mustStayEncrypted = false
@@ -763,7 +771,7 @@ class ComposeActivity : LockedActivity() {
     /** Withdraws Send on an account this app cannot encrypt for. See [applyPgpComposeState]. */
     private fun applySendAvailability() {
         sendMenuItem?.isVisible = !handoffOnlyAccount
-        sendMenuItem?.isEnabled = custodyKnown && !handoffOnlyAccount && !handoffBusy && sending == null && held == null
+        sendMenuItem?.isEnabled = custodyKnown && !handoffOnlyAccount && !handoffBusy && !sendStarting && sending == null && held == null
         // Only where this device holds the key: the fallback copy for Drafts is encrypted here.
         scheduleMenuItem?.isVisible = clientSideAccount && !handoffOnlyAccount
         scheduleMenuItem?.isEnabled = sendMenuItem?.isEnabled == true
@@ -886,12 +894,12 @@ class ComposeActivity : LockedActivity() {
 
         encryptChip.setOnCheckedChangeListener { _, checked ->
             if (checked) {
-                runPreflight()
+                if (!lockMovesEncrypt) runPreflight()
             } else {
                 // Cancels the earlier one: a stale result must never overwrite the newer state. On a
                 // hosted server it then says who gets a readable copy.
                 hideKeylessWarning()
-                runPreflight()
+                if (!lockMovesEncrypt) runPreflight()
                 // Sign-only is impossible: the relay accepts multipart/encrypted and rejects multipart/signed.
                 // ponytail: lift this once the relay accepts a multipart/signed delivery — needs a
                 // server change first.
@@ -926,7 +934,7 @@ class ComposeActivity : LockedActivity() {
         // Not Main.immediate: a lookup that answers at once would finish inside the caller, which may
         // be Send adding a typed address, and before this job is the one the next change cancels.
         preflightJob = lifecycleScope.launch(Dispatchers.Main) {
-            val hosted = pgpController.hostedCheck(addresses)
+            val hosted = pgpController.hostedCheck(addresses).check
             if (hosted != HostedCheck.NotHosted) {
                 applyHostedCheck(hosted)
                 return@launch
@@ -948,12 +956,14 @@ class ComposeActivity : LockedActivity() {
 
     /** Views only; the rule is [hostedSendStep], unit-tested. */
     private fun applyHostedCheck(check: HostedCheck) {
+        // Only this answer names anybody, and only while it is on screen.
+        namedReadable = emptySet()
         val known = check as? HostedCheck.Known
         // A failed lookup changes nothing here; Send asks again and stops if it can't tell.
         if (known != null) lockEncrypt(known.mustEncrypt.isNotEmpty() && canEncryptHere())
         val text = when {
             check is HostedCheck.NotAddresses -> badAddressText(check.entries)
-            known == null -> getString(R.string.compose_hosted_unknown)
+            known == null -> unknownText(check)
             known.refused.isNotEmpty() -> hostedNoKeyText(known.refused)
             (if (encryptIsOn()) known.readable else known.readableIfPlain).isEmpty() -> null
             encryptLocked -> getString(R.string.compose_hosted_mixed, known.readable.joinToString(", "))
@@ -968,6 +978,12 @@ class ComposeActivity : LockedActivity() {
         if (text == null) return hideKeylessWarning()
         keylessWarning.text = text
         keylessWarning.visibility = View.VISIBLE
+    }
+
+    private fun unknownText(check: HostedCheck): String = when (check) {
+        HostedCheck.LookupLimit -> KEY_LOOKUP_LIMIT_MESSAGE
+        HostedCheck.TooMany -> getString(R.string.compose_hosted_too_many)
+        else -> getString(R.string.compose_hosted_unknown)
     }
 
     private fun hostedNoKeyText(addresses: List<String>): String =
@@ -991,7 +1007,9 @@ class ComposeActivity : LockedActivity() {
         if (lock) encryptBeforeLock = encryptChip.isChecked
         encryptLocked = lock
         encryptChip.isEnabled = !lock
+        lockMovesEncrypt = true
         encryptChip.isChecked = lock || encryptBeforeLock
+        lockMovesEncrypt = false
     }
 
     private fun hideKeylessWarning() {
@@ -1172,11 +1190,16 @@ class ComposeActivity : LockedActivity() {
 
     /** Asks the relay first: one older than KyPost-Server #388 ignores sendAt and sends at once. */
     private fun askWhenToSend() {
-        if (sendJob?.isActive == true || sending != null || sendMenuItem?.isEnabled != true) return
+        if (sendUnderWay() || sendMenuItem?.isEnabled != true) return
         // At this tap: a check can name somebody behind the picker.
         val named = namedReadable
+        startSend()
         lifecycleScope.launch {
-            val supported = withContext(Dispatchers.IO) { MailRuntime.graph(this@ComposeActivity).repository.listScheduled() }
+            val supported = try {
+                withContext(Dispatchers.IO) { MailRuntime.graph(this@ComposeActivity).repository.listScheduled() }
+            } finally {
+                stopSend()
+            }
             if (isFinishing || isDestroyed) return@launch
             if (supported !is MailOutcome.Success) {
                 supported.userFacingMessage()?.let { Toast.makeText(this@ComposeActivity, it, Toast.LENGTH_LONG).show() }
@@ -1193,14 +1216,29 @@ class ComposeActivity : LockedActivity() {
     private fun commitTypedRecipients(): Boolean =
         listOf(toInput, ccInput, bccInput).map { it.commitTypedEmail() }.all { it }
 
+    private fun sendUnderWay(): Boolean = handoffBusy || sending != null || sendStarting || sendJob?.isActive == true
+
+    private fun startSend() {
+        sendStarting = true
+        applySendAvailability()
+    }
+
+    /** The send stopped, or [sendJob] or [sending] has it now. */
+    private fun stopSend() {
+        sendStarting = false
+        if (!isFinishing && !isDestroyed && sendJob?.isActive != true) applySendAvailability()
+    }
+
     /** [named]: who was named before the tap that began this, so it is read before the typed address
-     *  becomes a chip, and before any question that follows the tap. No default: each caller says. A check that starts then, or this send's own, may name more; they wait for the next tap. */
+     *  becomes a chip, and before any question that follows the tap. No default: each caller says. A
+     *  check that starts then, or this send's own, may name more; they wait for the next tap. */
     private fun sendEmail(
         allowEmptySubject: Boolean = false,
         sendAt: Instant? = null,
         named: Set<String>,
+        allowPickupFallback: Boolean = false,
     ) {
-        if (handoffBusy || sending != null || hostedCheckRunning || sendJob?.isActive == true) return
+        if (sendUnderWay()) return
         if (!custodyPermitsSend()) return
         if (!fromChosen()) return
         if (!commitTypedRecipients()) return
@@ -1230,30 +1268,44 @@ class ComposeActivity : LockedActivity() {
             }
         }
 
-        sendMenuItem?.isEnabled = false
+        startSend()
         sendObserverForTest?.invoke()
         // The composition's own session, not the current one: a screen that outlived its account
         // (still STARTED in split screen, say) is refused by ComposeSend instead of sending as the next.
         val session = openedSession
 
-        hostedCheckRunning = true
+        val asked = listOf(to, cc, bcc)
         lifecycleScope.launch {
-            // Null: it stops, and the user has been told why.
-            val check = try {
-                hostedServerPermitsSend(splitAddresses(to, cc, bcc), named)
-            } finally {
-                hostedCheckRunning = false
-            }
-            if (isFinishing || isDestroyed) return@launch
-            val unchanged = listOf(to, cc, bcc) ==
-                listOf(toInput, ccInput, bccInput).map { it.commaJoinedRecipients() }
-            // Changed while the server was asked: the answer is about other people. Send stays offered.
-            if (check != null && unchanged) {
+            var leaving = false
+            try {
+                // Null: it stops. The user has been told why, unless the recipients changed meanwhile:
+                // the answer is about other people then, and Send stays offered.
+                val checked = hostedServerPermitsSend(splitAddresses(to, cc, bcc), named) {
+                    asked == listOf(toInput, ccInput, bccInput).map { it.commaJoinedRecipients() }
+                } ?: return@launch
                 // On a hosted server the message goes to exactly what was looked up.
-                val field = { text: String -> if (check == HostedCheck.NotHosted) text else oneFormOf(text) }
-                exportAndSend(field(to), field(cc), field(bcc), subject, sendAt, session)
-            } else {
-                applySendAvailability()
+                val field = { text: String -> if (checked.check == HostedCheck.NotHosted) text else oneFormOf(text) }
+                leaving = true
+                exportAndSend(session) { html, delayed ->
+                    MailDraft(
+                        to = field(to), cc = field(cc), bcc = field(bcc), subject = subject, body = html, mode = "html",
+                        attachments = attachments.toList(),
+                        sign = signChip.isChecked && signChip.visibility == View.VISIBLE,
+                        encrypt = encryptIsOn(),
+                        // Never on for a first attempt, only after the user confirmed the dialog naming
+                        // the addresses.
+                        allowPickupFallback = allowPickupFallback,
+                        replyToMessageId = replyTo?.messageId,
+                        replyToMailbox = replyTo?.mailbox,
+                        sendAt = sendAt,
+                        from = composeFrom,
+                        // A chosen time is never delayed more.
+                        sendDelay = delayed && sendAt == null,
+                        account = checked.account,
+                    )
+                }
+            } finally {
+                if (!leaving) stopSend()
             }
         }
     }
@@ -1262,33 +1314,47 @@ class ComposeActivity : LockedActivity() {
 
     /** A hosted server takes mail to its own addresses only encrypted. Asked for exactly the
      *  recipients of this send; [named] were told before the tap to get a readable copy. The answer
-     *  that lets it go, or null once the user has been told why it stops. */
-    private suspend fun hostedServerPermitsSend(addresses: List<String>, named: Set<String>): HostedCheck? {
-        val check = pgpController.hostedCheck(addresses)
-        if (isFinishing || isDestroyed) return null
+     *  that lets it go, or null once the user has been told why it stops, or in silence when it is
+     *  not about the recipients on screen any more ([unchanged]): it must not touch the screen then. */
+    private suspend fun hostedServerPermitsSend(
+        addresses: List<String>,
+        named: Set<String>,
+        unchanged: () -> Boolean,
+    ): CheckedRecipients? {
+        val checked = pgpController.hostedCheck(addresses)
+        if (isFinishing || isDestroyed || !unchanged()) return null
+        val check = checked.check
         if (check is HostedCheck.Known) {
             // The answer is newer than any preflight still running.
             preflightJob?.cancel()
             applyHostedCheck(check)
         }
         // Read after the answer is applied, which can turn Encrypt on or back off.
-        val step = hostedSendStep(check, encryptIsOn(), canEncryptHere(), named)
+        var step = hostedSendStep(check, encryptIsOn(), canEncryptHere(), named)
+        if (step == HostedSendStep.ENCRYPT) {
+            encryptChip.isChecked = true
+            step = hostedSendStep(check, encryptIsOn(), canEncrypt = false, named)
+        }
         mustStayEncrypted = check != HostedCheck.NotHosted && encryptIsOn()
         when (step) {
-            HostedSendStep.GO, HostedSendStep.ENCRYPT -> return check
+            HostedSendStep.GO -> return checked
             HostedSendStep.BAD_ADDRESS -> explainEncryptionRequired(
                 getString(R.string.compose_hosted_nothing_sent, badAddressText((check as HostedCheck.NotAddresses).entries)),
                 webmailHelps = false,
             )
-            HostedSendStep.STOP_UNKNOWN ->
-                Toast.makeText(this, R.string.compose_hosted_unknown, Toast.LENGTH_LONG).show()
+            // A toast cuts the two longer sentences short.
+            HostedSendStep.STOP_UNKNOWN -> if (check == HostedCheck.Unknown) {
+                Toast.makeText(this, unknownText(check), Toast.LENGTH_LONG).show()
+            } else {
+                explainEncryptionRequired(unknownText(check), webmailHelps = false)
+            }
             HostedSendStep.NAME_READABLE ->
                 Toast.makeText(this, R.string.compose_hosted_readable_stop, Toast.LENGTH_LONG).show()
             HostedSendStep.NO_KEY -> explainEncryptionRequired(
                 getString(R.string.compose_hosted_nothing_sent, hostedNoKeyText((check as HostedCheck.Known).refused)),
                 webmailHelps = false,
             )
-            HostedSendStep.WEBMAIL ->
+            HostedSendStep.WEBMAIL, HostedSendStep.ENCRYPT ->
                 explainEncryptionRequired(getString(R.string.compose_hosted_needs_webmail), webmailHelps = true)
         }
         return null
@@ -1320,41 +1386,36 @@ class ComposeActivity : LockedActivity() {
         }
     }
 
-    @Suppress("LongParameterList")
-    private fun exportAndSend(to: String, cc: String, bcc: String, subject: String, sendAt: Instant?, session: Long) {
+    /** [sendStarting] holds until the dispatch has taken over. [draft] gets the body and whether the
+     *  user's Send delay is on. */
+    private fun exportAndSend(session: Long, draft: (html: String, delayed: Boolean) -> MailDraft) {
         bodyEditor.exportHtml { html -> lifecycleScope.launch {
-            // A chosen time is never delayed more; the read is normally done long before Send.
-            val delayed = sendAt == null && sendDelay.await() > 0
-            // exportHtml's main-looper callback can fire after onDestroy.
-            if (isFinishing || isDestroyed) return@launch
-            // Asked again: custody can resolve between the tap and this callback.
-            if (!custodyPermitsSend()) return@launch
-            // Encrypt went off since the hosted check: that check allowed an encrypted message only.
-            if (mustStayEncrypted && !encryptIsOn()) return@launch applySendAvailability()
-            val draft = MailDraft(
-                to = to, cc = cc, bcc = bcc, subject = subject, body = html, mode = "html",
-                attachments = attachments.toList(),
-                sign = signChip.isChecked && signChip.visibility == View.VISIBLE,
-                encrypt = encryptIsOn(),
-                // Never on for a first attempt. Only the post-409 re-send sets it, and only after
-                // the user confirmed the dialog naming the addresses.
-                allowPickupFallback = false,
-                replyToMessageId = replyTo?.messageId,
-                replyToMailbox = replyTo?.mailbox,
-                sendAt = sendAt,
-                from = composeFrom,
-                sendDelay = delayed,
-            )
-            sentDraft = draft
-            sentSession = session
-            // A client-custody account encrypts here, not on the relay; both chips unchecked is deliberate.
-            // Held or scheduled, its plain send carries the copy for Drafts, encrypted here.
-            when {
-                clientSideAccount && (draft.sign || draft.encrypt) -> dispatchClientSend(draft, session)
-                sendAt != null || (clientSideAccount && delayed) -> dispatchScheduledPlainSend(draft, session)
-                else -> dispatchSend(draft, session)
+            try {
+                // Normally read long before Send.
+                val delayed = sendDelay.await() > 0
+                // exportHtml's main-looper callback can fire after onDestroy.
+                if (isFinishing || isDestroyed) return@launch
+                // Asked again: custody can resolve between the tap and this callback.
+                if (!custodyPermitsSend()) return@launch
+                // Encrypt went off since the hosted check: that check allowed an encrypted message only.
+                if (mustStayEncrypted && !encryptIsOn()) return@launch
+                dispatch(draft(html, delayed), session)
+            } finally {
+                stopSend()
             }
         } }
+    }
+
+    private fun dispatch(draft: MailDraft, session: Long) {
+        sentDraft = draft
+        sentSession = session
+        // A client-custody account encrypts here, not on the relay; both chips unchecked is deliberate.
+        // Held or scheduled, its plain send carries the copy for Drafts, encrypted here.
+        when {
+            clientSideAccount && (draft.sign || draft.encrypt) -> dispatchClientSend(draft, session)
+            draft.sendAt != null || (clientSideAccount && draft.sendDelay) -> dispatchScheduledPlainSend(draft, session)
+            else -> dispatchSend(draft, session)
+        }
     }
 
     /** Mail without a subject is legal and sometimes meant; ask rather than refuse. */
@@ -1377,12 +1438,12 @@ class ComposeActivity : LockedActivity() {
             // On Main, so a teardown cannot fall between the start and its adoption.
             withContext(Dispatchers.Main) {
                 ComposeSend.start(app.appScope, draft, session, ComposeSend.Kind.CLIENT_SEND) { _, onCall ->
-                    MailRuntime.graph(app).repository.sendClientEncrypted(message, onCall)
+                    MailRuntime.graph(app).repository.sendClientEncrypted(message.copy(account = draft.account), onCall)
                 }.also(::awaitSend)
             }.outcome.await()
         }
         sendJob = lifecycleScope.launch {
-            val sender = withContext(Dispatchers.IO) { clientSender(relay) }
+            val sender = withContext(Dispatchers.IO) { (clientSenderForTest ?: ::clientSender)(relay, draft.account) }
             val outcome = if (sender == null) {
                 null
             } else {
@@ -1393,7 +1454,7 @@ class ComposeActivity : LockedActivity() {
             if (isFinishing || isDestroyed) return@launch
             when (outcome) {
                 null -> {
-                    sendMenuItem?.isEnabled = true
+                    applySendAvailability()
                     Toast.makeText(this@ComposeActivity, R.string.compose_pgp_not_paired, Toast.LENGTH_LONG).show()
                 }
                 // The relay's answer: awaitSend renders it, here or in the screen a rotation made.
@@ -1421,21 +1482,21 @@ class ComposeActivity : LockedActivity() {
             // simply goes back to offering Send.
             is ClientSendOutcome.Cancelled -> applySendAvailability()
             is ClientSendOutcome.KeyChanged -> {
-                sendMenuItem?.isEnabled = true
+                applySendAvailability()
                 warnKeyChanged(outcome.addresses)
             }
             is ClientSendOutcome.KeysMissing -> {
-                sendMenuItem?.isEnabled = true
+                applySendAvailability()
                 explainMissingKeys(outcome.addresses)
             }
             is ClientSendOutcome.SendFailed if outcome.outcome is MailOutcome.EncryptionRequired ->
                 explainEncryptionRequired(outcome.outcome)
             is ClientSendOutcome.SendFailed if outcome.outcome is MailOutcome.ReplyThreadingRefused -> {
-                sendMenuItem?.isEnabled = true
+                applySendAvailability()
                 confirmUnthreadedSend(outcome.outcome.message)
             }
             else -> {
-                sendMenuItem?.isEnabled = true
+                applySendAvailability()
                 Toast.makeText(this, clientSendMessage(outcome), Toast.LENGTH_LONG).show()
             }
         }
@@ -1484,9 +1545,10 @@ class ComposeActivity : LockedActivity() {
             .showSecurely()
     }
 
-    /** Null when the device is not paired or bootstrap never answered, so no From is known. */
-    private suspend fun clientSender(transport: ClientEncryptedTransport): ClientEncryptedSender? {
+    /** Null when the device is not paired as [account] or bootstrap never answered, so no From is known. */
+    private suspend fun clientSender(transport: ClientEncryptedTransport, account: MailAccount?): ClientEncryptedSender? {
         val pairing = PushRuntime.graph(this).repository.pairingForAuthenticatedCall() ?: return null
+        if (pairing.mailAccount() != account) return null
         val deviceId = pairing.deviceId ?: return null
         val deviceSecret = pairing.deviceSecret ?: return null
         // The chosen From goes on every delivery; the relay checks it is one of this account's.
@@ -1527,7 +1589,7 @@ class ComposeActivity : LockedActivity() {
         // The graph lookup inside: building it opens the database, which is not main-thread work.
         awaitSend(
             ComposeSend.start(app.appScope, draft, session) { d, onCall ->
-                MailRuntime.graph(app).repository.send(d, onCall = onCall)
+                MailRuntime.graph(app).repository.send(d, d.account, onCall)
             },
         )
     }
@@ -1569,7 +1631,7 @@ class ComposeActivity : LockedActivity() {
      *  custody, as plaintext through the relay on a server-held key. */
     private fun saveDraft() {
         // Send disables its item before its own export, while sendJob is not yet set.
-        if (handoffBusy || sending != null || sendJob?.isActive == true || sendMenuItem?.isEnabled != true) return
+        if (sendUnderWay() || sendMenuItem?.isEnabled != true) return
         if (!custodyPermitsSend() || !draftSaveAllowed()) return
         // As on the web: a draft is saved with the From it will send from, never a stand-in.
         if (!fromChosen()) return
@@ -1801,20 +1863,20 @@ class ComposeActivity : LockedActivity() {
                 finish()
             }
             is MailOutcome.PickupFallbackNeeded -> {
-                sendMenuItem?.isEnabled = true
+                applySendAvailability()
                 confirmPickupFallback(outcome.keylessRecipients)
             }
             is MailOutcome.EncryptionRequired -> explainEncryptionRequired(outcome)
             is MailOutcome.ClientSideNeeded -> {
-                sendMenuItem?.isEnabled = true
+                applySendAvailability()
                 handOffToWebmail()
             }
             is MailOutcome.ReplyThreadingRefused -> {
-                sendMenuItem?.isEnabled = true
+                applySendAvailability()
                 confirmUnthreadedSend(outcome.message)
             }
             else -> {
-                sendMenuItem?.isEnabled = true
+                applySendAvailability()
                 Toast.makeText(this, outcome.userFacingMessage(), Toast.LENGTH_LONG).show()
             }
         }
@@ -1847,15 +1909,14 @@ class ComposeActivity : LockedActivity() {
             .setMessage(getString(R.string.compose_unthreaded_body, reason))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.compose_unthreaded_confirm) { _, _ ->
-                sendMenuItem?.isEnabled = false
                 replyTo = null
-                val unthreaded = draft.copy(replyToMessageId = null, replyToMailbox = null)
-                // The same path the refused send took: an encrypted reply must never fall back to a plain send.
-                if (clientSideAccount && (draft.sign || draft.encrypt)) {
-                    dispatchClientSend(unthreaded, sentSession)
-                } else {
-                    dispatchSend(unthreaded, sentSession)
-                }
+                // As a send of its own: the recipients are looked up again, and the same rule decides.
+                sendEmail(
+                    allowEmptySubject = true,
+                    sendAt = draft.sendAt,
+                    named = namedReadable,
+                    allowPickupFallback = draft.allowPickupFallback,
+                )
             }
             .create()
             .showSecurely()
@@ -1863,7 +1924,7 @@ class ComposeActivity : LockedActivity() {
 
     /** Resolve custody and the target before asking consent or exporting composition content. */
     private fun handOffToWebmail() {
-        if (handoffBusy || sendJob?.isActive == true) return
+        if (sendUnderWay()) return
         // The handoff saves a draft, which must carry the chosen From like any other.
         if (!fromChosen()) return
         handoffBusy = true
@@ -2084,6 +2145,11 @@ class ComposeActivity : LockedActivity() {
         @androidx.annotation.VisibleForTesting
         @Volatile
         internal var pgpControllerForTest: ComposePgpController? = null
+
+        /** Encrypts and sends for a test that has no pairing and no key in the vault. */
+        @androidx.annotation.VisibleForTesting
+        @Volatile
+        internal var clientSenderForTest: (suspend (ClientEncryptedTransport, MailAccount?) -> ClientEncryptedSender?)? = null
 
         /** Null in production. Stands in for a provider's `openAssetFileDescriptor`; null falls through. */
         @androidx.annotation.VisibleForTesting

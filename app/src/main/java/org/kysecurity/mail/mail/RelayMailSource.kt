@@ -5,6 +5,7 @@ import org.kysecurity.mail.executeDecoding
 import org.kysecurity.mail.executeSync
 import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.pgp.OUTER_PLACEHOLDER_SUBJECT
+import org.kysecurity.mail.pgp.isKeyLookupLimit
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.pairingUrlHost
 import kotlinx.serialization.encodeToString
@@ -346,6 +347,9 @@ class RelayMailSource(
 
     override fun sendClientEncrypted(message: ClientEncryptedMessage, onCall: (Call) -> Unit): MailOutcome<MailSendOutcome> {
         val pairing = pairingProvider() ?: return MailOutcome.Unauthorized("Device is not paired")
+        if (message.account != null && message.account != pairing.mailAccount()) {
+            return MailOutcome.Unauthorized("The message belongs to a different account")
+        }
         val base = baseUrl(pairing, "/api/mail/send-pgp")
             ?: return MailOutcome.BadRequest("Server URL is not valid")
         val body = json.encodeToString(
@@ -487,21 +491,34 @@ class RelayMailSource(
         }
     }
 
-    override fun ownAddresses(): MailOutcome<List<String>> {
+    override fun ownAddresses(): MailOutcome<List<String>> = mailboxes(null) { mailboxes ->
+        // This app reads and sends as the primary mailbox only.
+        val primary = mailboxes.firstOrNull { it.kind == "primary" } ?: mailboxes.firstOrNull()
+        // The primary address first: a plaintext draft can keep no other (see plainDraftKeepsFrom).
+        primary?.addresses.orEmpty().sortedBy { it.kind != "primary" }
+    }
+
+    override fun mailboxAddresses(account: MailAccount): MailOutcome<List<String>> =
+        mailboxes(account) { mailboxes -> mailboxes.flatMap { it.addresses } }
+
+    /** The [pick]ed addresses of `GET /api/mailboxes`. */
+    private fun mailboxes(
+        account: MailAccount?,
+        pick: (List<RelayMailboxDto>) -> List<RelayMailboxAddressDto>,
+    ): MailOutcome<List<String>> {
         val pairing = pairingProvider() ?: return MailOutcome.Unauthorized("Device is not paired")
+        if (account != null && account != pairing.mailAccount()) {
+            return MailOutcome.Unauthorized("The mailboxes belong to a different account")
+        }
         val base = baseUrl(pairing, "/api/mailboxes") ?: return MailOutcome.BadRequest("Server URL is not valid")
         val request = Request.Builder().url(base).get().authed(pairing).build()
         return execute(request) { code, body ->
             // A relay without native mailboxes (older than KyPost-Server #665's base) has none.
-            if (code == 404) return@execute MailOutcome.Success(emptyList())
+            if (code == 404 && account == null) return@execute MailOutcome.Success(emptyList())
             if (code != 200) return@execute mapErrorCode(code, body)
             val parsed = runCatching { json.decodeFromString<RelayMailboxesDto>(body) }.getOrNull()
                 ?: return@execute MailOutcome.UpstreamFailure("Malformed mailboxes response")
-            // This app reads and sends as the primary mailbox only.
-            val primary = parsed.mailboxes.firstOrNull { it.kind == "primary" } ?: parsed.mailboxes.firstOrNull()
-            // The primary address first: a plaintext draft can keep no other (see plainDraftKeepsFrom).
-            val addresses = primary?.addresses.orEmpty().sortedBy { it.kind != "primary" }
-            MailOutcome.Success(addresses.map { it.address.trim() }.filter { it.contains('@') })
+            MailOutcome.Success(pick(parsed.mailboxes).map { it.address.trim() }.filter { it.contains('@') })
         }
     }
 
@@ -654,7 +671,7 @@ class RelayMailSource(
     }
 
     private fun <T> rateLimited(rawBody: String, retryAfter: String?): MailOutcome<T> =
-        MailOutcome.RateLimited(
+        if (isKeyLookupLimit(429, rawBody)) MailOutcome.BadRequest(KEY_LOOKUP_LIMIT_MESSAGE) else MailOutcome.RateLimited(
             message = rawBody.ifBlank { "Too many requests" },
             retryAfterSeconds = parseRetryAfterSeconds(retryAfter),
         )

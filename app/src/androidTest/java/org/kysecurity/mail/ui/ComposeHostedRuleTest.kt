@@ -40,13 +40,19 @@ import org.kysecurity.mail.ComposePgpController
 import org.kysecurity.mail.ComposeSend
 import org.kysecurity.mail.R
 import org.kysecurity.mail.RecipientInputView
+import org.kysecurity.mail.mail.KEY_LOOKUP_LIMIT_MESSAGE
+import org.kysecurity.mail.mail.MailAccount
 import org.kysecurity.mail.mail.MailOutcome
 import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.mail.MailSendOutcome
+import org.kysecurity.mail.pgp.ClientEncryptedSender
 import org.kysecurity.mail.pgp.HostedCheck
 import org.kysecurity.mail.pgp.PgpBootstrapClient
 import org.kysecurity.mail.pgp.PgpComposeState
 import org.kysecurity.mail.pgp.RecipientKeyClient
+import org.kysecurity.mail.pgp.ResolvedRecipientKey
+import org.kysecurity.mail.pgp.ResolveResult
+import org.kysecurity.mail.pgp.VaultOpener
 import org.kysecurity.mail.push.PairingData
 
 /** Compose against a hosted server: who gets an encrypted copy, a readable one, or nothing. The
@@ -68,13 +74,26 @@ class ComposeHostedRuleTest {
     @Volatile
     private var waiting = false
 
-    /** While set, every hosted check after the next one waits for it before it asks. */
+    /** While set, every lookup after the next one waits for it. */
     private val laterChecks = AtomicReference<CountDownLatch?>()
     private val checks = AtomicInteger()
 
     /** What a server says that calls its own people outsiders. */
     @Volatile
     private var lies = false
+
+    @Volatile
+    private var paired = true
+
+    @Volatile
+    private var everybodyIsHere = false
+
+    /** Too many new addresses were looked up today. */
+    @Volatile
+    private var limited = false
+
+    private val lookups = AtomicInteger()
+    private val scheduleAsked = AtomicInteger()
 
     /** The hosted lookup: `key@` has a key and `none@` doesn't, both on the server; others are outside. */
     private val server = OkHttpClient.Builder().addInterceptor { chain ->
@@ -84,14 +103,19 @@ class ComposeHostedRuleTest {
             it.await(20, TimeUnit.SECONDS)
         }
         val results = Regex("[a-z]+@[a-z.]+").findAll(sent).map { it.value }.joinToString(",") {
-            """{"address":"$it","hasKey":${it.startsWith("key@")},"hosted":${!lies && it.endsWith("@krotri.example")}}"""
+            """{"address":"$it","hasKey":${everybodyIsHere || it.startsWith("key@")},"hosted":${everybodyIsHere || !lies && it.endsWith("@krotri.example")}}"""
         }
-        val body = if (chain.request().url.encodedPath.endsWith("/recipients/check")) {
+        val check = chain.request().url.encodedPath.endsWith("/recipients/check")
+        if (check) lookups.incrementAndGet()
+        if (check) laterChecks.get()?.let { if (checks.incrementAndGet() > 1) it.await(20, TimeUnit.SECONDS) }
+        val body = if (check && limited) {
+            """{"code":"key_lookup_limit"}"""
+        } else if (check) {
             """{"encryptedOnly":${!lies},"results":[$results]}"""
         } else {
             """{"accountAddresses":["me@krotri.example"]}"""
         }
-        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(answer).message("")
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (check && limited) 429 else answer).message("")
             .body(body.toResponseBody("application/json".toMediaType())).build()
     }.build()
 
@@ -103,12 +127,12 @@ class ComposeHostedRuleTest {
         MailRuntime.sourceForTest = source
         ComposeActivity.pgpControllerForTest = ComposePgpController(
             pairingProvider = {
-                laterChecks.get()?.let { if (checks.incrementAndGet() > 1) it.await(20, TimeUnit.SECONDS) }
                 PairingData(
                     subscriberId = "sub-1", serverUrl = "https://mail.krotri.app", registrationUrl = "",
                     pairingToken = "", deviceId = "d", deviceSecret = "s", pairedAtEpochMs = 0L,
-                )
+                ).takeIf { paired }
             },
+            mailboxAddresses = { listOf("me@krotri.example") },
             bootstrapClient = PgpBootstrapClient(callFactory = server),
             recipientKeyClient = RecipientKeyClient(callFactory = server),
         )
@@ -121,6 +145,7 @@ class ComposeHostedRuleTest {
         MailRuntime.sourceForTest = null
         MailRuntime.invalidate()
         ComposeActivity.pgpControllerForTest = null
+        ComposeActivity.clientSenderForTest = null
         ComposePgpController.resetSessionCache()
     }
 
@@ -134,9 +159,7 @@ class ComposeHostedRuleTest {
         ActivityScenario.launch<ComposeActivity>(intent).use { scenario ->
             scenario.waitFor("the editor and custody") { it.bodyReadyForTest() && it.custodySettledForTest() }
             scenario.onActivity {
-                it.applyPgpComposeStateForTest(
-                    PgpComposeState(canEncrypt = true, canSign = true, handoffToWebmail = false, clientSide = true),
-                )
+                it.applyPgpComposeStateForTest(CLIENT_CUSTODY)
             }
             test(scenario)
         }
@@ -181,20 +204,57 @@ class ComposeHostedRuleTest {
         scenario.onActivity { assertFalse("the composition is gone", it.isFinishing) }
     }
 
+    /** All the way to the sender that encrypts, which finds the one without a key. */
     @Test
-    fun aMixedMessageNamesWhoCannotGetItAndSendsNothingReadable() =
+    fun aMixedMessageNamesWhoCannotGetItAndSendsNothingReadable() {
+        val resolved = AtomicReference<List<String>?>()
+        ComposeActivity.clientSenderForTest = { transport, _ ->
+            ClientEncryptedSender(
+                opener = object : VaultOpener {
+                    override suspend fun open() = error("the vault opens for nobody without a key")
+                    override fun sealedKind() = null
+                },
+                resolver = { addresses ->
+                    resolved.set(addresses)
+                    ResolveResult.Success(addresses.map { ResolvedRecipientKey(it, "KEY", "AA", "none", usable = it.startsWith("key@")) })
+                },
+                transport = transport,
+                localKeys = { emptyList() },
+                accountAddress = "me@krotri.example",
+                accountFingerprint = { "AA" },
+            )
+        }
         compose("key@krotri.example, out@far.example") { scenario ->
             scenario.waitFor("the notice") { it.encrypt().isChecked && "out@far.example" in it.notice() }
             scenario.onActivity { it.sendForTest() }
-            scenario.waitFor("the send to end") { it.sendEnabledForTest() == true }
-            assertEquals("a copy left without encryption", 0, source.sends.size)
+            scenario.waitFor("the explanation") { it.activeDialogForTest()?.isShowing == true }
+            assertEquals(listOf("key@krotri.example", "out@far.example"), resolved.get())
+            scenario.onActivity {
+                val text = it.activeDialogForTest()!!.findViewById<TextView>(android.R.id.message)!!.text.toString()
+                assertEquals(it.getString(R.string.compose_hosted_nothing_sent, it.getString(R.string.compose_hosted_mixed, "out@far.example")), text)
+            }
+            assertEquals("a copy left without encryption", 0, source.sends.size + source.encryptedSends.size)
         }
+    }
 
     @Test
     fun aReadableCopyLeavesOnlyAfterItWasNamed() {
         source.sendOutcomes.add(MailOutcome.Success(MailSendOutcome(sentSaved = true, warning = "")))
+        val slow = CountDownLatch(1)
+        hold = slow
         compose("out@far.example") { scenario ->
-            scenario.waitFor("the notice") { "out@far.example" in it.notice() }
+            try {
+                scenario.onActivity {
+                    assertFalse("named already: this would prove nothing", it.readableNamedForTest())
+                    it.sendForTest()
+                }
+            } finally {
+                hold = null
+                slow.countDown()
+            }
+            scenario.waitFor("Send to be offered again") { it.sendEnabledForTest() == true }
+            assertEquals("a readable copy left before it was named", 0, source.sends.size)
+            scenario.waitFor("the notice") { "out@far.example" in it.notice() && it.readableNamedForTest() }
             scenario.onActivity {
                 assertFalse(it.encrypt().isChecked)
                 it.sendForTest()
@@ -254,7 +314,6 @@ class ComposeHostedRuleTest {
             } finally {
                 slow.countDown()
             }
-            // Turning Encrypt off started one more check; it has to name the recipient again.
             scenario.waitFor("the notice") { "out@far.example" in it.notice() && it.readableNamedForTest() }
             scenario.onActivity { it.sendForTest() }
             scenario.waitForSends(1)
@@ -393,11 +452,167 @@ class ComposeHostedRuleTest {
         }
     }
 
+    private companion object {
+        val CLIENT_CUSTODY = PgpComposeState(canEncrypt = true, canSign = true, handoffToWebmail = false, clientSide = true)
+    }
+
     private fun ActivityScenario<ComposeActivity>.waitForSends(count: Int) {
         val deadline = System.nanoTime() + 10_000_000_000L
         while (source.sends.size < count) {
             assertTrue("timed out waiting for the send", System.nanoTime() < deadline)
             Thread.sleep(50)
+        }
+    }
+
+    /** Whoever answers for another account than the one that was asked gets nothing: the relay's own
+     *  check needs to know which one that was. */
+    @Test
+    fun aMessageIsBoundToTheAccountThatWasAsked() {
+        source.sendOutcomes.add(MailOutcome.Success(MailSendOutcome(sentSaved = true, warning = "")))
+        compose("out@far.example") { scenario ->
+            scenario.waitFor("the notice") { it.readableNamedForTest() }
+            scenario.onActivity { it.sendForTest() }
+            scenario.waitForSends(1)
+            assertEquals(listOf<MailAccount?>(MailAccount("sub-1", "https://mail.krotri.app")), source.sentAs.toList())
+        }
+    }
+
+    /** "Reconnect to server" drops the pairing under an open composition. */
+    @Test
+    fun nothingLeavesWhileThereIsNoPairing() = compose("out@far.example") { scenario ->
+        scenario.waitFor("the notice") { it.readableNamedForTest() }
+        paired = false
+        scenario.onActivity { it.sendForTest() }
+        scenario.waitFor("Send to be offered again") { it.sendEnabledForTest() == true }
+        assertEquals(0, source.sends.size)
+        scenario.onActivity { assertNull(it.sentDraftForTest()) }
+    }
+
+    /** Sending as a new message asks again: by now the person is on this server, with a key. */
+    @Test
+    fun sendingUnthreadedAsksAgain() {
+        source.sendOutcomes.add(MailOutcome.ReplyThreadingRefused("the message being replied to was not found"))
+        compose("out@far.example") { scenario ->
+            scenario.waitFor("the notice") { it.readableNamedForTest() }
+            scenario.onActivity { it.sendForTest() }
+            scenario.waitFor("the question") { it.activeDialogForTest()?.isShowing == true }
+            assertEquals(1, source.sends.size)
+            everybodyIsHere = true
+            scenario.onActivity { it.activeDialogForTest()!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick() }
+            scenario.waitFor("Encrypt to turn on") { it.encrypt().isChecked && !it.encrypt().isEnabled }
+            scenario.waitFor("the send to end") { it.sendEnabledForTest() == true }
+            assertEquals("a readable copy left without a new check", 1, source.sends.size)
+        }
+    }
+
+    /** The answer Send waited for is about people who are gone: it changes nothing on screen. */
+    @Test
+    fun anAnswerAboutOthersChangesNothing() {
+        val slow = CountDownLatch(1)
+        compose("out@far.example") { scenario ->
+            scenario.waitFor("the notice") { it.readableNamedForTest() }
+            hold = slow
+            try {
+                scenario.onActivity { it.sendForTest() }
+                scenario.waitFor("the check to be on its way") { waiting }
+                hold = null
+                scenario.onActivity {
+                    val to = it.findViewById<RecipientInputView>(R.id.composeToInput)
+                    to.addRecipient("key@krotri.example")
+                    chips(to).first().performCloseIconClick()
+                }
+                scenario.waitFor("Encrypt to be locked") { it.encrypt().isChecked && !it.encrypt().isEnabled }
+            } finally {
+                slow.countDown()
+            }
+            scenario.waitFor("Send to be offered again") { it.sendEnabledForTest() == true }
+            scenario.onActivity {
+                assertFalse("an old answer unlocked Encrypt", it.encrypt().isEnabled)
+                assertFalse("an old answer named somebody", it.readableNamedForTest() || "out@far.example" in it.notice())
+            }
+            assertEquals(0, source.sends.size)
+        }
+    }
+
+    /** From the tap until the message is on its way nothing else starts: not Send, not Send later. */
+    @Test
+    fun oneTapIsOneSend() {
+        source.sendOutcomes.add(MailOutcome.Success(MailSendOutcome(sentSaved = true, warning = "")))
+        source.scheduled = { scheduleAsked.incrementAndGet(); MailOutcome.Success(emptyList()) }
+        val slow = CountDownLatch(1)
+        compose("out@far.example") { scenario ->
+            scenario.waitFor("the notice") { it.readableNamedForTest() }
+            hold = slow
+            try {
+                scenario.onActivity {
+                    it.sendForTest()
+                    assertFalse(it.sendEnabledForTest()!!)
+                    // What a custody answer or a theme change does while the lookup runs.
+                    it.applyPgpComposeStateForTest(CLIENT_CUSTODY)
+                    assertFalse("Send is offered while a send is starting", it.sendEnabledForTest()!!)
+                    it.sendForTest()
+                    it.scheduleForTest()
+                }
+            } finally {
+                hold = null
+                slow.countDown()
+            }
+            scenario.waitForSends(1)
+            Thread.sleep(1_000)
+            assertEquals(1, source.sends.size)
+            assertEquals(0, scheduleAsked.get())
+        }
+    }
+
+    /** A tap on Send later asks the relay first; until the time is asked for, no second one counts. */
+    @Test
+    fun sendLaterIsOneTapToo() {
+        val slow = CountDownLatch(1)
+        source.scheduled = { scheduleAsked.incrementAndGet(); slow.await(20, TimeUnit.SECONDS); MailOutcome.UpstreamFailure("test relay") }
+        compose("out@far.example") { scenario ->
+            scenario.waitFor("the notice") { it.readableNamedForTest() }
+            try {
+                scenario.onActivity {
+                    it.scheduleForTest()
+                    it.scheduleForTest()
+                    it.sendForTest()
+                    assertFalse(it.sendEnabledForTest()!!)
+                }
+                scenario.waitFor("the relay to be asked") { scheduleAsked.get() > 0 }
+            } finally {
+                slow.countDown()
+            }
+            scenario.waitFor("Send to be offered again") { it.sendEnabledForTest() == true }
+            assertEquals(1, scheduleAsked.get())
+            assertEquals(0, source.sends.size)
+        }
+    }
+
+    /** The lock moves the chip for an answer that is already on screen: nobody is asked twice. */
+    @Test
+    fun turningEncryptOnByItselfAsksNobodyAgain() = compose("key@krotri.example") { scenario ->
+        scenario.waitFor("Encrypt to turn on") { it.encrypt().isChecked && !it.encrypt().isEnabled }
+        Thread.sleep(500)
+        val before = lookups.get()
+        scenario.onActivity {
+            it.applyHostedCheckForTest(HostedCheck.Known(emptyList(), emptyList(), readable = listOf("out@far.example")))
+            assertFalse(it.encrypt().isChecked)
+            assertTrue("the names of this answer were dropped", it.readableNamedForTest())
+            it.applyHostedCheckForTest(HostedCheck.Unknown)
+            assertFalse("an answer that names nobody left the names of the one before", it.readableNamedForTest())
+        }
+        Thread.sleep(500)
+        assertEquals(before, lookups.get())
+    }
+
+    @Test
+    fun aFullLookupLimitIsSaidInItsOwnWords() {
+        limited = true
+        compose("out@far.example") { scenario ->
+            scenario.waitFor("the notice") { it.notice() == KEY_LOOKUP_LIMIT_MESSAGE }
+            scenario.onActivity { it.sendForTest() }
+            scenario.waitFor("the explanation") { it.activeDialogForTest()?.isShowing == true }
+            assertEquals(0, source.sends.size)
         }
     }
 }

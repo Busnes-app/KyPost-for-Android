@@ -22,7 +22,7 @@ class FixtureProvenanceTest {
             "a9d0c155b22d18e647f790594a9494e62ac8999f3b0b0f219f0e31f6085b865a",
             sha256(SharedFixtures.bytes("hpke-cfrg-p256-aes256.json")),
         )
-        val addresses = "11996ed26589e18932f6a525cb7dc63b87591700465a639f1cf3c21a75b0925c"
+        val addresses = "471cb88235c5792f50137d416b38887a64896e2f44c17ea9808652572c1171a9"
         assertEquals(addresses, sha256(SharedFixtures.bytes("recipient-addresses.json")))
         assertEquals(addresses, sha256(java.io.File("src/androidTest/resources/kypost-server/recipient-addresses.json").readBytes()))
     }

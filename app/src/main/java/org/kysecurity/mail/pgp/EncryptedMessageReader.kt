@@ -19,6 +19,8 @@ internal sealed class ReadOutcome {
         val protection: MessageProtection? = null,
         /** Set for an encrypted message that records a readable copy; see [sentCopiesOf]. */
         val sentCopies: SentCopies? = null,
+        /** False when there was nothing to decrypt: a message that is only signed. */
+        val wasEncrypted: Boolean = false,
     ) : ReadOutcome() {
         /** Redacted: the body is a decrypted message. Enforced by `SourceRulesTest`. */
         override fun toString(): String = "Decrypted(redacted)"
@@ -211,6 +213,7 @@ internal class EncryptedMessageReader(
             payload.resolvedSender,
             protection,
             sentCopies = body.sentCopies,
+            wasEncrypted = true,
         )
     }
 }

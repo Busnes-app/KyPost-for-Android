@@ -2273,4 +2273,39 @@ class RelayMailSourceTest {
             assertTrue("$body gave $outcome", outcome is MailOutcome.UpstreamFailure)
         }
     }
+
+    @Test
+    fun mailboxAddresses_areThoseOfEveryMailboxOfThatAccount_andAnErrorIsNotNone() {
+        val account = testPairing().mailAccount()
+        fun answering(code: Int, body: String, of: MailAccount = account) = RelayMailSource(
+            { testPairing() }, FakeMailCursorProvider(), callFactory = FakeCallFactory { request -> jsonResponse(request, body, code) },
+        ).mailboxAddresses(of)
+
+        val both = """{"mailboxes":[{"id":"b","kind":"extra","addresses":[{"address":"team@second.invalid"}]},
+            {"id":"a","kind":"primary","addresses":[{"address":"me@example.invalid","kind":"primary"}]}]}"""
+        assertEquals(listOf("team@second.invalid", "me@example.invalid"), (answering(200, both) as MailOutcome.Success).value)
+        assertTrue(answering(404, "404 page not found") !is MailOutcome.Success)
+        assertTrue(answering(200, both, account.copy(subscriberId = "another")) !is MailOutcome.Success)
+    }
+
+    @Test
+    fun aFullLookupLimitIsNotALockout() {
+        val outcome = RelayMailSource(
+            { testPairing() }, FakeMailCursorProvider(),
+            callFactory = FakeCallFactory { request -> jsonResponse(request, """{"code":"key_lookup_limit"}""", 429) },
+        ).sendMail(MailDraft(to = "a@example.invalid", subject = "s", body = "b"), null)
+        assertEquals(KEY_LOOKUP_LIMIT_MESSAGE, outcome.userFacingMessage())
+    }
+
+    /** Checked on the pairing that signs the request, so a pairing swapped in meanwhile sends nothing. */
+    @Test
+    fun anEncryptedMessageLeavesOnlyAsTheAccountItWasCheckedFor() {
+        val factory = FakeCallFactory { request -> jsonResponse(request, """{"sentSaved":true}""") }
+        val source = RelayMailSource({ testPairing() }, FakeMailCursorProvider(), callFactory = factory)
+        val message = ClientEncryptedMessage("me@example.invalid", listOf("a@example.invalid"), emptyList(), emptyList(), emptyList(), "")
+        val another = message.copy(account = testPairing().mailAccount().copy(serverUrl = "https://another.example.com"))
+        assertTrue(source.sendClientEncrypted(another) is MailOutcome.Unauthorized)
+        assertEquals(0, factory.requests.size)
+        assertTrue(source.sendClientEncrypted(message.copy(account = testPairing().mailAccount())) is MailOutcome.Success)
+    }
 }

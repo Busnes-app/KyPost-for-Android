@@ -21,17 +21,27 @@ fun addressFromHeader(raw: String): String {
     return if (candidate.contains('@')) candidate else ""
 }
 
-/** One address per entry of a header list, "" for an entry that has none. A comma inside a quoted
- *  name splits nothing. The rule shared with webmail (`lib/addressText.ts`). */
-fun entryAddresses(list: String): List<String> {
+/** The entries of a comma-separated address list, trimmed, without empty ones. A comma inside a
+ *  quoted name splits nothing; a quote that never closes is an ordinary character. Every address
+ *  list in the app is split here. */
+fun splitRecipients(list: String): List<String> = splitOutsideQuotes(list) ?: list.split(',').clean()
+
+private fun splitOutsideQuotes(list: String): List<String>? {
     val entries = mutableListOf(StringBuilder())
     var quoted = false
+    var escaped = false
     for (char in list) {
-        if (char == '"') quoted = !quoted
+        if (char == '"' && !escaped) quoted = !quoted
+        escaped = char == '\\' && quoted && !escaped
         if (char == ',' && !quoted) entries += StringBuilder() else entries.last().append(char)
     }
-    return entries.map { it.toString() }.filter { it.isNotBlank() }.map(::addressFromHeader)
+    return entries.map { it.toString() }.clean().takeUnless { quoted }
 }
+
+private fun List<String>.clean() = map { it.trim() }.filter { it.isNotEmpty() }
+
+/** One address per entry of a header list, "" for an entry that has none. */
+fun entryAddresses(list: String): List<String> = splitRecipients(list).map(::addressFromHeader)
 
 /** Sender, To and Cc without the user's [own] addresses, unless nobody else is left. */
 fun replyAllRecipients(sender: String, to: List<String>, cc: List<String>, own: List<String>): List<String> {

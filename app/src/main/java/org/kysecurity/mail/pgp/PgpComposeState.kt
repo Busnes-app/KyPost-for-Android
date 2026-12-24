@@ -37,6 +37,8 @@ internal enum class DraftHandoffMode { ENCRYPT_AND_SAVE, OPEN_WITHOUT_SAVE, REFU
 internal fun draftHandoffMode(
     hasIdentity: Boolean?, protection: String?, enrolled: Boolean, accountAddress: String,
 ): DraftHandoffMode = when {
+    // Nothing is saved, so nothing readable is stored; the user is told before webmail opens.
+    hasIdentity == false || hasIdentity == true && protection == PROTECTION_SERVER -> DraftHandoffMode.OPEN_WITHOUT_SAVE
     hasIdentity != true || protection != PROTECTION_CLIENT -> DraftHandoffMode.REFUSE
     !enrolled -> DraftHandoffMode.OPEN_WITHOUT_SAVE
     accountAddress.isBlank() -> DraftHandoffMode.REFUSE

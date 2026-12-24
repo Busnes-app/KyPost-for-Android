@@ -382,6 +382,7 @@ class MailRepository(
     fun conversationsEnabled(): MailOutcome<Boolean> = relaySource.conversationsEnabled()
     fun setConversationsEnabled(enabled: Boolean): MailOutcome<Boolean> = relaySource.setConversationsEnabled(enabled)
     fun ownAddresses(): MailOutcome<List<String>> = relaySource.ownAddresses()
+    fun mailboxAddresses(account: MailAccount): MailOutcome<List<String>> = relaySource.mailboxAddresses(account)
 
     /** The From a reply to [id] defaults to, as the server reports where it was delivered; null
      *  when it cannot be told, and the user must choose. Asked fresh: a cached body has no receipt. */

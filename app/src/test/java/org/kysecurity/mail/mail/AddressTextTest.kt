@@ -127,4 +127,16 @@ class AddressTextTest {
         assertEquals("me+a@example.invalid", replyFromAddress("a@b.invalid", "Me <me+a@example.invalid>", own, null))
         assertEquals("", replyFromAddress("a@b.invalid", "", own, null))
     }
+
+    @Test
+    fun aListIsSplitOutsideQuotedNames() {
+        for ((list, entries) in mapOf(
+            "a@x.test, b@y.test" to listOf("a@x.test", "b@y.test"),
+            "\"Smith, Bob\" <bob@x.test>,b@y.test" to listOf("\"Smith, Bob\" <bob@x.test>", "b@y.test"),
+            "\"5\\\" pipe, Bob\" <bob@x.test>, b@y.test" to listOf("\"5\\\" pipe, Bob\" <bob@x.test>", "b@y.test"),
+            // A quote that never closes is no quote.
+            "5\" pipe <bob@x.test>, b@y.test" to listOf("5\" pipe <bob@x.test>", "b@y.test"),
+            " , ," to emptyList(),
+        )) assertEquals(list, entries, splitRecipients(list))
+    }
 }

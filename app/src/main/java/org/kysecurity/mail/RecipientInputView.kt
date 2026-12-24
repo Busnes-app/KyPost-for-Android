@@ -22,7 +22,8 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import org.kysecurity.mail.contacts.RecipientCandidate
 import org.kysecurity.mail.contacts.isDuplicateRecipient
-import org.kysecurity.mail.contacts.isValidEmailFormat
+import org.kysecurity.mail.contacts.typedRecipient
+import org.kysecurity.mail.mail.splitRecipients
 import org.kysecurity.mail.contacts.matchRanges
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -79,7 +80,8 @@ class RecipientInputView @JvmOverloads constructor(
         field.setOnFocusChangeListener { _, _ -> fitFieldToChips() }
         field.doAfterTextChanged { text ->
             fitFieldToChips()
-            if (text != null && (text.endsWith(",") || text.endsWith(" "))) {
+            // Not inside a quoted name, where both belong to it.
+            if (text != null && (text.endsWith(",") || text.endsWith(" ")) && text.count { it == '"' } % 2 == 0) {
                 commitTypedEmail()
             }
         }
@@ -116,10 +118,7 @@ class RecipientInputView @JvmOverloads constructor(
     /** Parses a comma-separated address string (matches [org.kysecurity.mail.mail.MailDraft]'s wire
      *  shape) into chips — used to prefill from ComposeActivity.EXTRA_TO on reply/forward. */
     fun setInitialRecipients(commaSeparated: String) {
-        commaSeparated.split(",")
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .forEach { addRecipient(it) }
+        splitRecipients(commaSeparated).forEach { addRecipient(it) }
     }
 
     /** Adds [email] as a chip; false (plus a duplicate toast) if it is already present. */
@@ -181,7 +180,7 @@ class RecipientInputView @JvmOverloads constructor(
     }
 
     /** The typed, not yet chipped, text when it is a whole address; for the lock and rotation snapshot. */
-    fun typedAddress(): String? = field.text.toString().trim(' ', ',').takeIf { it.isNotBlank() && isValidEmailFormat(it) }
+    fun typedAddress(): String? = typedRecipient(field.text.toString().trim(' ', ','))
 
     /** Turns typed text into a chip. Only chips are recipients, so Send and Save call this first:
      *  an address typed without a trailing comma used to be dropped in silence. False, with the
@@ -189,11 +188,12 @@ class RecipientInputView @JvmOverloads constructor(
     fun commitTypedEmail(): Boolean {
         val typed = field.text.toString().trim(' ', ',')
         if (typed.isBlank()) return true
-        if (!isValidEmailFormat(typed)) {
+        val recipient = typedRecipient(typed)
+        if (recipient == null) {
             Toast.makeText(context, R.string.recipient_invalid_email_toast, Toast.LENGTH_SHORT).show()
             return false
         }
-        addRecipient(typed)
+        addRecipient(recipient)
         return true
     }
 

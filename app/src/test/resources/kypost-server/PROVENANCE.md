@@ -16,8 +16,8 @@ is the CFRG entry for mode 0 / KEM 16 / KDF 1 / AEAD 2 of
 (SHA-256 `61fc662f01996cd06d713dacf5e133167bd309a1f329442d53f1e21a47b3ede6`), re-checked
 against that upstream file as the only matching entry, unmodified, on 2026-10-27.
 
-`recipient-addresses.json` (SHA-256 `11996ed26589e18932f6a525cb7dc63b87591700465a639f1cf3c21a75b0925c`) is from the branch of
-PR #1042. A second copy is in `src/androidTest/resources/kypost-server`.
+`recipient-addresses.json` (SHA-256 `471cb88235c5792f50137d416b38887a64896e2f44c17ea9808652572c1171a9`) is PR #1042's with the
+cases of its follow-up, which carries the same bytes. A second copy is in `src/androidTest/resources/kypost-server`.
 
 Independent framing references at the same commit, not copied:
 `backend/internal/cryptutil/device_envelope_v3_test.go` and

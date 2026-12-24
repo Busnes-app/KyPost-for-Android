@@ -86,4 +86,25 @@ class HostedSendRuleTest {
             hostedCheckOf(answer, setOf("own.example")),
         )
     }
+
+    @Test
+    fun aKnownReasonStopsTheSendLikeAnUnknownOne() {
+        for (check in listOf(HostedCheck.LookupLimit, HostedCheck.TooMany)) for (encrypting in listOf(true, false)) {
+            assertEquals(HostedSendStep.STOP_UNKNOWN, step(check, encrypting, named = setOf("out@far.example")))
+        }
+    }
+
+    /** A calendar answer by mail is readable, so nobody on this server may get it, with a key or without. */
+    @Test
+    fun aReadableReplyGoesToNobodyOnThisServer() {
+        assertEquals(ReadableReply.ALLOWED, readableReply(HostedCheck.NotHosted))
+        assertEquals(ReadableReply.ALLOWED, readableReply(known(readable = out)))
+        assertEquals(ReadableReply.ALLOWED, readableReply(HostedCheck.Known(emptyList(), emptyList(), emptyList(), withKey = out)))
+        assertEquals(ReadableReply.ON_THIS_SERVER, readableReply(known(must = key)))
+        assertEquals(ReadableReply.ON_THIS_SERVER, readableReply(known(refused = none)))
+        assertEquals(ReadableReply.NO_ADDRESS, readableReply(HostedCheck.NotAddresses(out)))
+        for (check in listOf(HostedCheck.Unknown, HostedCheck.LookupLimit, HostedCheck.TooMany)) {
+            assertEquals(ReadableReply.UNKNOWN, readableReply(check))
+        }
+    }
 }

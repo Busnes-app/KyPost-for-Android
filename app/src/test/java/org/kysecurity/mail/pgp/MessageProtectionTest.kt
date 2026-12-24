@@ -86,19 +86,8 @@ class MessageProtectionTest {
 
     @Test
     fun badgeResourceMatchesProtectionState() {
-        assertEquals(
-            R.string.email_pgp_badge_encrypted_on_arrival,
-            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, MessageProtection.ARRIVAL),
-        )
-        assertEquals(
-            R.string.email_pgp_badge_encrypted,
-            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, null),
-        )
-        assertEquals(
-            R.string.email_pgp_badge_decrypt_failed,
-            pgpEncryptionBadgeOf(PgpMessageState.DECRYPT_FAILED, MessageProtection.ARRIVAL),
-        )
-        assertNull(pgpEncryptionBadgeOf(PgpMessageState.NONE, MessageProtection.ARRIVAL))
+        assertEquals(R.string.email_pgp_badge_encrypted_on_arrival, badge(null, MessageProtection.ARRIVAL))
+        assertEquals(R.string.email_pgp_badge_encrypted, badge(null))
     }
 
     private fun copies(encrypted: String?, readable: String?): SentCopies? {
@@ -108,7 +97,10 @@ class MessageProtectionTest {
     }
 
     private fun badge(copies: SentCopies?, protection: MessageProtection? = null) =
-        pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, protection, copies)
+        openedBadge(
+            ReadOutcome.Decrypted(DecryptedBody(null, "", protectedSubject = null), PgpSignatureState.NONE, "", protection, copies, wasEncrypted = true),
+            inSent = true,
+        )?.label
 
     @Test
     fun aRecordedReadableCopyDecidesTheLabelInWhateverFormItIsWritten() {
@@ -128,7 +120,7 @@ class MessageProtectionTest {
 
     @Test
     fun whatIsNoAddressIsNeverShownAndStillCounts() {
-        for (list in listOf("Call this number now, https://evil.test", "<>", ",", "a b@y.test", "x\u202e@y.test")) {
+        for (list in listOf("Call this number now, https://evil.test", "<>", ",", "a b@y.test", "x\u202e@y.test", "<a@x.test> b@y.test", "a@192.0.2.1")) {
             val both = requireNotNull(copies(list, list))
             assertEquals(emptyList<String>(), both.readable.shown + both.encrypted.shown)
             assertEquals(R.string.email_pgp_badge_partly_encrypted, badge(both))

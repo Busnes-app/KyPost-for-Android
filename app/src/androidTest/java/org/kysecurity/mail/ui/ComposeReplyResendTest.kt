@@ -38,6 +38,7 @@ class ComposeReplyResendTest {
         ComposeSend.resetForNewSession()
         MailRuntime.invalidate()
         MailRuntime.sourceForTest = source
+        ComposeActivity.pgpControllerForTest = selfHostedPgpController()
     }
 
     @After
@@ -46,6 +47,8 @@ class ComposeReplyResendTest {
         // Sends outlive the Activity (ComposeSend); one left running must not leak into the next test.
         ComposeSend.resetForNewSession()
         MailRuntime.sourceForTest = null
+        ComposeActivity.pgpControllerForTest = null
+        org.kysecurity.mail.ComposePgpController.resetSessionCache()
         MailRuntime.invalidate()
     }
 
@@ -76,7 +79,7 @@ class ComposeReplyResendTest {
             ready
         }
         onActivity {
-            // No pairing here, so custody never resolves on its own; Send stays blocked until it does.
+            // Send stays blocked until custody is known; not waited for here.
             it.applyPgpComposeStateForTest(PgpComposeState(canEncrypt = false, canSign = false, handoffToWebmail = false))
             it.sendForTest()
         }

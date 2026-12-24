@@ -1,5 +1,6 @@
 package org.kysecurity.mail.pgp
 
+import org.kysecurity.mail.mail.MailAccount
 import org.kysecurity.mail.mail.mailDomain
 
 /** What a hosted server's key lookup means for one composition. */
@@ -9,6 +10,12 @@ internal sealed class HostedCheck {
 
     /** The lookup failed or left someone out. Never read as "nobody has a key". */
     object Unknown : HostedCheck()
+
+    /** [Unknown], and why: too many new addresses were looked up today. */
+    object LookupLimit : HostedCheck()
+
+    /** [Unknown], and why: more recipients than one message can have. */
+    object TooMany : HostedCheck()
 
     /** Nothing can be sent to these entries, so nobody was looked up. */
     data class NotAddresses(val entries: List<String>) : HostedCheck()
@@ -39,6 +46,9 @@ internal fun hostedCheckOf(answer: RecipientKeyResult.Success, ownDomains: Set<S
         withKey = answer.outsideWithKey.filterNot(::own),
     )
 }
+
+/** A [check] and the account that was asked, which is the only one it holds for; null when none was. */
+internal data class CheckedRecipients(val check: HostedCheck, val account: MailAccount? = null)
 
 internal enum class HostedSendStep {
     GO,
@@ -71,7 +81,7 @@ internal fun hostedSendStep(
     named: Set<String>,
 ): HostedSendStep = when (check) {
     HostedCheck.NotHosted -> HostedSendStep.GO
-    HostedCheck.Unknown -> HostedSendStep.STOP_UNKNOWN
+    HostedCheck.Unknown, HostedCheck.LookupLimit, HostedCheck.TooMany -> HostedSendStep.STOP_UNKNOWN
     is HostedCheck.NotAddresses -> HostedSendStep.BAD_ADDRESS
     is HostedCheck.Known -> when {
         check.refused.isNotEmpty() -> HostedSendStep.NO_KEY
@@ -80,4 +90,15 @@ internal fun hostedSendStep(
         check.readableIfPlain.any { it.lowercase() !in named } -> HostedSendStep.NAME_READABLE
         else -> HostedSendStep.GO
     }
+}
+
+/** A calendar answer by mail can only be readable: whether it may go to an organizer with this [check]. */
+internal enum class ReadableReply { ALLOWED, ON_THIS_SERVER, NO_ADDRESS, UNKNOWN }
+
+internal fun readableReply(check: HostedCheck): ReadableReply = when (check) {
+    HostedCheck.NotHosted -> ReadableReply.ALLOWED
+    is HostedCheck.NotAddresses -> ReadableReply.NO_ADDRESS
+    is HostedCheck.Known ->
+        if (check.mustEncrypt.isEmpty() && check.refused.isEmpty()) ReadableReply.ALLOWED else ReadableReply.ON_THIS_SERVER
+    HostedCheck.Unknown, HostedCheck.LookupLimit, HostedCheck.TooMany -> ReadableReply.UNKNOWN
 }

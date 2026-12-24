@@ -175,6 +175,9 @@
     <string name="rsvp_kycalendar_conflict">The event changed since this invitation. Open the message again and answer again.</string>
     <string name="rsvp_kycalendar_failed">Not answered: %1$s</string>
     <string name="rsvp_failed">RSVP not sent: %1$s</string>
+    <string name="rsvp_mail_on_this_server">%1$s is on this mail server, where people get only encrypted mail, and an answer by mail can\'t be encrypted. Nothing was sent. Write to the organizer instead.</string>
+    <string name="rsvp_mail_unchecked">Couldn\'t check whether the organizer can get an unencrypted answer. Nothing was sent. Try again.</string>
+    <string name="rsvp_mail_no_address">%1$s isn\'t an address mail can go to. Nothing was sent.</string>
     <string name="rsvp_no_address">Couldn\'t confirm your account address, so no RSVP was sent. Try again.</string>
     <string name="calendar_create_event">Create event from this email</string>
     <string name="calendar_no_app">No calendar app can add this event</string>
@@ -307,6 +310,7 @@
     <string name="compose_hosted_readable_choice">Encrypt is off, so %1$s gets a readable copy, though there is a key. The server can read it while delivering.</string>
     <string name="compose_hosted_readable_stop">Not sent yet. See who gets a readable copy, then press Send again.</string>
     <string name="compose_hosted_unknown">Couldn\'t check who can get encrypted mail. Nothing is sent until that works. Try again.</string>
+    <string name="compose_hosted_too_many">One message can go to at most 100 people here. Take some out, or send it in parts.</string>
     <string name="compose_hosted_needs_webmail">Someone here gets only encrypted mail, and this app can\'t encrypt for your account. Nothing was sent. Continue in webmail.</string>
     <string name="compose_hosted_address_ip">%1$s can\'t be sent to: an IP address can\'t stand after the @. Use an address with a domain name.</string>
     <string name="compose_hosted_address_letters">%1$s can\'t be sent to: the part before the @ can only have letters from a to z, digits and signs, no accents or other scripts. Ask them for an address without those.</string>

@@ -1,9 +1,10 @@
 package org.kysecurity.mail.pgp
 
-import org.kysecurity.mail.mail.entryAddresses
+import org.kysecurity.mail.mail.mailAddress
+import org.kysecurity.mail.mail.splitRecipients
 
 /** Who got one kind of copy, from inside a Sent copy. [any] follows from the header alone: whoever
- *  can't be shown still got that copy. Only what looks like an address is ever in [shown]. */
+ *  can't be shown still got that copy. Only what [mailAddress] takes is ever in [shown]. */
 data class CopyRecipients(val any: Boolean, val shown: List<String>, val hidden: Boolean)
 
 /** How a sent message went out, as webmail records it for a message with both kinds of copies. It
@@ -15,9 +16,7 @@ fun sentCopiesOf(encryptedHeader: String?, readableHeader: String?): SentCopies?
     SentCopies(copyRecipients(encryptedHeader), copyRecipients(readableHeader)).takeIf { it.readable.any }
 
 private fun copyRecipients(header: String?): CopyRecipients {
-    val entries = entryAddresses(header.orEmpty())
-    val shown = entries.filter(SHOWN_ADDRESS::matches).distinct()
-    return CopyRecipients(!header.isNullOrBlank(), shown, shown.isEmpty() || entries.any { it !in shown })
+    val entries = splitRecipients(header.orEmpty()).map(::mailAddress)
+    val shown = entries.filter { it.isNotEmpty() }.distinct()
+    return CopyRecipients(!header.isNullOrBlank(), shown, shown.isEmpty() || entries.any { it.isEmpty() })
 }
-
-private val SHOWN_ADDRESS = Regex("""[^\s@<>\p{C}]+@[^\s@<>\p{C}]+""")

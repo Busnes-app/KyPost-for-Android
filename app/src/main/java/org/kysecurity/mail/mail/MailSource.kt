@@ -95,6 +95,10 @@ fun MailOutcome<*>.userFacingMessage(): String? = when (this) {
     is MailOutcome.EncryptionSetupRequired -> message ?: "Finish email encryption setup in ${BuildConfig.BRAND_NAME} on the web, then come back."
 }
 
+/** A hosted server's 429 `key_lookup_limit`, on every route that looks up recipients. */
+internal const val KEY_LOOKUP_LIMIT_MESSAGE = "Too many new addresses were looked up today, so it can't be told who gets encrypted mail. " +
+    "Nothing was sent. Save this message as a draft and try again later, or take out the newest addresses."
+
 internal fun formatRetryAfter(seconds: Long): String = when {
     seconds < 60 -> "$seconds seconds"
     seconds < 120 -> "a minute"
@@ -173,6 +177,8 @@ data class MailDraft(
     /** Send only: hold it for the user's Send delay (KyPost-Server #668). The relay ignores it
      *  with the delay Off; a client-custody account must also carry [pgpDraft]. */
     val sendDelay: Boolean = false,
+    /** The account whose server allowed these recipients; the send goes out as it or not at all. */
+    val account: MailAccount? = null,
 ) {
     /** Redacted: the body is the user's outgoing message. Enforced by `SourceRulesTest`. */
     override fun toString(): String = "MailDraft(redacted)"
@@ -261,6 +267,8 @@ data class ClientEncryptedMessage(
     /** The reply reference, as on `/api/mail/send`; null on a new message or an unthreaded resend. */
     val replyToMessageId: String? = null,
     val replyToMailbox: String? = null,
+    /** As [MailDraft.account]. */
+    val account: MailAccount? = null,
 )
 
 data class MailMessageBody(
@@ -352,6 +360,11 @@ interface MailSource {
     /** The primary mailbox's active addresses (`GET /api/mailboxes`), masked and aliases included,
      *  its primary address first; empty for an account without a native mailbox. */
     fun ownAddresses(): MailOutcome<List<String>> = MailOutcome.Success(emptyList())
+
+    /** The active addresses of every mailbox [account] has. Fails for another account than the
+     *  paired one, and on a server without native mailboxes. */
+    fun mailboxAddresses(account: MailAccount): MailOutcome<List<String>> = MailOutcome.BadRequest("Not supported")
+
     /** The user's Send delay in seconds (`GET /api/mail/send-delay`); 0 is Off. */
     fun sendDelaySeconds(): MailOutcome<Int> = MailOutcome.Success(0)
 

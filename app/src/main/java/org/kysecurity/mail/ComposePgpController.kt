@@ -3,8 +3,14 @@ package org.kysecurity.mail
 import android.content.Context
 import org.kysecurity.mail.contacts.HOSTED_MAIL_DOMAIN
 import org.kysecurity.mail.contacts.requiresEncryptedBook
+import org.kysecurity.mail.mail.MailAccount
+import org.kysecurity.mail.mail.MailOutcome
+import org.kysecurity.mail.mail.MailRuntime
+import org.kysecurity.mail.mail.mailAccount
 import org.kysecurity.mail.mail.mailAddress
 import org.kysecurity.mail.mail.mailDomain
+import org.kysecurity.mail.mail.splitRecipients
+import org.kysecurity.mail.pgp.CheckedRecipients
 import org.kysecurity.mail.pgp.EnrollmentVault
 import org.kysecurity.mail.pgp.HostedCheck
 import org.kysecurity.mail.pgp.hostedCheckOf
@@ -28,9 +34,7 @@ import kotlinx.coroutines.withContext
 fun splitAddresses(vararg commaJoined: String): List<String> {
     val seen = mutableSetOf<String>()
     return commaJoined
-        .flatMap { it.split(',') }
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
+        .flatMap(::splitRecipients)
         .filter { seen.add(it.lowercase()) }
 }
 
@@ -44,6 +48,8 @@ class ComposePgpController(
     private val bootstrapClient: PgpBootstrapClient,
     private val recipientKeyClient: RecipientKeyClient,
     private val enrollmentProbe: suspend () -> Boolean = { false },
+    /** The addresses of every mailbox of the account, null when they can't be read. */
+    private val mailboxAddresses: suspend (MailAccount) -> List<String>? = { null },
     private val demoModeProvider: () -> Boolean = { org.kysecurity.mail.demo.DemoMode.isActive() },
 ) {
 
@@ -82,9 +88,9 @@ class ComposePgpController(
         withContext(Dispatchers.Default) { ownFingerprintFromBootstrap(it) }
     }
 
-    /** The bootstrap, cached unless [fresh]; null when unpaired or the fetch failed. */
-    private suspend fun bootstrap(fresh: Boolean = false): PgpBootstrapResult.Success? {
-        if (!fresh) cachedBootstrap?.let { return it }
+    /** The bootstrap of the paired account, cached unless [fresh]; null when unpaired, when that is
+     *  not [of], or when the fetch failed. */
+    private suspend fun bootstrap(fresh: Boolean = false, of: MailAccount? = null): PgpBootstrapResult.Success? {
         // Before the pairing read: a fetch that outlives an unpair must not seed the next account.
         val session = ProcessState.generation()
         // pairingProvider() reads Keystore-backed prefs and does an AES unwrap: disk plus crypto.
@@ -106,17 +112,32 @@ class ComposePgpController(
             }
             return null
         }
+        val account = pairing.mailAccount()
+        if (of != null && of != account) return null
+        // By account: "Reconnect to server" can bring another one without a new session.
+        if (!fresh) cachedBootstrap?.takeIf { it.first == account }?.let { return it.second }
         return when (val result = bootstrapClient.fetch(pairing.serverUrl, deviceId, deviceSecret)) {
-            is PgpBootstrapResult.Success -> result.takeIf { cacheIfCurrent(it, session) }
+            is PgpBootstrapResult.Success -> result.takeIf { cacheIfCurrent(session) { cachedBootstrap = account to it } }
             is PgpBootstrapResult.Failed -> null
         }
     }
 
     /** What the hosted server says about [addresses], each in its one form ([mailAddress]);
-     *  [HostedCheck.NotHosted] without any request. */
-    internal suspend fun hostedCheck(addresses: List<String>): HostedCheck {
+     *  [HostedCheck.NotHosted] without any request. Without a pairing nobody can be asked: during a
+     *  reconnect the next account may well be a hosted one. */
+    internal suspend fun hostedCheck(addresses: List<String>): CheckedRecipients {
         val pairing = withContext(Dispatchers.IO) { pairingProvider() }
-        if (pairing == null || pairingUrl(pairing.serverUrl)?.requiresEncryptedBook() != true) return HostedCheck.NotHosted
+            ?: return if (demoModeProvider()) {
+                CheckedRecipients(HostedCheck.NotHosted, org.kysecurity.mail.demo.DemoMode.demoAccount())
+            } else {
+                CheckedRecipients(HostedCheck.Unknown)
+            }
+        val account = pairing.mailAccount()
+        val hosted = pairingUrl(pairing.serverUrl)?.requiresEncryptedBook() == true
+        return CheckedRecipients(if (hosted) hostedAnswer(pairing, account, addresses) else HostedCheck.NotHosted, account)
+    }
+
+    private suspend fun hostedAnswer(pairing: PairingData, account: MailAccount, addresses: List<String>): HostedCheck {
         val deviceId = pairing.deviceId
         val deviceSecret = pairing.deviceSecret
         if (deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return HostedCheck.Unknown
@@ -124,18 +145,30 @@ class ComposePgpController(
         if (unusable.isNotEmpty()) return HostedCheck.NotAddresses(unusable)
         val asked = addresses.map(::mailAddress).distinctBy { it.lowercase() }
         return when (val result = recipientKeyClient.check(pairing.serverUrl, deviceId, deviceSecret, asked)) {
+            // Without the account's own domains the answer can't be checked against them.
             is RecipientKeyResult.Success -> if (result.unanswered.isNotEmpty()) {
                 HostedCheck.Unknown
             } else {
-                // Without the account's own addresses the answer can't be checked against them.
-                val account = bootstrap() ?: return HostedCheck.Unknown
-                hostedCheckOf(
-                    result,
-                    (account.addresses + account.accountAddress).map(::mailDomain).filterTo(mutableSetOf(HOSTED_MAIL_DOMAIN)) { it.isNotEmpty() },
-                )
+                ownDomains(account)?.let { hostedCheckOf(result, it) } ?: HostedCheck.Unknown
             }
+            RecipientKeyResult.LookupLimit -> HostedCheck.LookupLimit
+            RecipientKeyResult.TooMany -> HostedCheck.TooMany
             is RecipientKeyResult.Failed -> HostedCheck.Unknown
         }
+    }
+
+    /** The domains surely on this server: the hosted service's and those of every address the person
+     *  has, in any mailbox. The bootstrap names only the primary address there. */
+    private suspend fun ownDomains(account: MailAccount): Set<String>? {
+        val session = ProcessState.generation()
+        val named = bootstrap(of = account) ?: return null
+        val mailboxes = cachedMailboxes?.takeIf { it.first == account }?.second
+            ?: mailboxAddresses(account)?.takeIf { read ->
+                read.isNotEmpty() && cacheIfCurrent(session) { cachedMailboxes = account to read }
+            }
+            ?: return null
+        return (named.addresses + named.accountAddress + mailboxes).map(::mailDomain)
+            .filterTo(mutableSetOf(HOSTED_MAIL_DOMAIN)) { it.isNotEmpty() }
     }
 
     /** A lower bound, never a promise: the send path also runs WKD and keyserver discovery. */
@@ -147,14 +180,17 @@ class ComposePgpController(
         if (pairing == null || deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return emptyList()
         return when (val result = recipientKeyClient.check(pairing.serverUrl, deviceId, deviceSecret, addresses)) {
             is RecipientKeyResult.Success -> result.keyless
-            is RecipientKeyResult.Failed -> emptyList()
+            else -> emptyList()
         }
     }
 
     companion object : ProcessScopedState {
         /** Process-scoped: an account switch does not restart the process, so it must be reset. */
         @Volatile
-        private var cachedBootstrap: PgpBootstrapResult.Success? = null
+        private var cachedBootstrap: Pair<MailAccount, PgpBootstrapResult.Success>? = null
+
+        @Volatile
+        private var cachedMailboxes: Pair<MailAccount, List<String>>? = null
 
         init {
             ProcessState.register(this)
@@ -165,14 +201,17 @@ class ComposePgpController(
         private val lock = Any()
 
         fun resetSessionCache() {
-            synchronized(lock) { cachedBootstrap = null }
+            synchronized(lock) {
+                cachedBootstrap = null
+                cachedMailboxes = null
+            }
         }
 
         /** Under the reset's lock, so a store cannot land between the generation check and a reset.
          *  False (nothing stored) once [session] has ended. */
-        private fun cacheIfCurrent(result: PgpBootstrapResult.Success, session: Long): Boolean = synchronized(lock) {
+        private fun cacheIfCurrent(session: Long, store: () -> Unit): Boolean = synchronized(lock) {
             if (!ProcessState.isCurrent(session)) return false
-            cachedBootstrap = result
+            store()
             true
         }
 
@@ -180,6 +219,9 @@ class ComposePgpController(
             pairingProvider = { PushRuntime.graph(context).repository.pairingForAuthenticatedCall() },
             bootstrapClient = PgpBootstrapClient(callFactory = pinnedPairingCallFactory(context)),
             recipientKeyClient = RecipientKeyClient(callFactory = pinnedPairingCallFactory(context)),
+            mailboxAddresses = { account ->
+                withContext(Dispatchers.IO) { (MailRuntime.graph(context).repository.mailboxAddresses(account) as? MailOutcome.Success)?.value }
+            },
             // Probes the Keystore, not our bookkeeping, so it stays honest across an OS key wipe.
             enrollmentProbe = {
                 withContext(Dispatchers.IO) { probeEnrollment(EnrollmentVault(context)).isEnrolled() }

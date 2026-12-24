@@ -6,11 +6,11 @@ import android.icu.text.IDNA
 // the domain lower case and in ASCII. The key lookup, the domain rule and the message all get this
 // value. Webmail and the server use the same form; recipient-addresses.json has the shared cases.
 
-/** The address inside [entry] as it is written there, or "" when quotes or comments don't end.
- *  The last <...> outside quotes and comments wins, else what is left without comments. */
+/** The address inside [entry] as it is written there, or "" when it can't be told which one is
+ *  meant: quotes, comments or a <...> that don't end, a second <...>, or text after it. */
 private fun bareEntry(entry: String): String {
     val out = StringBuilder()
-    var angle = ""
+    var angle: String? = null
     var open = -1
     var comments = 0
     var quoted = false
@@ -28,20 +28,19 @@ private fun bareEntry(entry: String): String {
             }
             c == '(' -> comments++
             comments > 0 -> if (c == ')') comments--
+            angle != null -> if (!c.isWhitespace()) return ""
+            c == '<' && open >= 0 || c == '>' && open < 0 -> return ""
+            c == '>' -> angle = out.substring(open)
             else -> {
                 out.append(c)
                 if (c == '"') quoted = true
                 if (c == '<') open = out.length
-                if (c == '>' && open >= 0) {
-                    angle = out.substring(open, out.length - 1)
-                    open = -1
-                }
             }
         }
         i++
     }
-    if (quoted || comments > 0) return ""
-    return angle.ifEmpty { out.toString() }.trim().replace(QUOTED_WORD, "$1@")
+    if (quoted || comments > 0 || open >= 0 && angle == null) return ""
+    return (angle ?: out.toString()).trim().replace(QUOTED_WORD, "$1@")
 }
 
 private val QUOTED_WORD = Regex("^\"([^\"\\\\\\s@]+)\"@")
@@ -49,15 +48,16 @@ private val QUOTED_WORD = Regex("^\"([^\"\\\\\\s@]+)\"@")
 // No \w: on Android it takes letters of every script.
 private const val ATOM = "[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+"
 private val ADDRESS = Regex("($ATOM(?:\\.$ATOM)*)@([^@]+)")
-private val DOMAIN = Regex("(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\\.)+[a-z0-9-]*[a-z][a-z0-9-]*")
+private val DOMAIN = Regex("(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\\.)+(?!-)(?=[a-z0-9-]{1,63}$)[a-z0-9-]*[a-z][a-z0-9-]*")
 private val INTERNATIONAL = Regex("[\\p{L}\\p{M}\\p{N}.\u3002\uFF0E\uFF61-]+")
 
-/** Nontransitional, as browsers and the server do it: "ß" stays a letter of its own. */
+/** Nontransitional, as browsers and the server do it: "ß" stays a letter of its own. They also take
+ *  a label with hyphens in places 3 and 4, which only ICU counts as an error. */
 private fun idnaAscii(domain: String): String {
     val info = IDNA.Info()
     val flags = IDNA.NONTRANSITIONAL_TO_ASCII or IDNA.CHECK_BIDI or IDNA.CHECK_CONTEXTJ
     val out = IDNA.getUTS46Instance(flags).nameToASCII(domain, StringBuilder(), info)
-    return if (info.hasErrors()) "" else out.toString()
+    return if ((info.errors - IDNA.Error.HYPHEN_3_4).isEmpty()) out.toString() else ""
 }
 
 /** The one form of a recipient, or "" for what isn't a clean local@domain: nothing can go there. */
