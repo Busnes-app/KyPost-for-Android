@@ -5,9 +5,14 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.security.KeyStore
 import java.security.cert.Certificate
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -42,6 +47,7 @@ import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PushReceiver
 import org.kysecurity.mail.push.PushRuntime
 import org.kysecurity.mail.push.ReconnectExpectation
+import org.kysecurity.mail.push.SecurePairingStore
 import org.kysecurity.mail.security.SecurityWipe
 
 /** Browser sign-in on a phone that can't reach Firebase, after another account was removed. The whole way from the
@@ -166,6 +172,31 @@ class HostedSignInOldAccountTest {
         assertTrue(runCatching { signIn(cancelled = true) }.isFailure)
         assertEquals(listOf("device-2"), takenBack)
         assertNull(repo.pairingForAuthenticatedCall())
+    }
+
+    /** Closed between the write to disk and the answer to it: the device on disk stays this phone's. */
+    @Test
+    fun keepsTheNewDeviceWhenTheScreenIsClosedWhileItIsStored(): Unit = runBlocking {
+        repo.clearPairing(routesDealtWith = true)
+        val thread = java.util.concurrent.Executors.newSingleThreadExecutor()
+        lateinit var screen: Job
+        val closing = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = thread.execute {
+                if (SecurePairingStore(this@HostedSignInOldAccountTest.context).hasStoredPairing()) screen.cancel()
+                block.run()
+            }
+        }
+        try {
+            screen = CoroutineScope(closing).launch(start = CoroutineStart.LAZY) { signIn() }
+            screen.join()
+        } finally {
+            thread.shutdown()
+        }
+        assertTrue("never closed, so this proves nothing", screen.isCancelled)
+        assertEquals(emptyList<String?>(), takenBack)
+        assertEquals("device-2", repo.state.first().pairing?.deviceId)
+        assertEquals("device-2", SecurePairingStore(context).pairing.value?.deviceId)
+        assertEquals("device-2", DataRuntime.graph(context).database.hostedBookDao().read()?.device)
     }
 
     @Test

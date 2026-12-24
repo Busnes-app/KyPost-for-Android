@@ -349,8 +349,9 @@ class SecurePairingStore(context: Context) {
             }
             if (!commitOrUndo(PAIRING_KEYS, editor)) throw PairingNotSavedException()
             markEverPaired()
+            // In here: a cancelled caller gets no result back from [withContext], and nothing after it runs.
+            _pairing.value = readPairing(credentialKeys = null)
         }
-        _pairing.value = readPairing(credentialKeys = null)
     }
 
     /** Writes the pairing's own secret under the STATED gate posture.

@@ -163,7 +163,7 @@ internal object HostedSignIn : ProcessScopedState {
 /** The phone is connected to another account, or still belongs to it after a reconnect. */
 internal class OtherAccountException : IllegalStateException("Another account is on this phone")
 
-/** [count] contacts are still here that are not known to be [account]'s. */
+/** [count] contacts are still here that are not known to be [account]'s; 0 when only groups or unsent changes are. */
 internal class HeldContactsException(val account: ReconnectExpectation, val count: Int) :
     IllegalStateException("Contacts of another account are on this phone")
 
@@ -225,7 +225,10 @@ class HostedCallbackActivity : LockedActivity() {
     private fun offerToRemoveContacts(held: HeldContactsException, session: Long) {
         AlertDialog.Builder(this)
             .setTitle(R.string.hosted_signin_contacts_title)
-            .setMessage(resources.getQuantityString(R.plurals.hosted_signin_contacts_message, held.count, held.count))
+            .setMessage(
+                if (held.count == 0) getString(R.string.hosted_signin_groups_message)
+                else resources.getQuantityString(R.plurals.hosted_signin_contacts_message, held.count, held.count),
+            )
             .setPositiveButton(R.string.hosted_signin_contacts_remove) { _, _ ->
                 lifecycleScope.launch {
                     val removed = withContext(Dispatchers.IO) {
@@ -317,12 +320,16 @@ internal object HostedCompletion {
                     it.org == scope.org && it.subject == scope.subject && it.origin == scope.origin &&
                         it.client == scope.client && it.issuer == scope.issuer
                 }))
-                repo.saveTlsPin(requireNotNull(transport.observed))
-                repo.saveConfirmedPairing(pair, credentials, asked)
-                repo.setContactsOwner(ReconnectExpectation(pair.subscriberId, pair.serverUrl))
-                db.withTransaction {
-                    check(ProcessState.isCurrent(flow.session) && !isLocked())
-                    dao.save(row.copy(revision = old?.revision ?: -1))
+                currentCoroutineContext().ensureActive()
+                // All of it or nothing, also when the screen is closed meanwhile.
+                withContext(NonCancellable) {
+                    repo.saveTlsPin(requireNotNull(transport.observed))
+                    repo.saveConfirmedPairing(pair, credentials, asked)
+                    repo.setContactsOwner(ReconnectExpectation(pair.subscriberId, pair.serverUrl))
+                    db.withTransaction {
+                        check(ProcessState.isCurrent(flow.session) && !isLocked())
+                        dao.save(row.copy(revision = old?.revision ?: -1))
+                    }
                 }
             }
         } finally { secret.fill(0) }

@@ -1042,7 +1042,9 @@ Owns production Android app code and resources.
   - An answer that finds the app locked waits in `PendingSignIn` (memory only, gone with the sign-in, after
     18 minutes and at `ProcessState.resetAll`); `UnlockActivity` goes on to it alone and opens nothing else.
   - From the exchange on the server has a device for this phone. If anything fails before it is stored, the
-    app deregisters it, also when the screen is closed. Another account, and contacts that aren't this
+    app deregisters it, also when the screen is closed. Storing it is not cancellable, and
+    `SecurePairingStore` updates its state in the same step as the file: a device that is on disk is
+    never taken back. Another account, and contacts that aren't this
     account's, are named; the contacts go only when the user says so (`removeHeldForAnother`).
   - The callback's task is hidden from the recents, so it opens the inbox in the app's own task.
   `HostedBookSync` runs from the foreground Contacts screen after a system unlock.

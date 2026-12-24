@@ -934,6 +934,7 @@
         <item quantity="one">This phone still has %1$d contact that doesn\'t belong to this account. Remove it, then sign in again. Changes that were never synced are lost.</item>
         <item quantity="other">This phone still has %1$d contacts that don\'t belong to this account. Remove them, then sign in again. Changes that were never synced are lost.</item>
     </plurals>
+    <string name="hosted_signin_groups_message">This phone still has contact groups or unsent changes that don\'t belong to this account. Remove them, then sign in again. Changes that were never synced are lost.</string>
     <string name="hosted_signin_contacts_remove">Remove</string>
     <string name="hosted_signin_contacts_removed">Contacts removed. Sign in again.</string>
     <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
