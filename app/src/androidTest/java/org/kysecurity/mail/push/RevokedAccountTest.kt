@@ -175,6 +175,22 @@ class RevokedAccountTest {
         assertEquals(PauseReason.OUTAGE, restarted().securePairingStore.access.value.pause)
     }
 
+    /** An update from a version that kept no such file, on a phone without a connection. */
+    @Test
+    fun anAccountFromAVersionWithoutTheFileIsNotPaused() = runBlocking {
+        val store = graph.securePairingStore
+        store.saveAccess(AccessState(PhoneTime.now(context)))
+        val saved = SecurePairingStore::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+            .get(store) as android.content.SharedPreferences
+        assertTrue("another key, so this proves nothing", saved.contains("access_has_file"))
+        saved.edit().remove("access_has_file").commit()
+        java.io.File(context.noBackupFilesDir, ACCESS_OPEN_FILE).delete()
+
+        val updated = restarted()
+        assertNull(updated.securePairingStore.access.value.pause)
+        assertFalse(updated.access.isPaused)
+    }
+
     /** A screen finds the day over at the moment the account is removed, and saves that a little later. */
     @Test
     fun aPauseThatComesAfterItsAccountIsDropped() = runBlocking {

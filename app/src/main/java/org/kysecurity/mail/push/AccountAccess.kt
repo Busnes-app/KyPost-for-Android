@@ -307,7 +307,7 @@ class AccountAccess internal constructor(
                     val refusesEveryDevice = probe.olderServersRefuse && response.code == 401 && answer == ServerAnswer.UNCLEAR
                     return@use when {
                         refusesEveryDevice -> ServerAnswer.NEUTRAL
-                        // Good enough for any other request. But this one asks about access, and a missing route says nothing of it.
+                        // Any server that reports a pause has both routes, so a missing one is no answer about access.
                         answer == ServerAnswer.NEUTRAL && response.code != 403 -> ServerAnswer.UNCLEAR
                         else -> answer
                     }
