@@ -1,6 +1,7 @@
 package org.kysecurity.mail.security
 
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -619,5 +620,54 @@ class AppLockManagerTest {
         assertFalse(gatedManager.locked.value)
         assertNull(gatedManager.cachedCredentialKeys())
         assertEquals(0, wipeCount)
+    }
+
+    /** Whatever waits for the unlock reads the pairing at once, and needs the keys for its secret. */
+    @Test
+    fun theCredentialKeysAreThereAsSoonAsTheAppIsOpen() = runBlocking {
+        val gatedState = FakeAppLockState().apply { setCredentialPinGateEnabled(true) }
+        val gated = newManager(gatedState)
+        val seen = mutableListOf<Pair<String, Boolean>>()
+        fun watch(how: String) = launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+            gated.locked.first { !it }
+            seen += how to (gated.cachedCredentialKeys() != null)
+        }
+
+        val pin = watch("pin")
+        gated.attemptPin("482913".toCharArray())
+        pin.join()
+        val keys = requireNotNull(gated.cachedCredentialKeys())
+
+        gated.lockNow()
+        assertNull(gated.cachedCredentialKeys())
+        val finger = watch("biometric")
+        gated.unlockWithBiometric(BiometricProof.issue(keys))
+        finger.join()
+        assertEquals(listOf("pin" to true, "biometric" to true), seen)
+    }
+
+    /** Left right after the last digit: the lock that came then stands, and so does a grace period that began. */
+    @Test
+    fun aLockDuringTheUnlockStands() = runBlocking {
+        lateinit var gated: AppLockManager
+        var meanwhile: () -> Unit = { gated.lockNow() }
+        val slow = object : CredentialPepper {
+            override fun mix(derived: ByteArray): ByteArray = TestPepper.mix(derived).also { meanwhile() }
+        }
+        gated = AppLockManager(
+            state = FakeAppLockState().apply { setCredentialPinGateEnabled(true) },
+            elapsedRealtimeMs = { clock },
+            pepper = slow,
+            onWipe = { wipeResult },
+        )
+        gated.attemptPin("482913".toCharArray())
+        assertTrue(gated.isLockedNow())
+        assertNull(gated.cachedCredentialKeys())
+
+        meanwhile = { gated.scheduleLock(clock + 10) }
+        gated.attemptPin("482913".toCharArray())
+        assertFalse(gated.isLockedNow())
+        clock += 10
+        assertTrue(gated.isLockedNow())
     }
 }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.kysecurity.mail.ProcessState
 
 /** Every registration here mints a new `deviceSecret` and invalidates the previous one. */
 class PushSyncCoordinator(
@@ -368,11 +369,17 @@ class PushSyncCoordinator(
         repository.updateSyncState(lastSyncAtEpochMs = null, syncError = error)
     }
 
+    /** Takes [registrationGate], so never call it from inside. */
     suspend fun syncCurrentPairingToken(): NativeRegistrationResult {
+        val session = ProcessState.generation()
+        val device = repository.state.first().pairing?.deviceId
         val credential = fetchRegistrationCredential()
-            ?: run {
-                notRegistered(UNAVAILABLE_CREDENTIAL)
-                return NativeRegistrationResult.Error(UNAVAILABLE_CREDENTIAL)
+            ?: return registrationGate.withLock {
+                // This can take a while. A device paired meanwhile is none of this answer's business.
+                if (ProcessState.isCurrent(session) && repository.state.first().pairing?.deviceId == device) {
+                    notRegistered(UNAVAILABLE_CREDENTIAL)
+                }
+                NativeRegistrationResult.Error(UNAVAILABLE_CREDENTIAL)
             }
 
         return syncAndPersist(

@@ -7,7 +7,8 @@ import org.junit.Test
 
 /** The browser's answer when it comes back to a locked app. */
 class PendingSignInTest {
-    private val pending = PendingSignIn()
+    private var now = 1_000L
+    private val pending = PendingSignIn { now }
 
     private fun flow(state: String) = MailHandoff("https://mail.staging.krotri.app", "https://id.staging.krotri.app", "mail", 0).also {
         val start = it.start()
@@ -62,5 +63,37 @@ class PendingSignInTest {
         pending.keep(answer("s1"))
         pending.begin(flow("s2"))
         assertFalse(pending.hasAnswer(), "a new sign-in starts without the old answer")
+    }
+
+    /** By the clock that goes on while the phone sleeps, not only by the timer. */
+    @Test fun aSignInEndsAfterEighteenMinutesAlsoWithoutATimer() {
+        val flow = flow("s1")
+        pending.begin(flow)
+        now += PendingSignIn.LASTS_MS - 1
+        assertTrue(pending.keep(answer("s1")))
+        now += 1
+        assertFalse(pending.hasAnswer())
+        assertFalse(pending.handOver())
+        assertNull(pending.take(""))
+        assertFalse(flow.matches(answer("s1")), "its secrets are gone")
+
+        pending.begin(flow("s2"))
+        now += PendingSignIn.LASTS_MS
+        assertFalse(pending.keep(answer("s2")))
+        assertNull(pending.take(answer("s2")))
+    }
+
+    @Test fun theScreenIsOpenedForAWaitingAnswerOnlyByTheUnlock() {
+        pending.begin(flow("s1"))
+        assertFalse(pending.handOver(), "nothing to go on with")
+        pending.keep(answer("s1"))
+        assertFalse(pending.takeHandOver(), "nobody handed over")
+        assertTrue(pending.handOver())
+        assertTrue(pending.takeHandOver())
+        assertFalse(pending.takeHandOver(), "once")
+
+        assertTrue(pending.handOver())
+        pending.end()
+        assertFalse(pending.takeHandOver(), "it goes with the sign-in")
     }
 }

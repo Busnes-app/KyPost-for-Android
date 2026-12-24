@@ -8,6 +8,7 @@ import android.content.pm.verify.domain.DomainVerificationUserState
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.net.toUri
@@ -29,19 +30,29 @@ import org.kysecurity.mail.data.HostedBook
 import org.kysecurity.mail.push.*
 import org.kysecurity.mail.security.AppLockOffer
 import org.kysecurity.mail.security.LockedActivity
+import org.kysecurity.mail.security.SecurityWipe
 import org.kysecurity.mail.showThemed
 import org.kysecurity.mail.signon.KyIdentitySignOnClient
 import org.kysecurity.mail.signon.SignOnConfigResult
 
 /** The sign-in that waits for the browser, and its answer while the app is locked. In memory only. */
-internal class PendingSignIn {
+internal class PendingSignIn(private val now: () -> Long = SystemClock::elapsedRealtime) {
     private var flow: MailHandoff? = null
     private var answer: String? = null
+    private var endsAt = 0L
+    private var handedOver = false
 
     @Synchronized
     fun begin(next: MailHandoff) {
         end()
         flow = next
+        endsAt = now() + LASTS_MS
+    }
+
+    /** Asked on every use: a timer stands still while the phone sleeps. */
+    private fun waiting(): MailHandoff? {
+        if (flow != null && now() >= endsAt) end()
+        return flow
     }
 
     @Synchronized
@@ -49,28 +60,42 @@ internal class PendingSignIn {
         flow?.clear()
         flow = null
         answer = null
+        handedOver = false
     }
 
     /** False, keeping nothing, unless [raw] answers the sign-in that is waiting. */
     @Synchronized
     fun keep(raw: String): Boolean {
-        if (flow?.matches(raw) != true) return false
+        if (waiting()?.matches(raw) != true) return false
         answer = raw
         return true
     }
 
     @Synchronized
-    fun hasAnswer(): Boolean = answer != null
+    fun hasAnswer(): Boolean = waiting() != null && answer != null
+
+    /** The unlock opens the callback screen for the answer that waits. False when none does. */
+    @Synchronized
+    fun handOver(): Boolean = hasAnswer().also { handedOver = it }
+
+    /** Whether the callback screen was opened by [handOver], once: any app can open it without an answer. */
+    @Synchronized
+    fun takeHandOver(): Boolean = handedOver.also { handedOver = false }
 
     /** The sign-in and its answer, once: [raw], or without one what [keep] took. */
     @Synchronized
     fun take(raw: String): Pair<MailHandoff, String>? {
-        val current = flow ?: return null
+        val current = waiting() ?: return null
         val given = raw.ifEmpty { answer } ?: return null
         if (!current.matches(given)) return null
         flow = null
         answer = null
+        handedOver = false
         return current to given
+    }
+
+    companion object {
+        const val LASTS_MS = 18 * 60_000L
     }
 }
 
@@ -146,7 +171,7 @@ internal object HostedSignIn : ProcessScopedState {
     internal fun waitFor(flow: MailHandoff) {
         pending.begin(flow)
         handler.removeCallbacks(expiry)
-        handler.postDelayed(expiry, 18 * 60_000L)
+        handler.postDelayed(expiry, PendingSignIn.LASTS_MS)
     }
 
     fun claim(raw: String): Pair<MailHandoff, String>? =
@@ -156,8 +181,11 @@ internal object HostedSignIn : ProcessScopedState {
     fun keep(raw: String) = pending.keep(raw)
 
     /** Where the unlock goes on to when an answer is waiting. */
-    fun intentToGoOn(context: Context): Intent? = if (!pending.hasAnswer()) null else
+    fun intentToGoOn(context: Context): Intent? = if (!pending.handOver()) null else
         Intent(context, HostedCallbackActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    /** Whether the callback screen was opened with [intentToGoOn], once. */
+    fun takeHandOver(): Boolean = pending.takeHandOver()
 }
 
 /** The phone is connected to another account, or still belongs to it after a reconnect. */
@@ -178,6 +206,9 @@ internal fun signInFailure(context: Context, e: Exception): String = when {
 class HostedCallbackActivity : LockedActivity() {
     override val openWhilePaused = true
 
+    /** This screen closes by itself and would take a notice with it: the next one shows it. */
+    override val showsStartupNotices = false
+
     override fun onLockedOut() {
         HostedSignIn.keep(intent.dataString.orEmpty())
     }
@@ -188,7 +219,9 @@ class HostedCallbackActivity : LockedActivity() {
     override fun onCreateUnlocked(savedInstanceState: Bundle?) {
         val raw = intent.dataString.orEmpty()
         intent = Intent()
-        alone = raw.isEmpty()
+        // Another app can open this screen too. Without an answer that means nothing, and closes nothing.
+        alone = raw.isEmpty() && (savedInstanceState?.getBoolean(ALONE) == true || HostedSignIn.takeHandOver())
+        if (raw.isEmpty() && !alone) return finish()
         val (flow, answer) = HostedSignIn.claim(raw) ?: return leave()
         lifecycleScope.launch {
             try {
@@ -208,6 +241,11 @@ class HostedCallbackActivity : LockedActivity() {
                 flow.clear()
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(ALONE, alone)
     }
 
     /** In the app's own task: this one is hidden from the recents. */
@@ -243,13 +281,22 @@ class HostedCallbackActivity : LockedActivity() {
             .setOnCancelListener { leave() }
             .showThemed()
     }
+
+    private companion object {
+        const val ALONE = "alone"
+    }
 }
 
 /** What the callback does, apart from its screen. [wrap] asks the person to unlock. */
 internal object HostedCompletion {
+    /** Over the certificate this sign-in saw, also before one is stored: the request carries the device's secret. */
+    private suspend fun deregister(pin: TlsPin?, device: PairingData) {
+        requireNotNull(SecurityWipe.pinnedDeregisterClient(pin)).deregister(device)
+    }
+
     suspend fun complete(
         context: Context, flow: MailHandoff, raw: String, calls: okhttp3.Call.Factory, isLocked: () -> Boolean,
-        deregister: suspend (PairingData) -> Unit = { PushRuntime.graph(context).deregisterClient.deregister(it) },
+        deregister: suspend (TlsPin?, PairingData) -> Unit = ::deregister,
         wrap: suspend (PairingData, MailScope, ByteArray) -> HostedBook?,
     ) {
         val graph = PushRuntime.graph(context)
@@ -260,7 +307,7 @@ internal object HostedCompletion {
         check(graph.syncCoordinator.mayRegister()) { "an erase is unfinished" }
         val asked = repo.phoneTime()
         var new: PairingData? = null
-        try {
+        val previous = try {
             // From here on the server has a device for this phone, so its answer may not get lost to a lock.
             val exchanged = withContext(NonCancellable) {
                 transport.post("/api/auth/native/oidc/exchange", flow.exchange(raw)).also { new = pairingOf(it, flow.origin) }
@@ -270,7 +317,7 @@ internal object HostedCompletion {
             withContext(NonCancellable) {
                 // Unless it is stored: then it is this phone's, and the next sign-in or an unpair ends it.
                 new?.takeIf { repo.state.first().pairing?.deviceId != it.deviceId }?.let { device ->
-                    runCatching { deregister(device) }
+                    runCatching { deregister(transport.observed, device) }
                         .onFailure { android.util.Log.w("HostedSignIn", "Could not take the new device back", it) }
                 }
             }
@@ -278,6 +325,11 @@ internal object HostedCompletion {
         }
         // Not waited for: it needs Google or a distributor too. What it misses is owed, see registerIfOwed.
         (context.applicationContext as KyPostApp).appScope.launch {
+            // The server gave this phone a new device, so the one it had before is of no use to anybody.
+            previous?.takeIf { it.deviceId != new?.deviceId }?.let { device ->
+                runCatching { deregister(transport.observed, device) }
+                    .onFailure { android.util.Log.w("HostedSignIn", "Could not remove the previous device", it) }
+            }
             runCatching { graph.syncCoordinator.registerIfOwed() }
                 .onFailure { android.util.Log.e("HostedSignIn", "Could not register for notifications", it) }
             graph.pullCoordinator.pullNowAsync()
@@ -295,11 +347,12 @@ internal object HostedCompletion {
         ContactsRuntime.graph(context).repository.heldForAnother(account)?.let { throw HeldContactsException(account, it) }
     }
 
+    /** The pairing this one replaced, with its credential, or null when there was none. */
     private suspend fun store(
         context: Context, flow: MailHandoff, raw: String, transport: HostedTransport,
         exchanged: kotlinx.serialization.json.JsonObject, pair: PairingData, asked: PhoneTime, isLocked: () -> Boolean,
         wrap: suspend (PairingData, MailScope, ByteArray) -> HostedBook?,
-    ) {
+    ): PairingData? {
         val graph = PushRuntime.graph(context)
         val repo = graph.repository
         val binding = transport.post("/api/auth/sso/keyring-binding", kotlinx.serialization.json.buildJsonObject {},
@@ -309,7 +362,7 @@ internal object HostedCompletion {
             val db = DataRuntime.graph(context).database
             refuseOtherAccount(context, pair)
             val row = requireNotNull(wrap(pair, scope, secret))
-            graph.syncCoordinator.withRegistrationsHeld {
+            return graph.syncCoordinator.withRegistrationsHeld {
                 check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.eraseUnfinished())
                 refuseOtherAccount(context, pair)
                 val credentials = repo.currentCredentialState()
@@ -320,17 +373,25 @@ internal object HostedCompletion {
                     it.org == scope.org && it.subject == scope.subject && it.origin == scope.origin &&
                         it.client == scope.client && it.issuer == scope.issuer
                 }))
+                val previous = repo.pairingForAuthenticatedCall()
                 currentCoroutineContext().ensureActive()
                 // All of it or nothing, also when the screen is closed meanwhile.
                 withContext(NonCancellable) {
-                    repo.saveTlsPin(requireNotNull(transport.observed))
+                    // A pin stored for this server checked every call here. It may be newer than what the first one
+                    // saw, and it carries the key of the next certificate.
+                    val pin = requireNotNull(transport.observed)
+                    if (!repo.currentTlsPin()?.host.equals(pin.host, ignoreCase = true)) repo.saveTlsPin(pin)
                     repo.saveConfirmedPairing(pair, credentials, asked)
                     repo.setContactsOwner(ReconnectExpectation(pair.subscriberId, pair.serverUrl))
                     db.withTransaction {
-                        check(ProcessState.isCurrent(flow.session) && !isLocked())
+                        // Not whether the app is locked: the pairing is stored by now, and half a sign-in is none.
+                        check(ProcessState.isCurrent(flow.session))
                         dao.save(row.copy(revision = old?.revision ?: -1))
                     }
                 }
+                // A pairing that still waits for its approval would replace this one when it comes.
+                ApprovalWait.cancel()
+                previous
             }
         } finally { secret.fill(0) }
     }

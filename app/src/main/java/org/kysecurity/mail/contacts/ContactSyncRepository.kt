@@ -274,12 +274,14 @@ class ContactSyncRepository(
     }
 
     /** The user's answer when [account] could not sign in for them. False, changing nothing, once session
-     *  [session] has ended or they are [account]'s. */
+     *  [session] has ended, another account is paired, or they are [account]'s. */
     internal suspend fun removeHeldForAnother(account: ReconnectExpectation, session: Long): Boolean = syncMutex.withLock {
         val store = ownerStore ?: return@withLock false
         if (heldForAnother(account) == null) return@withLock false
         val removed = db.withTransaction {
-            if (!ProcessState.isCurrent(session)) return@withTransaction false
+            // Asked here: whoever was paired while the question was open has their own contacts in these tables.
+            val paired = pairingProvider()
+            if (!ProcessState.isCurrent(session) || paired != null && paired.contactsAccount() != account) return@withTransaction false
             clearHeldContacts()
             db.contactSyncStateDao().clearAll()
             true

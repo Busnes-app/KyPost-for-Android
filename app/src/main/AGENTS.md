@@ -1040,12 +1040,19 @@ Owns production Android app code and resources.
     every return to the app, also when the key for the next certificate is missing. Until then every
     pull goes out. Self-hosted pairings owe nothing: they register while pairing.
   - An answer that finds the app locked waits in `PendingSignIn` (memory only, gone with the sign-in, after
-    18 minutes and at `ProcessState.resetAll`); `UnlockActivity` goes on to it alone and opens nothing else.
+    18 minutes by `elapsedRealtime` and at `ProcessState.resetAll`); `UnlockActivity` goes on to it alone and
+    opens nothing else. It leaves a one-time note in memory (`handOver`): the callback screen is exported, and
+    opened empty without that note it closes itself and touches nothing.
   - From the exchange on the server has a device for this phone. If anything fails before it is stored, the
     app deregisters it, also when the screen is closed. Storing it is not cancellable, and
     `SecurePairingStore` updates its state in the same step as the file: a device that is on disk is
-    never taken back. Another account, and contacts that aren't this
-    account's, are named; the contacts go only when the user says so (`removeHeldForAnother`).
+    never taken back. Whether the app is locked is asked before the storing begins, never in the middle of it.
+    Device credentials and the setup token go only over the certificate the exchange saw, also before a pin is
+    stored. A pin that is stored for this server stays: it may be newer, and it holds the key of the next
+    certificate. Storing also ends a pairing that still waits for approval (`ApprovalWait`). Once it is stored, the device the same account had on this phone before is
+    deregistered, best effort: the server gives out a new one for every sign-in. Another account, and contacts that aren't this
+    account's, are named; the contacts go only when the user says so (`removeHeldForAnother`),
+    and not if another account was paired while the question was open.
   - The callback's task is hidden from the recents, so it opens the inbox in the app's own task.
   `HostedBookSync` runs from the foreground Contacts screen after a system unlock.
   Suppress automatic refresh only within 30 seconds of a successful sync on the same

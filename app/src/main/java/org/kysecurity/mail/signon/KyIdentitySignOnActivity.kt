@@ -46,6 +46,9 @@ class KyIdentitySignOnActivity : LockedActivity() {
     private var pending: Pair<String, SignOnConfig>? = null
     private var chooserHadNoAccounts = false
 
+    /** The session the button was tapped in. A sign-on goes no further once it has ended. */
+    private var session = 0L
+
     private val chooseAccount = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val account = if (result.resultCode == RESULT_OK) accountFrom(result.data?.extras) else null
         val (server, config) = pending ?: return@registerForActivityResult
@@ -101,6 +104,7 @@ class KyIdentitySignOnActivity : LockedActivity() {
         }
         val server = BuildConfig.HOSTED_SERVER.ifEmpty { serverField.text.toString().trim() }
         setWorking(true)
+        session = ProcessState.generation()
         status.text = ""
         lifecycleScope.launch {
             val client = KyIdentitySignOnClient(pinnedPairingCallFactory(this@KyIdentitySignOnActivity))
@@ -149,7 +153,7 @@ class KyIdentitySignOnActivity : LockedActivity() {
         }
         // App scope: the app lock may destroy this activity while KyAuth's prompt is up.
         val app = application as KyPostApp
-        val session = ProcessState.generation()
+        val session = session
         app.appScope.launch {
             val keyPair = SignOnProof.newKeyPair()
             val options = Bundle().apply {
@@ -186,6 +190,8 @@ class KyIdentitySignOnActivity : LockedActivity() {
     }
 
     private suspend fun exchange(server: String, origin: String, idToken: String, keyPair: KeyPair, session: Long) {
+        // Before the server makes a device for it.
+        if (!ProcessState.isCurrent(session)) return finishWorking(null)
         val result = KyIdentitySignOnClient(pinnedPairingCallFactory(this@KyIdentitySignOnActivity))
             .signOn(server, origin, idToken, keyPair)
         when (result) {

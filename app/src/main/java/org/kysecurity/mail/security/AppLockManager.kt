@@ -47,10 +47,17 @@ class AppLockManager(
     @Volatile
     private var lockDeadlineElapsedMs: Long = 0L
 
+    /** Guards the lock and its keys as one, and [locks], the number of times [lockNow] ran. */
+    private val turning = Any()
+    private var locks = 0
+
     fun lockNow() {
         lockDeadlineElapsedMs = 0L
-        if (state.isLockEnabled()) _locked.value = true
-        credentialKeys = null
+        synchronized(turning) {
+            locks++
+            if (state.isLockEnabled()) _locked.value = true
+            credentialKeys = null
+        }
         // Unconditional, like credentialKeys: gating on isLockEnabled() would keep it alive.
         org.kysecurity.mail.pgp.EnrollmentSession.clear()
     }
@@ -84,10 +91,9 @@ class AppLockManager(
         val remaining = remainingLockoutMillis()
         if (remaining > 0) return UnlockAttemptResult.Rejected(remaining)
 
-        cancelScheduledLock()
-        _locked.value = false
         state.resetFailedAttempts()
-        if (state.isCredentialPinGateEnabled()) credentialKeys = proof.keys
+        cancelScheduledLock()
+        open(proof.keys)
         return UnlockAttemptResult.Success
     }
 
@@ -95,12 +101,20 @@ class AppLockManager(
     suspend fun attemptPin(pin: CharArray): UnlockAttemptResult = withContext(Dispatchers.Default) {
         pinGate.withLock {
             verifyLocked(pin) {
-                // Unlock FIRST: a lost wrapping key must not lock out a correct PIN.
                 cancelScheduledLock()
-                _locked.value = false
-                deriveSealAndCache(pin)
+                val before = synchronized(turning) { locks }
+                // A lost wrapping key must not lock out a correct PIN: null then.
+                open(runCatching { deriveAndSeal(pin) }.getOrNull(), before)
             }
         }
+    }
+
+    /** [keys] first: what waits for the unlock reads the pairing at once, and needs them for that. Stays locked if
+     *  it was locked again since [before]: deriving takes a moment, and the app may have been left meanwhile. */
+    private fun open(keys: CredentialKeys?, before: Int? = null) = synchronized(turning) {
+        if (before != null && locks != before) return@synchronized
+        if (keys != null && state.isCredentialPinGateEnabled()) credentialKeys = keys
+        _locked.value = false
     }
 
     /** The check-verify-account sequence; every public entry point runs it under [pinGate]. */
@@ -278,20 +292,20 @@ class AppLockManager(
     }
 
     /** Derives unconditionally and is best-effort: a failure must not fail the unlock. */
-    private fun deriveSealAndCache(pin: CharArray) {
+    private fun deriveAndSeal(pin: CharArray): CredentialKeys? {
         val biometric = state.isBiometricEnabled()
         // Off means nothing sealed, including a blob an earlier build sealed regardless.
         if (!biometric) sealer.destroy()
         val keys = runCatching { deriveUsingPersistedSalt(pin) }
             .onFailure { android.util.Log.e("AppLockManager", "Could not derive credential keys on unlock", it) }
-            .getOrNull() ?: return
+            .getOrNull() ?: return null
         // Never fails the unlock: a device with no biometric enrolled has nowhere to seal to, which
         // is not an error, it is that user's normal.
         if (biometric) {
             runCatching { sealer.seal(keys) }
                 .onFailure { android.util.Log.i("AppLockManager", "Could not seal keys for biometric unlock", it) }
         }
-        if (state.isCredentialPinGateEnabled()) credentialKeys = keys
+        return keys
     }
 
     private fun deriveUsingPersistedSalt(pin: CharArray): CredentialKeys {

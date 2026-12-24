@@ -100,7 +100,7 @@ class Run4MfaCredentialGateTest {
 
         val result = m.attemptPin("48291374".toCharArray())
         assertTrue(result is UnlockAttemptResult.Success)
-        assertNotNull("attemptPin unlocks first, so the key is readable", m.cachedCredentialKeys())
+        assertNotNull("attemptPin derives it, so the key is readable", m.cachedCredentialKeys())
     }
 
     @Test
