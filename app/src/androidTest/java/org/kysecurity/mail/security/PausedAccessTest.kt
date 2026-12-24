@@ -22,6 +22,7 @@ import org.kysecurity.mail.ComposeActivity
 import org.kysecurity.mail.R
 import org.kysecurity.mail.afterSplash
 import org.kysecurity.mail.push.AccessState
+import org.kysecurity.mail.push.AccountAccess
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.PauseReason
 import org.kysecurity.mail.push.PhoneTime
@@ -82,6 +83,29 @@ class PausedAccessTest {
                     cover.findViewById<TextView>(R.id.pausedMessage).text.toString(),
                 )
             }
+        }
+    }
+
+    /** Nothing is asked and nothing is touched: the screen itself notices that the day is over. */
+    @Test
+    fun anOpenScreenIsCoveredWhenTheDayIsOverWithoutAConnection() {
+        pairedWithTheHostedServer()
+        val left = 6_000L
+        val now = PhoneTime.now(context)
+        val confirmed = now.copy(elapsedMs = now.elapsedMs - AccountAccess.OUTAGE_LIMIT_MS + left)
+        ActivityScenario.launch(ComposeActivity::class.java).use { scenario ->
+            lateinit var screen: Activity
+            scenario.onActivity { screen = it }
+            waitFor { resumed() === screen }
+            // Open since before, and confirmed for the last time almost a day ago.
+            store.saveAccess(AccessState(confirmed))
+            onMain { assertEquals(View.VISIBLE, screen.window.decorView.visibility) }
+
+            waitFor { resumed() is PausedActivity }
+
+            assertTrue("covered too early", PhoneTime.now(context).elapsedMs >= now.elapsedMs + left)
+            onMain { assertEquals(View.INVISIBLE, screen.window.decorView.visibility) }
+            assertEquals(PauseReason.OUTAGE, store.access.value.pause)
         }
     }
 

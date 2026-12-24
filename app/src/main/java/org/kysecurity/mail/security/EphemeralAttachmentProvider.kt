@@ -115,6 +115,14 @@ object EphemeralAttachmentBytes : org.kysecurity.mail.ProcessScopedState {
         return Uri.parse("content://$authority/$token")
     }
 
+    /** As [register], but refuses while the account is paused: what finished loading then is not kept. */
+    fun registerIfOpen(context: android.content.Context, bytes: ByteArray, mimeType: String, displayName: String): Uri? {
+        var taken = false
+        return org.kysecurity.mail.push.PushRuntime.graph(context).access
+            .ifOpen { taken = true; register(bytes, mimeType, displayName) }
+            .also { if (!taken) Arrays.fill(bytes, 0) }
+    }
+
     /** Revokes the capability and zeroes as soon as it is safe to.
      *
      *  Immediately when nobody is reading, and otherwise at the last [release] — never while a
@@ -181,7 +189,9 @@ class EphemeralAttachmentProvider : ContentProvider() {
 
     override fun onCreate(): Boolean = true
 
-    override fun getType(uri: Uri): String? = EphemeralAttachmentBytes.peekMimeType(tokenFrom(uri))
+    private val access get() = org.kysecurity.mail.push.PushRuntime.graph(requireNotNull(context)).access
+
+    override fun getType(uri: Uri): String? = access.ifOpen { EphemeralAttachmentBytes.peekMimeType(tokenFrom(uri)) }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         // Checked before anything is served.
@@ -191,9 +201,7 @@ class EphemeralAttachmentProvider : ContentProvider() {
         val token = tokenFrom(uri)
         // acquire, not take: the token survives so a probe-then-reopen viewer still works, but the
         // read is COUNTED, so the bytes have a known last reader to be zeroed after.
-        val access = org.kysecurity.mail.push.PushRuntime.graph(requireNotNull(context)).access
-        val open = !access.isPaused
-        val attachment = access.withPause { pause -> if (open && pause == null) EphemeralAttachmentBytes.acquire(token) else null }
+        val attachment = access.ifOpen { EphemeralAttachmentBytes.acquire(token) }
             ?: throw IOException("Attachment expired or unknown: $uri")
         val pipe = ParcelFileDescriptor.createReliablePipe()
         val readSide = pipe[0]
@@ -232,7 +240,8 @@ class EphemeralAttachmentProvider : ContentProvider() {
 
     private fun tokenFrom(uri: Uri): String = uri.lastPathSegment.orEmpty()
 
-    /** Must not return null (viewers refuse the URI) and must not consume the token. */
+    /** Must not consume the token, and returns null, which viewers refuse, only when it is gone or while
+     *  the account is paused: the name is the sender's. */
     override fun query(
         uri: Uri,
         projection: Array<out String>?,
@@ -240,7 +249,7 @@ class EphemeralAttachmentProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor? {
-        val (name, size) = EphemeralAttachmentBytes.peekMetadata(tokenFrom(uri)) ?: return null
+        val (name, size) = access.ifOpen { EphemeralAttachmentBytes.peekMetadata(tokenFrom(uri)) } ?: return null
         val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         val cursor = android.database.MatrixCursor(columns, 1)
         val row = arrayOfNulls<Any>(columns.size)

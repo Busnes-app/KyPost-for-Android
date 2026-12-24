@@ -126,6 +126,24 @@ class AccountAccess internal constructor(
             return true
         }
 
+    /** How long the account may still be shown if the server is never heard again, on the clock nobody can
+     *  set. Zero while paused, null when no limit applies. An open screen asks [isPaused] when it is over. */
+    fun timeLeftMs(): Long? {
+        val current = state.value
+        if (current.pause != null) return 0L
+        if (!hosted()) return null
+        val now = clock()
+        if (!current.confirmedWithin(OUTAGE_LIMIT_MS, now)) return 0L
+        return OUTAGE_LIMIT_MS - (now.elapsedMs - requireNotNull(current.confirmed).elapsedMs)
+    }
+
+    /** What [use] returns, or null without running it while the account is paused. A pause that begins
+     *  meanwhile waits for it, and then hides what it left. */
+    fun <T : Any> ifOpen(use: () -> T?): T? {
+        val open = !isPaused
+        return withPause { pause -> if (open && pause == null) use() else null }
+    }
+
     /** Runs [post] with the present pause. None can begin until it returns, so what it shows is
      *  there for [onPaused] to hide. [isPaused] is for the caller to read first. */
     fun <T> withPause(post: (PauseReason?) -> T): T = synchronized(writes) { post(state.value.pause) }

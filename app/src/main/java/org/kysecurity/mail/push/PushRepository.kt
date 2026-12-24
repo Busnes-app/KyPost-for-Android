@@ -205,7 +205,6 @@ class PushRepository(
         pairing: PairingData,
         credentialState: PairingCredentialState,
     ) {
-        PushNotificationDispatcher.dismissAccountRemoved(context) // it was about the account before
         when (credentialState) {
             is PairingCredentialState.Available ->
                 securePairingStore.savePairing(
@@ -227,6 +226,8 @@ class PushRepository(
             is PairingCredentialState.NotGated ->
                 securePairingStore.savePairing(pairing, gateEnabled = false)
         }
+        // It was about the account before. Not earlier: a pairing that could not be saved threw above.
+        PushNotificationDispatcher.dismissAccountRemoved(context)
         editPlain { prefs ->
             prefs.remove(KEY_SYNC_ERROR)
         }

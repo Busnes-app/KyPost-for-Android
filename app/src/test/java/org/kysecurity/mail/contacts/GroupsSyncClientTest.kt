@@ -76,7 +76,14 @@ class GroupsSyncClientTest {
         val unidentified = GroupsSyncClient(callFactory = GroupsFakeCallFactory { groupsResponse(it, """{"groups":[{"name":"Work"}]}""", 200) })
             .pull("https://relay.example.com/", "device-1", "secret-1")
 
+        val nameless = GroupsSyncClient(callFactory = GroupsFakeCallFactory { groupsResponse(it, """{"groups":[{"id":"g","rev":1}]}""", 200) })
+            .pull("https://relay.example.com/", "device-1", "secret-1")
+        val emptyName = GroupsSyncClient(callFactory = GroupsFakeCallFactory { groupsResponse(it, """{"groups":[{"id":"g","rev":1,"name":""}]}""", 200) })
+            .pull("https://relay.example.com/", "device-1", "secret-1")
+
         assertTrue("got $unidentified", unidentified is GroupsSyncResult.Retryable)
+        assertTrue("got $nameless", nameless is GroupsSyncResult.Retryable)
+        assertEquals(GroupsSyncResult.Success(listOf(GroupDto(id = "g", rev = 1))), emptyName)
         assertTrue("got $missing", missing is GroupsSyncResult.Retryable)
         assertEquals(GroupsSyncResult.Success(emptyList()), empty)
     }
