@@ -84,6 +84,19 @@ class ContactSyncOutboxSafetyTest {
         assertEquals("the only copy of the edit must survive", 1, db.pendingContactChangeDao().getAllPending().size)
     }
 
+    /** An answer without the sync fields acknowledges nothing: clearing the outbox would lose the edit. */
+    @Test
+    fun anIncompleteReplyKeepsTheOutboxAndTheContacts() = runBlocking {
+        db.contactDao().upsertAll(listOf(org.kysecurity.mail.data.ContactEntity(uid = "uid-1", rev = 3, fn = "Jane")))
+        enqueue(ContactSyncRepository.CHANGE_UPDATE, """{"uid":"uid-1","fn":"Janet"}""")
+        factory.body = "{}"
+
+        assertTrue(repository.sync() is ContactSyncOutcome.Retry)
+
+        assertEquals(1, db.pendingChangeCount())
+        assertEquals(listOf("uid-1"), db.contactDao().allUids())
+    }
+
     @Test
     fun unknownChangeType_failsClosed() = runBlocking {
         enqueue("merge", """{"fn":"Jane"}""")

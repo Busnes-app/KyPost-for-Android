@@ -16,7 +16,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 
 // Hosted Mail accepts encrypted books only. Apply this to Ky installs paired by URL too.
-internal fun HttpUrl.requiresEncryptedBook(): Boolean = when (host.trimEnd('.')) {
+internal fun HttpUrl.requiresEncryptedBook(): Boolean = isHostedMail()
+
+/** Whether this is our own Mail service, whichever app is paired with it. */
+internal fun HttpUrl.isHostedMail(): Boolean = when (host.trimEnd('.')) {
     "mail.krotri.app", "mail.staging.krotri.app", "staging.krotri.app", "mail.demo.krotri.app" -> true
     else -> false
 }
@@ -118,7 +121,11 @@ class ContactSyncClient(
                 failureMessagePrefix = "Contact sync failed",
             )
         ) {
-            is HttpMappedResult.Success -> ContactSyncResult.Success(mapped.value)
+            is HttpMappedResult.Success -> if (mapped.value.isComplete()) {
+                ContactSyncResult.Success(mapped.value)
+            } else {
+                ContactSyncResult.Retryable("Malformed contact sync response")
+            }
             is HttpMappedResult.BadRequest -> ContactSyncResult.BadRequest(mapped.message)
             is HttpMappedResult.Unauthorized -> ContactSyncResult.Unauthorized(mapped.message)
             is HttpMappedResult.ServiceUnavailable -> ContactSyncResult.ServiceUnavailable(mapped.message)

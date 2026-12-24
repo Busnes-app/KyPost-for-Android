@@ -125,6 +125,7 @@ class PushSyncCoordinator(
 
         // NonCancellable: the server has already invalidated the previous secret by the time it answers.
         withContext(NonCancellable) { whileReplacing(isReplacement) {
+            val asked = repository.phoneTime()
             val result = registrationClient.register(
                 pairing = registering,
                 token = credential.token,
@@ -134,7 +135,7 @@ class PushSyncCoordinator(
             )
             // A 202 is held for web approval: nothing is stored or purged until awaitApproval sees it approved.
             if (result !is NativeRegistrationResult.Success) return@whileReplacing result
-            finishPairing(pairing, result, credential, credentialState, isReplacement, replaced)
+            finishPairing(pairing, result, asked, credential, credentialState, isReplacement, replaced)
         } }
     }
 
@@ -143,6 +144,8 @@ class PushSyncCoordinator(
     private suspend fun finishPairing(
         pairing: PairingData,
         result: NativeRegistrationResult.Success,
+        /** From before the request [result] answers. */
+        asked: PhoneTime,
         credential: PushRegistrationCredential,
         credentialState: PushRepository.PairingCredentialState,
         isReplacement: Boolean,
@@ -180,7 +183,7 @@ class PushSyncCoordinator(
         // NeverPaired, and every credentialed call then goes out through the unpinned TOFU
         // window until some later resync happens to repair it.
         result.tlsPin?.let { repository.saveTlsPin(capturePinBaseline(it, pairing.serverUrl)) }
-        persistSuccess(pairing, result, credentialState)
+        persistSuccess(pairing, result, asked, credentialState)?.let { return it }
         // After the replacement purge above, which clears the endpoint along with the pairing.
         recordUnifiedPush(credential.transport, credential.token, credential.p256dh, credential.auth)
         // The server just got the credential that was cut above.
@@ -242,8 +245,9 @@ class PushSyncCoordinator(
                 val remaining = pending.expiresAtEpochMs - now()
                 if (remaining <= 0) return notApproved()
                 sleep(waitMs.coerceAtMost(remaining))
+                val asked = repository.phoneTime()
                 waitMs = when (val status = registrationClient.pairingStatus(pending)) {
-                    is PairingStatus.Approved -> return finishApproved(pending, status, now, sleep)
+                    is PairingStatus.Approved -> return finishApproved(pending, status, asked, now, sleep)
                     PairingStatus.Rejected -> return notApproved()
                     is PairingStatus.Waiting -> pollMs(status.pollIntervalSeconds ?: pending.pollIntervalSeconds)
                     is PairingStatus.Retry -> maxOf(
@@ -264,6 +268,7 @@ class PushSyncCoordinator(
     private suspend fun finishApproved(
         pending: NativeRegistrationResult.Pending,
         status: PairingStatus.Approved,
+        asked: PhoneTime,
         now: () -> Long,
         sleep: suspend (Long) -> Unit,
     ): NativeRegistrationResult {
@@ -271,7 +276,7 @@ class PushSyncCoordinator(
             while (repository.currentCredentialState() is PushRepository.PairingCredentialState.Unavailable) {
                 sleep(1_000L)
             }
-            val done = completeApproval(pending, status, now())
+            val done = completeApproval(pending, status, asked, now())
             // Locked again before the registration gate was free: wait for the next unlock.
             if (done is NativeRegistrationResult.Error && done.message == CREDENTIAL_GATE_DEFERRAL) continue
             return done
@@ -281,6 +286,7 @@ class PushSyncCoordinator(
     private suspend fun completeApproval(
         pending: NativeRegistrationResult.Pending,
         approved: PairingStatus.Approved,
+        asked: PhoneTime,
         nowEpochMs: Long,
     ): NativeRegistrationResult = registrationGate.withLock {
         // An erase since the request was made may be the reason.
@@ -306,7 +312,7 @@ class PushSyncCoordinator(
         // told apart only by the device ID it names.
         withContext(NonCancellable) {
             whileReplacing(isReplacement) {
-                finishPairing(pending.pairing, success, pending.credential, credentialState, isReplacement, replaced)
+                finishPairing(pending.pairing, success, asked, pending.credential, credentialState, isReplacement, replaced)
             }
         }
     }
@@ -318,18 +324,26 @@ class PushSyncCoordinator(
 
     private fun pollMs(seconds: Long) = seconds.coerceIn(1L, MAX_POLL_MS / 1_000L) * 1_000L
 
+    /** The error to report when the pairing could not be saved, else null. */
     private suspend fun persistSuccess(
         pairing: PairingData,
         result: NativeRegistrationResult.Success,
+        asked: PhoneTime,
         credentialState: PushRepository.PairingCredentialState,
-    ) {
-        repository.savePairing(
-            pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
-            credentialState,
-        )
+    ): NativeRegistrationResult.Error? {
+        try {
+            repository.saveConfirmedPairing(
+                pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
+                credentialState,
+                asked,
+            )
+        } catch (e: PairingNotSavedException) {
+            return NativeRegistrationResult.Error(e.message.orEmpty())
+        }
         persistDelivery(pairing, result)
         repository.updateTransport(result.transport)
         repository.updateSyncState(lastSyncAtEpochMs = result.syncedAtEpochMs, syncError = null)
+        return null
     }
 
     suspend fun syncCurrentPairingToken(): NativeRegistrationResult {
@@ -470,6 +484,7 @@ class PushSyncCoordinator(
                 }
                 return refreshed
             }
+        val asked = repository.phoneTime()
         val result = registrationClient.register(
             pairing = pairing,
             token = token,
@@ -479,7 +494,11 @@ class PushSyncCoordinator(
         )
         when (result) {
             is NativeRegistrationResult.Success -> {
-                persistSuccess(pairing, result, credentialState)
+                persistSuccess(pairing, result, asked, credentialState)?.let { failed ->
+                    // The same disk may refuse this too; the caller has the message either way.
+                    runCatching { repository.updateSyncState(lastSyncAtEpochMs = null, syncError = failed.message) }
+                    return failed
+                }
                 refreshTlsPin(result.tlsPin, pairing.serverUrl)
                 recordUnifiedPush(transport, token, p256dh, auth)
             }

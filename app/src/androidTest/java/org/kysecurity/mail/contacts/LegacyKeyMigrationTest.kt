@@ -88,7 +88,10 @@ class LegacyKeyMigrationTest {
     fun aV12ContactsKey_survivesTheUpgradeAndASnapshotThatDropsTheContact() = runBlocking {
         val database = upgradedV12()
 
-        val server = FakeContactServer().apply { gcHighWater = Long.MAX_VALUE }
+        val server = FakeContactServer().apply {
+            seed(ContactDto(uid = "bob", fn = "Bob"))
+            gcHighWater = Long.MAX_VALUE
+        }
         val cursorStore = ContactCursorStore(context, database)
         cursorStore.advanceCursor(TEST_PAIRING.subscriberId, 5)
         val repository = ContactSyncRepository(database, ContactSyncClient(callFactory = server), cursorStore) { TEST_PAIRING }

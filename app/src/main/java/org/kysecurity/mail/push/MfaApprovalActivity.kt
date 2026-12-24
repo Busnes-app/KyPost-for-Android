@@ -14,6 +14,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
 import org.kysecurity.mail.noPersonalizedLearning
 import org.kysecurity.mail.security.applyOverlayProtection
@@ -44,6 +45,9 @@ class MfaApprovalActivity : AppCompatActivity() {
     /** The whole challenge, not just its id: [MfaResponder] needs it to put the notification back
      *  when a response fails to reach the server. Null before [adoptChallenge] has accepted one. */
     private var payload: MfaChallengePayload? = null
+
+    /** The session [payload] was opened in; the answer belongs to no other. */
+    private var session = -1L
     private val challengeId: String get() = payload?.challengeId.orEmpty()
     private var resolveJob: Job? = null
     private var authenticated = false
@@ -157,6 +161,8 @@ class MfaApprovalActivity : AppCompatActivity() {
     /** Returns false (and finishes) if the challenge is malformed or was never delivered by a real
      *  push. Also renders the sign-in's context and sets up number matching. */
     private fun adoptChallenge(source: Intent): Boolean {
+        // Before the tracker is asked: an unpair ends the session once more after it has emptied that.
+        val opened = ProcessState.generation()
         val adopted = PushNotificationDispatcher.payloadFrom(source)
         if (adopted == null || !PushRuntime.graph(this).mfaChallengeTracker.isPending(adopted.challengeId)) {
             // Say why: a challenge can legitimately expire or be evicted, and silence looks like a bug.
@@ -165,6 +171,7 @@ class MfaApprovalActivity : AppCompatActivity() {
             return false
         }
         payload = adopted
+        session = opened
         renderContext(adopted)
         setUpNumberMatching(adopted)
         setButtonsEnabled(false)
@@ -530,10 +537,10 @@ class MfaApprovalActivity : AppCompatActivity() {
         setButtonsEnabled(false)
         resolveJob = lifecycleScope.launch {
             val delivered =
-                MfaResponder.respond(applicationContext, current, approve, chosenDigits, decisionKeys)
-            if (delivered || burned) {
-                // A burned challenge is over on this device whether or not the deny landed; there
-                // is nothing left here for the user to do.
+                MfaResponder.respond(applicationContext, current, session, approve, chosenDigits, decisionKeys)
+            if (delivered || burned || !ProcessState.isCurrent(session)) {
+                // A burned challenge is over on this device whether or not the deny landed, and so is
+                // one whose account is gone; there is nothing left here for the user to do.
                 finish()
                 return@launch
             }

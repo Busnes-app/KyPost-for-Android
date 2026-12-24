@@ -54,6 +54,39 @@ class EphemeralAttachmentProviderTest {
         assertArrayEquals(expected, readBytes)
     }
 
+    /** An attachment handed to a viewer, or finished loading, just as the account was paused. */
+    @Test
+    fun aPauseDropsWaitingAttachmentsAndOpensNone() {
+        // An earlier test may have wiped the files the old one still writes to.
+        org.kysecurity.mail.push.PushRuntime.invalidate()
+        val graph = org.kysecurity.mail.push.PushRuntime.graph(context)
+        val before = graph.securePairingStore.access.value
+        val waiting = "waiting".toByteArray()
+        val dropped = requireNotNull(EphemeralAttachmentBytes.register(waiting, "text/plain", "a.txt"))
+        try {
+            graph.securePairingStore.saveAccess(before.copy(pause = org.kysecurity.mail.push.PauseReason.SIGN_IN))
+            assertTrue(runCatching { context.contentResolver.openInputStream(dropped)?.close() }.exceptionOrNull() is java.io.IOException)
+            // What the start of the process does with a saved pause.
+            org.kysecurity.mail.push.PushGraph(context)
+            assertNull(context.contentResolver.getType(dropped))
+            assertArrayEquals(ByteArray(waiting.size), waiting)
+
+            val late = requireNotNull(EphemeralAttachmentBytes.register("late".toByteArray(), "text/plain", "b.txt"))
+            assertTrue(runCatching { context.contentResolver.openInputStream(late)?.close() }.exceptionOrNull() is java.io.IOException)
+            assertNull("its name and size", context.contentResolver.query(late, null, null, null, null))
+            assertNull(context.contentResolver.getType(late))
+            val ended = "ended".toByteArray()
+            assertNull("kept during a pause", EphemeralAttachmentBytes.registerIfOpen(context, ended, "text/plain", "c.txt"))
+            assertArrayEquals(ByteArray(ended.size), ended)
+
+            graph.securePairingStore.saveAccess(before.copy(pause = null))
+            assertEquals("b.txt", context.contentResolver.query(late, null, null, null, null)?.use { it.moveToFirst(); it.getString(0) })
+            assertArrayEquals("late".toByteArray(), context.contentResolver.openInputStream(late)?.use { it.readBytes() })
+        } finally {
+            graph.securePairingStore.saveAccess(before)
+        }
+    }
+
     @Test
     fun register_thenRead_roundTripsBytesAndMimeType() {
         val bytes = "hello attachment".toByteArray()

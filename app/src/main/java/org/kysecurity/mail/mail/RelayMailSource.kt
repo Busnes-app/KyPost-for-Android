@@ -101,23 +101,36 @@ class RelayMailSource(
         // and materialising it as a UTF-16 String held a second copy alive beside the DTOs.
         return executeStreaming(request, RelayInboxResponseDto.serializer()) { code, parsed, errorBody ->
             if (code != 200) return@executeStreaming mapErrorCode(code, errorBody)
-            if (parsed == null) return@executeStreaming MailOutcome.UpstreamFailure("Malformed inbox response")
+            val byTab = parsed?.byTab
+            // An account with no mailbox yet answers an empty listing without the sync fields.
+            if (byTab != null && byTab.values.all { it.isEmpty() } && parsed.cursor == null && parsed.delta == null) {
+                return@executeStreaming MailOutcome.NotConfigured("The server has no mailbox for this account")
+            }
+            val tabs = parsed?.tabs
+            val cursor = parsed?.cursor
+            val delta = parsed?.delta
+            val removed = parsed?.removed
+            if (tabs == null || byTab == null || cursor.isNullOrBlank() || delta == null || removed == null ||
+                byTab.hasUnidentifiedMail()
+            ) {
+                return@executeStreaming MailOutcome.UpstreamFailure(MALFORMED_INBOX)
+            }
             // The checkpoint is returned, not saved here: MailRepository commits it once the
             // messages it covers are in Room. See [MailCheckpoint].
             // changeType is the source of truth for new-vs-updated, never whether `since` was sent
             // (docs/Mobile_Mail_Relay.md Part 5) — read it straight off each entry, not derived state.
-            val entries = parsed.byTab.flatMap { (tab, emails) -> emails.map { it.toUiEmail(tab) to it.changeType } }
+            val entries = byTab.flatMap { (tab, emails) -> emails.map { it.toUiEmail(tab) to it.changeType } }
             MailOutcome.Success(
                 MailFetchResult(
-                    tabs = parsed.tabs,
+                    tabs = tabs,
                     messages = entries.map { it.first },
-                    isDelta = parsed.delta,
+                    isDelta = delta,
                     updatedMessageIds = entries.filter { it.second == CHANGE_TYPE_UPDATED }.map { it.first.id }.toSet(),
-                    removedMessageIds = parsed.removed,
+                    removedMessageIds = removed,
                     isFullWindow = since == FULL_RESYNC_SINCE,
                     checkpoint = MailCheckpoint(
                         subscriberId = pairing.subscriberId,
-                        cursor = parsed.cursor,
+                        cursor = cursor,
                         wasFullResync = since == FULL_RESYNC_SINCE,
                     ),
                     agedOutMessageIds = parsed.agedOut,
@@ -141,10 +154,13 @@ class RelayMailSource(
         val request = Request.Builder().url(url).get().authed(pairing).build()
         return executeStreaming(request, RelayInboxResponseDto.serializer()) { code, parsed, errorBody ->
             if (code != 200) return@executeStreaming mapErrorCode(code, errorBody)
-            if (parsed == null) return@executeStreaming MailOutcome.UpstreamFailure("Malformed inbox response")
+            val byTab = parsed?.byTab
+            if (byTab == null || byTab.hasUnidentifiedMail()) {
+                return@executeStreaming MailOutcome.UpstreamFailure(MALFORMED_INBOX)
+            }
             MailOutcome.Success(
                 MailPage(
-                    messages = parsed.byTab.flatMap { (tab, emails) -> emails.map { it.toUiEmail(tab) } },
+                    messages = byTab.flatMap { (tab, emails) -> emails.map { it.toUiEmail(tab) } },
                     hasMore = parsed.hasMore,
                     nextBefore = parsed.nextBefore,
                 ),
@@ -742,6 +758,12 @@ class RelayMailSource(
         return "${pairing.serverUrl.trimEnd('/')}$path".toHttpUrlOrNull()
     }
 }
+
+private const val MALFORMED_INBOX = "Malformed inbox response"
+
+/** A row without an id cannot be matched to the one held here, which would then look deleted. */
+private fun Map<String, List<RelayEmailDto>>.hasUnidentifiedMail(): Boolean =
+    values.any { emails -> emails.any { it.messageId.isBlank() } }
 
 private const val ENCRYPTION_SETUP_REQUIRED = "encryption_setup_required"
 

@@ -29,7 +29,6 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
     override fun onCreate() {
         super<Application>.onCreate()
         installStrictModeInDebug()
-        registerActivityLifecycleCallbacks(AccountScreens)
         PushNotificationDispatcher.ensureChannel(this)
 
         appScope.launch {
@@ -41,10 +40,17 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
             val verdict = runCatching { SecurityWipe.enforceTripwire(this@KyPostApp) }
                 .onFailure { android.util.Log.e("KyPostApp", "Startup tripwire check failed", it) }
                 .getOrElse { WipeResult.Incomplete(listOf("startupTripwireCheck")) }
-            // Before any screen opens. A wipe above has already removed all of it.
+            // Off the main thread, before any screen opens: the screens wait for the verdict and read
+            // the pairing as they open. Not after a wipe: it has already removed all of it.
             if (verdict == null) {
                 runCatching { PushRuntime.graph(this@KyPostApp).repository.finishLeaving() }
                     .onFailure { android.util.Log.e("KyPostApp", "Could not finish an unpair", it) }
+            }
+            // Android rebuilds screens from what they saved before the process ended, a draft included.
+            if (verdict != null ||
+                runCatching { PushRuntime.graph(this@KyPostApp).repository.keepsNoAccount() }.getOrDefault(false)
+            ) {
+                org.kysecurity.mail.security.RemovedAccountCover.closeRestored()
             }
             SecurityWipe.startupVerdict.complete(verdict)
             if (verdict != null) return@launch
@@ -75,6 +81,9 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
 
         if (SecurityRuntime.graph(this).appLockManager.isLockedNow()) return
 
+        val access = runCatching { PushRuntime.graph(this).access }.getOrNull()
+        if (access?.isPaused == true) return access.recheckAsync()
+
         runCatching { PushRuntime.graph(this).pullCoordinator.pullNowAsync() }
             .onFailure { android.util.Log.e("KyPostApp", "Failed to pull", it) }
         askIfRemoved()
@@ -89,7 +98,7 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
         appScope.launch {
             if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
             if (SecurityWipe.blockedByAbandonedWipe(this@KyPostApp) || SecurityRuntime.graph(this@KyPostApp).appLockManager.isLockedNow()) return@launch
-            runCatching { PushRuntime.graph(this@KyPostApp).revokedAccount.ask() }
+            runCatching { PushRuntime.graph(this@KyPostApp).access.recheckOnReturn() }
                 .onFailure { android.util.Log.e("KyPostApp", "Could not ask whether this phone was removed", it) }
         }
     }

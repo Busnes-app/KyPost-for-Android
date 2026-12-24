@@ -33,8 +33,18 @@ class PullWorker(
             return Result.success()
         }
 
+        val graph = PushRuntime.graph(applicationContext)
+        try {
+            graph.access.recheck(AccountAccess.CONFIRM_IDLE_MS)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The next one asks again; a pause it found holds until then.
+            android.util.Log.e("PullWorker", "Could not recheck access", e)
+        }
+        if (graph.access.isPaused) return Result.success()
         val asked = inputData.getBoolean(PullScheduler.NOW, false)
-        val puller = PullScheduler.pullerForTest ?: PushRuntime.graph(applicationContext).pullCoordinator
+        val puller = PullScheduler.pullerForTest ?: graph.pullCoordinator
         return when (puller.pullOnce(evenIfHealthy = asked)) {
             // Transient server/network failure — let WorkManager back off exponentially.
             is PullOutcome.Retry -> Result.retry()

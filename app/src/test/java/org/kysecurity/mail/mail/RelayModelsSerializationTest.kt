@@ -5,6 +5,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,11 +43,12 @@ class RelayModelsSerializationTest {
         val parsed = json.decodeFromString<RelayInboxResponseDto>(jsonText)
 
         assertEquals(listOf("Work", "Personal"), parsed.tabs)
-        assertEquals(1, parsed.byTab["Work"]?.size)
-        assertEquals("m1", parsed.byTab["Work"]?.first()?.messageId)
-        assertFalse(parsed.delta)
-        assertEquals("", parsed.cursor)
-        assertTrue(parsed.removed.isEmpty())
+        assertEquals(1, parsed.byTab?.get("Work")?.size)
+        assertEquals("m1", parsed.byTab?.get("Work")?.first()?.messageId)
+        // Absent, not empty: see RelayMailSource.fetchInbox.
+        assertNull(parsed.delta)
+        assertNull(parsed.cursor)
+        assertNull(parsed.removed)
     }
 
     @Test
@@ -63,7 +65,7 @@ class RelayModelsSerializationTest {
 
         val parsed = json.decodeFromString<RelayInboxResponseDto>(jsonText)
 
-        assertEquals(listOf("Work", "${'$'}Phishing"), parsed.byTab["Work"]?.first()?.keywords)
+        assertEquals(listOf("Work", "${'$'}Phishing"), parsed.byTab?.get("Work")?.first()?.keywords)
     }
 
     @Test
@@ -76,7 +78,7 @@ class RelayModelsSerializationTest {
 
         val parsed = json.decodeFromString<RelayInboxResponseDto>(jsonText)
 
-        assertTrue(parsed.byTab["Work"]?.first()?.keywords?.isEmpty() == true)
+        assertTrue(parsed.byTab?.get("Work")?.first()?.keywords?.isEmpty() == true)
     }
 
     /** An older server never sends `wokenAt`; absent must decode to null, not fail the response. */
@@ -89,7 +91,7 @@ class RelayModelsSerializationTest {
             ]}}
         """.trimIndent()
 
-        val rows = json.decodeFromString<RelayInboxResponseDto>(jsonText).byTab.getValue("Work")
+        val rows = json.decodeFromString<RelayInboxResponseDto>(jsonText).byTab!!.getValue("Work")
 
         assertEquals("2026-10-12T09:00:00Z", rows[0].wokenAt)
         assertEquals("2026-10-01T08:00:00Z", rows[0].atUtc)
@@ -115,10 +117,10 @@ class RelayModelsSerializationTest {
 
         val parsed = json.decodeFromString<RelayInboxResponseDto>(jsonText)
 
-        assertTrue(parsed.delta)
+        assertEquals(true, parsed.delta)
         assertEquals("cursor-123", parsed.cursor)
         assertEquals(listOf("m3"), parsed.removed)
-        val messages = parsed.byTab.getValue("Work")
+        val messages = parsed.byTab!!.getValue("Work")
         assertEquals("new", messages[0].changeType)
         assertEquals("Full body", messages[0].body)
         assertEquals("updated", messages[1].changeType)

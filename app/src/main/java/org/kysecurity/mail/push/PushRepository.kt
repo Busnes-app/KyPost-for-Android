@@ -159,6 +159,12 @@ class PushRepository(
     /** Persist a TLS pin observed on a just-succeeded call: the TOFU capture in
      *  [PushSyncCoordinator.attemptPairing], and the one-way narrowing in
      *  [PushSyncCoordinator.refreshTlsPin]. */
+    val access: StateFlow<AccessState> get() = securePairingStore.access
+
+    override suspend fun accessConfirmed(asked: PhoneTime) = withContext(Dispatchers.IO) { securePairingStore.saveAccess(AccessState(asked)) }
+
+    override fun phoneTime() = PhoneTime.now(context)
+
     override suspend fun saveTlsPin(pin: TlsPin) = securePairingStore.saveTlsPin(pin)
 
     /** See [SecurePairingStore.replaceTlsPin]; for [TlsPinRollover]. */
@@ -199,7 +205,6 @@ class PushRepository(
         pairing: PairingData,
         credentialState: PairingCredentialState,
     ) {
-        PushNotificationDispatcher.dismissAccountRemoved(context) // it was about the account before
         when (credentialState) {
             is PairingCredentialState.Available ->
                 securePairingStore.savePairing(
@@ -221,10 +226,16 @@ class PushRepository(
             is PairingCredentialState.NotGated ->
                 securePairingStore.savePairing(pairing, gateEnabled = false)
         }
+        // It was about the account before. Not earlier: a pairing that could not be saved threw above.
+        PushNotificationDispatcher.dismissAccountRemoved(context)
         editPlain { prefs ->
             prefs.remove(KEY_SYNC_ERROR)
         }
     }
+
+    /** Whether no account's data is kept here, or only what an unfinished unpair has yet to remove. */
+    fun keepsNoAccount(): Boolean =
+        securePairingStore.storedAccount() == null || securePairingStore.unfinishedLeaving() != null
 
     /** The account's rows in Room, or the whole file when no graph is open in this process. */
     override fun contactsOwner(): ReconnectExpectation? = securePairingStore.contactsOwner()
@@ -332,6 +343,7 @@ class PushRepository(
         step("inviteAnswers") {
             context.deleteSharedPreferences(org.kysecurity.mail.mail.InviteAnswers.PREFS_NAME)
         }
+        step("mfaChallenges") { MfaChallengeTracker(context).clearAll() }
         // Scoping makes a stale value unreadable, not absent — these files must actually be deleted.
         // contacts_state is legacy: kept in this list so older installs do not keep the old file.
         listOf(
@@ -658,6 +670,8 @@ class PushRepository(
     }
 
     override suspend fun appendPayload(payload: PushPayload, generation: Long?): Boolean {
+        // An overdue confirmation says nothing against the mail: it is kept, and hidden until then.
+        if (access.value.pause.let { it != null && it != PauseReason.OUTAGE }) return false
         // Checked inside the write, as storeUnifiedPushEndpoint does: the purge advances the
         // generation before its own history clear, so this lands before that clear or not at all.
         fun ended() = generation != null && !org.kysecurity.mail.ProcessState.isCurrent(generation)

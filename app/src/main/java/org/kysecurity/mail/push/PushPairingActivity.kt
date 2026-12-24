@@ -58,6 +58,7 @@ import org.kysecurity.mail.security.LockedActivity
 import org.kysecurity.mail.security.showSecurely
 
 class PushPairingActivity : LockedActivity() {
+    override val openWhilePaused = true
     private val viewModel: PushHomeViewModel by viewModels()
 
     private lateinit var historyList: ListView
@@ -157,6 +158,10 @@ class PushPairingActivity : LockedActivity() {
                         org.kysecurity.mail.security.AppLockOffer.showIfDue(this@PushPairingActivity)
                         org.kysecurity.mail.contacts.KeptContactsPrompt.showIfNeeded(this@PushPairingActivity)
                     }
+                }
+                launch {
+                    // A pause that starts or ends while this screen is open hides or shows its mail.
+                    PushRuntime.graph(this@PushPairingActivity).access.state.collect { render(viewModel.uiState.value) }
                 }
                 launch {
                     viewModel.wiped.collect { message ->
@@ -285,7 +290,13 @@ class PushPairingActivity : LockedActivity() {
         approvalServerText.text = getString(R.string.push_pairing_approval_server, approval.serverHost)
     }
 
-    private fun render(state: PushHomeUiState) {
+    private fun render(current: PushHomeUiState) {
+        // This screen stays open while access is paused; the mail it lists does not.
+        val state = if (PushRuntime.graph(this).access.isPaused) {
+            current.copy(latestPayload = null, history = emptyList())
+        } else {
+            current
+        }
         renderApproval(state.pendingApproval)
         val baseStatus = getString(
             if (state.pairing == null) R.string.push_pairing_status_not_paired else R.string.push_pairing_status_paired,
