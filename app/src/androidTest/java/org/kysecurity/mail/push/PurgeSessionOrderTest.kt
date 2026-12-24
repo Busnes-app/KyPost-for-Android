@@ -29,7 +29,7 @@ class PurgeSessionOrderTest {
         val currentAtStep = mutableMapOf<String, Boolean>()
         repo.purgeStepObserverForTest = { step -> currentAtStep[step] = ProcessState.isCurrent(token) }
         try {
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         } finally {
             repo.purgeStepObserverForTest = null
             ComposeDraftCache.take() // resetAll seals it; later classes need it open.
@@ -52,7 +52,7 @@ class PurgeSessionOrderTest {
             }
         }
         try {
-            repo.clearPairing()
+            repo.clearPairing(routesDealtWith = true)
         } finally {
             repo.purgeStepObserverForTest = null
             ComposeDraftCache.take()

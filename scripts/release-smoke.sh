@@ -6,11 +6,12 @@
 # against a minified build: it shares the app's copies of androidx and Kotlin, R8 has already
 # removed the members the test runner needs, and the runner crashes before the first test.
 set -u
+. "$(dirname "$0")/ci-adb.sh"
 
 apk=$1
 pkg=$2
 
-adb install -r "$apk" || exit 1
+ADB_LIMIT=120 adb install -r "$apk" || exit 1
 # The pairing screen asks for this on first start, and the system dialog would cover it.
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
 adb logcat -c
@@ -67,6 +68,12 @@ expect() {
   i=0
   while [ "$i" -lt 20 ]; do
     adb shell rm -f /sdcard/smoke.xml
+    if [ $? -ge 124 ]; then
+      echo "FAILED: the emulator stopped answering"
+      # The runner action's own `adb emu kill` would wait for the frozen emulator too.
+      pkill -9 -f qemu-system
+      exit 1
+    fi
     if adb shell uiautomator dump /sdcard/smoke.xml >/tmp/smoke-dump.txt 2>&1; then
       adb shell cat /sdcard/smoke.xml >/tmp/smoke.xml
       if grep -q "$1" /tmp/smoke.xml; then

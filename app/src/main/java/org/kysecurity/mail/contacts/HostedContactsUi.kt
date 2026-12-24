@@ -19,6 +19,8 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
     private var running: Job? = null
     private val freshness = BookFreshness()
 
+    private val refused = RefusedSignIn()
+
     fun stop() { running?.cancel() }
 
     fun refresh(automatic: Boolean) {
@@ -36,6 +38,10 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 if (!automatic) HostedSignIn.begin(activity)
                 return@launch
             }
+            if (!automatic && refused.covers(record.wrapped)) {
+                HostedSignIn.begin(activity)
+                return@launch
+            }
             activity.showBookSignIn(false)
             if (automatic && freshness.isFresh(record.device, android.os.SystemClock.elapsedRealtime()) &&
                 db.pendingContactChangeDao().getAllPending().isEmpty()) return@launch
@@ -51,6 +57,7 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                     val complete = HostedBookSync(db, repo, graph.repository::pairingForAuthenticatedCall,
                         graph.repository::contactsOwner, remote.origin, remote::book, ::active).run(record, key, ::resolve)
                     if (complete) {
+                        refused.clear()
                         freshness.synced(record.device, android.os.SystemClock.elapsedRealtime())
                         if (!automatic) message(R.string.contacts_sync_success)
                     }
@@ -67,11 +74,16 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 message(R.string.contacts_book_sign_in_needed)
             } catch (e: BookResponse) {
                 // No refusal costs the pairing, the key or a contact here: AccountAccess has judged
-                // this answer already, and covers this screen if access is paused. The route's own
-                // 401 is only `device_credentials_required`; it never speaks of the wrapped key.
+                // this answer already, and covers this screen if access is paused. Any other 401 only
+                // asks for a new sign-in; it never speaks of the wrapped key.
                 when {
                     e.status == 409 && e.reason == "web_migration_required" -> message(R.string.book_migrate)
                     graph.access.isPaused -> Unit
+                    e.status == 401 -> {
+                        refused.note(record.wrapped)
+                        activity.showBookSignIn(true)
+                        message(R.string.contacts_book_sign_in_needed)
+                    }
                     else -> message(R.string.book_failed)
                 }
             } catch (_: Exception) {
@@ -104,6 +116,20 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
         dialog.show()
         answer.invokeOnCancellation { activity.runOnUiThread { dialog.dismiss() } }
     }
+}
+
+/**
+ * The sign-in the server refused without saying that the phone was removed; its data and key stay.
+ * Known by its wrapped key: the device ID can be the same after a new sign-in, the wrapped key never is.
+ */
+internal class RefusedSignIn {
+    private var wrapped: ByteArray? = null
+
+    fun note(wrapped: ByteArray) { this.wrapped = wrapped }
+
+    fun covers(wrapped: ByteArray) = this.wrapped?.contentEquals(wrapped) == true
+
+    fun clear() { wrapped = null }
 }
 
 // Avoid another unlock prompt on short foreground transitions after a successful sync.

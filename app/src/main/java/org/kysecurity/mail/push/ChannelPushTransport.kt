@@ -25,9 +25,8 @@ interface ChannelPushTransport {
     /** Severs this transport's own delivery state, after the transport-neutral teardown has run.
      *  Called on unpair and on wipe, through [ChannelTeardown].
      *
-     *  Returns whether nothing sent to the old registration can arrive any more, and only that: while
-     *  it is false and the server was not told either, no account is paired
-     *  ([PushRepository.cutOwedTransports]). */
+     *  Returns whether nothing sent to the old registration can arrive any more, and only that: while it is
+     *  false, nothing that comes this way is used ([pushVerdict]). */
     suspend fun tearDown(context: Context): Boolean
 
     /** Whether a failed or abandoned UnifiedPush registration can revert to this transport.
@@ -46,6 +45,9 @@ interface ChannelPushTransport {
  *  (Firebase on play), and UnifiedPush. */
 internal const val CHANNEL_TRANSPORT = "channel"
 internal const val UNIFIED_PUSH_TRANSPORT = "unifiedpush"
+
+/** In a push's data: the device ID this phone got with the pairing it is for. See [pushVerdict]. */
+internal const val DEVICE_FIELD = "deviceId"
 
 /** [ChannelPush.tearDown], bounded: false when it failed or took longer. Once it is through, nothing is
  *  owed for this route any more. */

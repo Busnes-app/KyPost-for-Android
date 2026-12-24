@@ -144,7 +144,7 @@ class UnpairEveryStepTest {
     private suspend fun clean(): PushRepository {
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
         store = SecurePairingStore(context)
-        return PushRepository(context, store).also { assertEquals(emptyList<String>(), it.clearPairing()) }
+        return PushRepository(context, store).also { assertEquals(emptyList<String>(), it.clearPairing(routesDealtWith = true)) }
     }
 
     /** The account as an install from before the contacts' owner was recorded has it. */
@@ -180,19 +180,20 @@ class UnpairEveryStepTest {
         val resumed = mutableListOf<String>()
         start.purgeStepObserverForTest = { resumed += it }
         start.finishLeaving()
-        assertEquals("old pushes still arrive", unfinished, "transport" in resumed)
+        assertEquals("the first screen waits for Firebase", false, "transport" in resumed)
 
         val next = restarted()
         assertEquals("still unfinished", false, next.eraseUnfinished())
         // The server was never told: only a transport that is cut keeps the old account out.
-        assertEquals("the old account can deliver and nobody knows", !online, SecurityWipe.transportsOwed(context).isNotEmpty())
-        assertEquals(online, next.cutOwedTransports())
+        assertEquals("the old account can deliver and nobody knows", unfinished || !online, SecurityWipe.transportsOwed(context).isNotEmpty())
+        next.cutOwedTransports()
+        assertEquals(online, SecurityWipe.transportsOwed(context).isEmpty())
         if (!online) {
             online = true
-            assertTrue(next.cutOwedTransports())
+            next.cutOwedTransports()
             online = false
-            assertEquals("still owed", emptySet<String>(), SecurityWipe.transportsOwed(context))
         }
+        assertEquals("still owed", emptySet<String>(), SecurityWipe.transportsOwed(context))
         assertEquals("a pin is missed", TlsPinState.NeverPaired, next.tlsPinState())
         assertEquals(null, next.reconnectExpectation())
         next.savePairing(pairing("other"))

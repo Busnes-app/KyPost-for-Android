@@ -33,14 +33,11 @@ internal fun enrollmentReportFor(
 internal fun probeEnrollment(vault: EnrollmentVault): EnrollmentStatus {
     return try {
         // Inside the try: stored() forces the lazy prefs, and this function must report, never throw.
-        val stored = vault.stored()
-        vault.secretKey()
-        when {
-            stored == null -> EnrollmentStatus.NO_BLOB
-            vault.openCipher(stored.iv) == null -> EnrollmentStatus.KEY_INVALIDATED
-            stored.kind == VaultRecordKind.KEYRING -> EnrollmentStatus.ENROLLED_KEYRING
-            else -> EnrollmentStatus.ENROLLED
-        }
+        // No record is an answer of its own, before the key: a removal deletes both, and must be reported.
+        // A record that is there but can't be read throws, and so does a Keystore that doesn't answer.
+        val stored = vault.stored() ?: return EnrollmentStatus.NO_BLOB
+        vault.openCipherOrThrow(stored.iv)
+        if (stored.kind == VaultRecordKind.KEYRING) EnrollmentStatus.ENROLLED_KEYRING else EnrollmentStatus.ENROLLED
     } catch (e: KeyPermanentlyInvalidatedException) {
         EnrollmentStatus.KEY_INVALIDATED
     } catch (e: Exception) {
