@@ -127,11 +127,12 @@ abstract class LockedActivity : AppCompatActivity() {
 
         if (verdict != null && startupWipeHandled.compareAndSet(false, true)) {
             redirectedToUnlock = true
+            // Not only wrong PINs: a deletion of a removed account that did not finish ends here too.
             val message = when (verdict) {
-                is WipeResult.Complete -> org.kysecurity.mail.R.string.security_wiped_notice
+                is WipeResult.Complete -> org.kysecurity.mail.R.string.security_start_wiped_notice
                 is WipeResult.Incomplete -> {
                     android.util.Log.e("LockedActivity", "Startup wipe incomplete: ${verdict.failedSteps}")
-                    if (verdict.willRetry) org.kysecurity.mail.R.string.security_wipe_incomplete_notice
+                    if (verdict.willRetry) org.kysecurity.mail.R.string.security_start_wipe_incomplete_notice
                     else org.kysecurity.mail.R.string.security_wipe_incomplete_final_notice
                 }
             }

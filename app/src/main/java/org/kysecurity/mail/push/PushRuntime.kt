@@ -23,7 +23,7 @@ class PushGraph(context: Context) {
     )
 
     // Shares one pinned-or-fallback factory; unpinned only before the first pairing. See [TlsPinState].
-    private val pinnedOrFallbackCallFactory: Call.Factory = PinnedOrFallbackCallFactory(
+    private val pinnedOrFallbackCallFactory: Call.Factory = PushRuntime.callFactoryForTest ?: PinnedOrFallbackCallFactory(
         pinnedProvider = PinnedCallFactoryProvider(tlsPinProvider = { repository.currentTlsPin() }, rollover = tlsPinRollover),
         pinStateProvider = { repository.tlsPinState() },
     )
@@ -35,6 +35,7 @@ class PushGraph(context: Context) {
         notifier = { incoming, session -> PushReceiver.show(appContext, incoming, session) },
         ensurePeriodic = { PullScheduler.ensurePeriodic(appContext) },
         refreshCapabilities = { org.kysecurity.mail.pgp.EnrollmentStateWorker.enqueue(appContext) },
+        eraseIfRevoked = { pairing, session -> revokedAccount.eraseIfRevoked(pairing, session) },
     )
     val syncCoordinator = PushSyncCoordinator(
         repository = repository,
@@ -80,6 +81,18 @@ class PushGraph(context: Context) {
         ),
     )
 
+    val revokedAccount = RevokedAccount(
+        callFactory = pinnedOrFallbackCallFactory,
+        currentPairing = { repository.pairingForAuthenticatedCall() },
+        held = { syncCoordinator.withRegistrationsHeld(it) },
+        closeScreens = { org.kysecurity.mail.AccountScreens.closeAll(appContext) },
+        unpair = { begun -> repository.unpairDevice(deregisterClient, serverRemovedIt = true, begun = begun) },
+        wipe = {
+            org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext) is org.kysecurity.mail.security.WipeResult.Complete
+        },
+        tellPerson = { allDeleted -> PushNotificationDispatcher.showAccountRemoved(appContext, allDeleted) },
+    )
+
     internal companion object {
         /** Internal, not private: [org.kysecurity.mail.security.SecurityWipe] reuses this ceiling. */
         const val DEREGISTER_CALL_TIMEOUT_MS = 3_000L
@@ -88,6 +101,11 @@ class PushGraph(context: Context) {
 
 object PushRuntime {
     private val holder = SingletonGraph(::PushGraph)
+
+    /** Answers for the server in a graph that is built while this is set. */
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    internal var callFactoryForTest: Call.Factory? = null
 
     fun graph(context: Context): PushGraph = holder.get(context)
 
