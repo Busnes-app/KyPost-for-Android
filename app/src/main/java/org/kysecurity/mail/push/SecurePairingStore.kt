@@ -51,7 +51,7 @@ private const val KEY_ACCESS_CONFIRMED_ELAPSED = "access_confirmed_elapsed"
 private const val KEY_ACCESS_CONFIRMED_BOOT = "access_confirmed_boot"
 private const val KEY_ACCESS_PAUSE = "access_pause"
 
-/** True when [ACCESS_OPEN_FILE] was there as this was written. Absent before the first save with it. */
+/** From now on a missing [ACCESS_OPEN_FILE] means a pause. Only an account of an older version is without this. */
 private const val KEY_ACCESS_HAS_FILE = "access_has_file"
 
 /** Goes when a pause can't be saved: a full phone can still delete. */
@@ -152,7 +152,7 @@ private val SECRET_KEYS = listOf(
 /** Everything [SecurePairingStore.savePairing] writes or removes. */
 private val PAIRING_KEYS = SECRET_KEYS + listOf(
     KEY_SUBSCRIBER_ID, KEY_SERVER_URL, KEY_REGISTRATION_URL, KEY_PAIRING_TOKEN, KEY_DEVICE_ID, KEY_PAIRED_AT,
-    KEY_RECONNECT_SUB, KEY_RECONNECT_SRV,
+    KEY_RECONNECT_SUB, KEY_RECONNECT_SRV, KEY_ACCESS_HAS_FILE,
 )
 
 /** Everything [SecurePairingStore.clearPairing] writes or removes. */
@@ -160,7 +160,6 @@ private val CLEARED_KEYS = PAIRING_KEYS + listOf(
     KEY_TLS_PIN, KEY_TLS_PINS, KEY_TLS_PIN_HOST, KEY_RELAY_IDENTITY_KEY, KEY_TLS_PIN_STATEMENT_AT,
     KEY_TLS_PINS_ARE_LEAVES, KEY_LEAVING_KEEPS_CONTACTS,
     KEY_ACCESS_CONFIRMED_WALL, KEY_ACCESS_CONFIRMED_ELAPSED, KEY_ACCESS_CONFIRMED_BOOT, KEY_ACCESS_PAUSE,
-    KEY_ACCESS_HAS_FILE,
 )
 
 /** Holds pairing proof material in a Keystore-backed EncryptedSharedPreferences file.
@@ -206,6 +205,11 @@ class SecurePairingStore(context: Context) {
     init {
         _pairing.value = readPairing(credentialKeys = null)
         cachedTlsPin = readTlsPin()
+        // An older version kept neither mark. Without them a pause that can't be saved would leave no trace,
+        // so the account opens only once both are on disk. One write, at the first start after the update.
+        val accessIsTracked = prefs.contains(KEY_ACCESS_HAS_FILE) ||
+            (!hasStoredPairing() && reconnectExpectation() == null) ||
+            prefs.edit().trackAccess().commit()
         _access.value = AccessState(
             confirmed = if (prefs.contains(KEY_ACCESS_CONFIRMED_WALL)) {
                 PhoneTime(
@@ -217,8 +221,8 @@ class SecurePairingStore(context: Context) {
                 null
             },
             pause = PauseReason.entries.firstOrNull { it.name == prefs.getString(KEY_ACCESS_PAUSE, null) }
-                // A pause was reported and could not be saved. Which one is not known, so the server is asked first.
-                ?: PauseReason.OUTAGE.takeIf { prefs.getBoolean(KEY_ACCESS_HAS_FILE, false) && !accessOpen.exists() },
+                // A pause was reported and could not be saved, or one could not be. The server is asked first.
+                ?: PauseReason.OUTAGE.takeIf { !accessIsTracked || (prefs.contains(KEY_ACCESS_HAS_FILE) && !accessOpen.exists()) },
         )
         _everPaired.value = pairingHistory.getBoolean(KEY_EVER_PAIRED, false)
         // Installs paired before this marker existed: whatever pairing evidence is left counts.
@@ -246,8 +250,7 @@ class SecurePairingStore(context: Context) {
         }
         access.pause?.let { editor.putString(KEY_ACCESS_PAUSE, it.name) }
         // Without the file the next start is paused, so only a state that is open brings it back.
-        if (access.pause == null && !accessOpen.exists()) runCatching { accessOpen.createNewFile() }
-        editor.putBoolean(KEY_ACCESS_HAS_FILE, accessOpen.exists())
+        if (access.pause == null) editor.trackAccess() else editor.putBoolean(KEY_ACCESS_HAS_FILE, true)
         // What the clocks say can be worked out again, and a screen asks for it while opening. What
         // the server said cannot.
         if (access.pause == null || access.pause == PauseReason.OUTAGE) {
@@ -257,6 +260,12 @@ class SecurePairingStore(context: Context) {
             android.util.Log.e("SecurePairingStore", "Could not save the pause; the next recheck tries again")
         }
         _access.value = access
+    }
+
+    /** If the file can't be created, the next start is paused. */
+    private fun SharedPreferences.Editor.trackAccess(): SharedPreferences.Editor {
+        if (!accessOpen.exists()) runCatching { accessOpen.createNewFile() }
+        return putBoolean(KEY_ACCESS_HAS_FILE, true)
     }
 
     private fun SharedPreferences.Editor.removeAccess(): SharedPreferences.Editor =
@@ -307,6 +316,7 @@ class SecurePairingStore(context: Context) {
                 // names the account, and a marker that outlives it can only name a stale one.
                 .remove(KEY_RECONNECT_SUB)
                 .remove(KEY_RECONNECT_SRV)
+            if (!prefs.contains(KEY_ACCESS_HAS_FILE)) editor.trackAccess()
             if (pairing.deviceId.isNullOrBlank()) editor.remove(KEY_DEVICE_ID) else editor.putString(KEY_DEVICE_ID, pairing.deviceId)
 
             when (secret) {
