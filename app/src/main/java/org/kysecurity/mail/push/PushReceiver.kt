@@ -28,10 +28,12 @@ internal object PushReceiver {
                 return
             }
         }
-        // Any delivery proves the transport is alive, which is what the pull heartbeat waits on.
+        val incoming = IncomingPushRouter.route(values) ?: run {
+            android.util.Log.w(TAG, "Dropping push: nothing in it to show")
+            return
+        }
+        // Only what could be read proves that this way works: it holds back the pull that would bring the rest.
         scope.launch { graph.repository.markPushReceived(System.currentTimeMillis(), generation) }
-
-        val incoming = IncomingPushRouter.route(values) ?: return
         if (incoming is IncomingPush.Mail) scope.launch { graph.repository.appendPayload(incoming.payload, generation) }
         show(context, incoming, generation)
     }

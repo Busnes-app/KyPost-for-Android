@@ -90,11 +90,10 @@ class OldAccountPushTest {
         Thread.sleep(500)
     }
 
-    private fun anOldPushArrives() {
+    private fun anOldPushArrives(json: String = """{"messageId":"m1","senderName":"Old Sender","emailSubject":"Old subject"}""") {
         val service = KyPostUnifiedPushService()
         ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
             .apply { isAccessible = true }.invoke(service, context)
-        val json = """{"messageId":"m1","senderName":"Old Sender","emailSubject":"Old subject"}"""
         service.onMessage(PushMessage(json.toByteArray(), true), "default")
         Thread.sleep(500) // the notification service and the history are both asynchronous
     }
@@ -161,6 +160,26 @@ class OldAccountPushTest {
     fun aPushForThePairedAccountIsShown() {
         anOldPushArrives()
         assertTrue("the push doesn't get here, so the other tests prove nothing", shown())
+    }
+
+    /** By UnifiedPush, as KyPost-Server wraps them. What can't be used doesn't count as an arrival: that would
+     *  hold back the pull, which could bring it. */
+    @Test
+    fun aMessageFromTheServerIsShownAndCounts(): Unit = runBlocking {
+        for (useless in listOf("no JSON", """{"body":"b","data":{"url":"/config"},"title":"t"}""")) {
+            anOldPushArrives(useless)
+            assertFalse(useless, shown())
+            assertNull(useless, repo.state.first().lastPushReceivedAtEpochMs)
+        }
+        anOldPushArrives("""{"body":"b","data":{"challengeId":"c-1","issuedAt":"${System.currentTimeMillis()}","matchDigits":"42","type":"mfa_challenge"},"title":"Approve sign-in"}""")
+        assertTrue(PushRuntime.graph(context).mfaChallengeTracker.isPending("c-1"))
+        assertTrue("the sign-in request", shown())
+        PushRuntime.graph(context).mfaChallengeTracker.clear("c-1")
+        context.getSystemService(NotificationManager::class.java).cancelAll()
+
+        anOldPushArrives("""{"body":"Hello","data":{"messageId":"m1","senderName":"Bob","emailSubject":"Hello","url":"/read"},"title":"Bob"}""")
+        assertEquals("Hello", repo.state.first().history.single().emailSubject)
+        assertTrue(repo.state.first().lastPushReceivedAtEpochMs != null)
     }
 
     @Test
