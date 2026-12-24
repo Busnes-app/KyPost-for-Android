@@ -44,6 +44,9 @@ Owns Android instrumentation tests executed on emulator/device.
   Both halves type the PIN only through `scripts/keyguard-pin-device.sh`, which `unlock` pushes
   to `/data/local/tmp`. Its lock directory lets one caller in at a time; two interleaved PIN
   entries corrupt each other. Don't add a second PIN-typing path.
+  Before the PIN is set, `scripts/emulator-ready.sh settle` waits until the emulator's first start is
+  over. Its `windows` closes "isn't responding" windows of other apps, never one of ours. It and its
+  test are the same files in every Android repository: change them in all.
 - CI runs `ComposeDraftEditTest` alone before the suite and stops the leg if it fails; it holds
   the regression for the editor's late "empty" report (queue run 47108953212).
 - `scripts/ci-repeat.sh` runs a device step of `ci.yml` once more when the emulator was at fault: the
