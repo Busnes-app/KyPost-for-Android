@@ -1392,6 +1392,8 @@ class ComposeActivity : LockedActivity() {
         is ClientSendOutcome.UnsealFailed -> getString(R.string.compose_pgp_unseal_failed, outcome.message)
         is ClientSendOutcome.NotClientProtected -> getString(R.string.compose_pgp_not_client_protected)
         is ClientSendOutcome.NoAccountAddress -> getString(R.string.compose_pgp_no_account_address)
+        is ClientSendOutcome.AccountKeyUnconfirmed -> getString(R.string.compose_pgp_key_unconfirmed)
+        is ClientSendOutcome.KeyNotTheAccounts -> getString(R.string.compose_pgp_key_not_the_accounts)
         is ClientSendOutcome.TooManyRecipients -> outcome.message
         is ClientSendOutcome.ResolveFailed -> getString(R.string.compose_pgp_resolve_failed, outcome.message)
         is ClientSendOutcome.RecipientKeyRevoked ->
@@ -1443,7 +1445,20 @@ class ComposeActivity : LockedActivity() {
             localKeys = RoomLocalSignerKeys(applicationContext),
             transport = transport,
             accountAddress = address,
+            accountFingerprint = pgpController::accountFingerprint,
         )
+    }
+
+    private suspend fun draftSaver() = ClientEncryptedDraftSaver(
+        opener = handoffOpener,
+        accountAddress = composeFrom.ifBlank { pgpController.accountAddress() },
+        accountFingerprint = pgpController::accountFingerprint,
+    ) { encrypted ->
+        // The composition's own session, as for a send: after a change of account nothing is saved.
+        val app = application as KyPostApp
+        ComposeSend.callOnce(app.appScope, openedSession) { onCall ->
+            MailRuntime.graph(app).repository.saveClientEncryptedDraft(encrypted, onCall)
+        }
     }
 
     /** Shared by the first attempt and the confirmed re-send, so the re-send cannot drift. */
@@ -1468,9 +1483,7 @@ class ComposeActivity : LockedActivity() {
         if (sendJob?.isActive == true) return
         sendMenuItem?.isEnabled = false
         sendJob = lifecycleScope.launch {
-            val saver = ClientEncryptedDraftSaver(handoffOpener, composeFrom.ifBlank { pgpController.accountAddress() }) {
-                MailRuntime.graph(this@ComposeActivity).repository.saveClientEncryptedDraft(it)
-            }
+            val saver = draftSaver()
             val result = saver.encrypt(draft, OffsetDateTime.now(ZoneOffset.UTC))
             if (isFinishing || isDestroyed) return@launch
             when (result) {
@@ -1491,6 +1504,8 @@ class ComposeActivity : LockedActivity() {
         DraftSaveOutcome.NoAccountAddress -> getString(R.string.compose_pgp_no_account_address)
         DraftSaveOutcome.NoRecipient -> getString(R.string.compose_handoff_needs_recipient)
         DraftSaveOutcome.UnsealFailed -> getString(R.string.compose_pgp_unseal_failed, "")
+        DraftSaveOutcome.AccountKeyUnconfirmed -> getString(R.string.compose_pgp_key_unconfirmed)
+        DraftSaveOutcome.KeyNotTheAccounts -> getString(R.string.compose_pgp_key_not_the_accounts)
         is DraftSaveOutcome.SaveFailed -> outcome.outcome.userFacingMessage()
         else -> getString(R.string.compose_pgp_encrypt_failed, "")
     }
@@ -1540,9 +1555,7 @@ class ComposeActivity : LockedActivity() {
                 return@exportHtml
             }
             sendJob = lifecycleScope.launch {
-                val saver = ClientEncryptedDraftSaver(handoffOpener, composeFrom.ifBlank { pgpController.accountAddress() }) {
-                    MailRuntime.graph(app).repository.saveClientEncryptedDraft(it)
-                }
+                val saver = draftSaver()
                 // The unlock prompt is bound to this screen; the relay call outlives it, as a send does.
                 when (val result = saver.encrypt(draft, OffsetDateTime.now(ZoneOffset.UTC))) {
                     is DraftEncryption.Ok -> awaitSend(
@@ -1870,9 +1883,7 @@ class ComposeActivity : LockedActivity() {
                     completeDraftHandoff(DraftSaveOutcome.NotEnrolled) { false }
                     return@launch
                 }
-                val saver = ClientEncryptedDraftSaver(handoffOpener, composeFrom.ifBlank { pgpController.accountAddress() }) {
-                    MailRuntime.graph(this@ComposeActivity).repository.saveClientEncryptedDraft(it)
-                }
+                val saver = draftSaver()
                 val result = saver.save(MailDraft(to, cc, bcc, subject, html, "html", parts))
                 if (isFinishing || isDestroyed) return@launch
                 completeDraftHandoff(result) { openWebmail(this@ComposeActivity, serverUrl, url) }
@@ -1900,6 +1911,7 @@ class ComposeActivity : LockedActivity() {
             val message = when (outcome) {
                 DraftSaveOutcome.NoRecipient -> getString(R.string.compose_handoff_needs_recipient)
                 is DraftSaveOutcome.SaveFailed -> outcome.outcome.userFacingMessage().orEmpty()
+                DraftSaveOutcome.AccountKeyUnconfirmed, DraftSaveOutcome.KeyNotTheAccounts -> draftRefusalMessage(outcome)
                 else -> getString(R.string.compose_handoff_save_failed)
             }
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()

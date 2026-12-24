@@ -3,11 +3,16 @@ package org.kysecurity.mail
 import org.kysecurity.mail.pgp.HostedCheck
 import org.kysecurity.mail.pgp.PgpBootstrapClient
 import org.kysecurity.mail.pgp.PgpComposeState
+import org.kysecurity.mail.pgp.PgpFingerprint
 import org.kysecurity.mail.pgp.RecipientKeyClient
+import org.kysecurity.mail.pgp.TestPgpPrivateKey
+import org.kysecurity.mail.pgp.TestPgpSecondKey
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.testing.FakeCallFactory
 import org.kysecurity.mail.testing.response
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -159,6 +164,36 @@ class ComposePgpControllerTest {
         controller.composeState()
 
         assertEquals(2, calls)
+    }
+
+    /** Asked fresh each time and computed from the key, never the cached or claimed value. */
+    @Test
+    fun accountFingerprint_isTheServersKeyRightNow() = runBlocking {
+        var status = 200
+        var key = TestPgpPrivateKey.ARMORED_PUBLIC
+        val callFactory = FakeCallFactory { request ->
+            val body = buildJsonObject {
+                put("hasIdentity", true)
+                put("protection", "client")
+                put("publicKey", key)
+                put("fingerprint", "claimed")
+            }
+            response(request, body.toString(), status)
+        }
+        val controller = ComposePgpController(
+            pairingProvider = { testPairing() },
+            bootstrapClient = PgpBootstrapClient(callFactory = callFactory),
+            recipientKeyClient = RecipientKeyClient(callFactory = callFactory),
+        )
+
+        controller.composeState()
+        assertEquals(PgpFingerprint.compute(TestPgpPrivateKey.ARMORED_PUBLIC), controller.accountFingerprint())
+        key = TestPgpSecondKey.ARMORED_PUBLIC
+        assertEquals(PgpFingerprint.compute(TestPgpSecondKey.ARMORED_PUBLIC), controller.accountFingerprint())
+        key = ""
+        assertNull(controller.accountFingerprint())
+        status = 503
+        assertNull(controller.accountFingerprint())
     }
 
     @Test

@@ -41,8 +41,12 @@ internal class DeviceEnrollmentViewModel(application: Application) : AndroidView
             override fun rememberAcknowledgement(ack: EnrollmentReport.Keyring): Boolean =
                 activitySealer?.rememberAcknowledgement(ack) ?: false
 
-            override suspend fun seal(plaintext: ByteArray, kind: VaultRecordKind, ack: EnrollmentReport.Keyring?): SealOutcome =
-                activitySealer?.seal(plaintext, kind, ack) ?: SealOutcome.Cancelled
+            override suspend fun seal(
+                plaintext: ByteArray,
+                kind: VaultRecordKind,
+                turn: EnrollmentTurn,
+                ack: EnrollmentReport.Keyring?,
+            ): SealOutcome = activitySealer?.seal(plaintext, kind, turn, ack) ?: SealOutcome.Cancelled
         },
         previousVault = object : VaultOpener {
             override suspend fun open(): OpenOutcome =

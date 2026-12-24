@@ -55,7 +55,7 @@ class EnrollmentKeyringCrashDurabilityTest {
         vault.destroy()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, testKey) }
         assertNotNull(parsePgpKeyring(ringBytes, active))
-        assertEquals(SealOutcome.Sealed, commitSeal(vault, cipher, ringBytes, VaultRecordKind.KEYRING))
+        assertEquals(SealOutcome.Sealed, commitSeal(vault, cipher, ringBytes, VaultRecordKind.KEYRING, EnrollmentTurn()))
         assertEquals(VaultRecordKind.KEYRING, vault.stored()!!.kind)
     }
 
@@ -71,7 +71,7 @@ class EnrollmentKeyringCrashDurabilityTest {
             .doFinal(record.ciphertext)
         assertArrayEquals(ringBytes, plaintext)
 
-        assertTrue(installOpenedMaterial(record.kind, plaintext))
+        assertEquals(OpenOutcome.Opened, installOpenedMaterial(record.kind, plaintext, EnrollmentSession.epoch))
         val expected = fixture["plaintext"]!!.jsonPrimitive.content
         for (field in listOf("ciphertext", "hiddenCiphertext")) {
             val armored = fixture[field]!!.jsonPrimitive.content

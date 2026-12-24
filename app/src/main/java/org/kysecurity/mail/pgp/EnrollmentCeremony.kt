@@ -30,12 +30,17 @@ internal class EnrollmentCeremony(
     private val onState: (EnrollmentUiState) -> Unit,
 ) {
 
+    /** Taken before anything is asked about the account. */
+    private val turn = EnrollmentTurn()
+
     private var deviceId: String? = null
     private var fingerprint: String? = null
 
     /** Set once a keypair exists, so [teardown] knows whether there is anything to destroy and
      *  cannot report a deletion it never performed. */
     private var keyPairLive = false
+
+    private var unanswered = false
 
     private fun emit(state: EnrollmentUiState) = onState(state)
 
@@ -53,6 +58,9 @@ internal class EnrollmentCeremony(
     }
 
     private suspend fun runInner() {
+        unanswered = false
+        // Opened while the account was being removed.
+        if (!turn.isCurrent()) return failAndDestroy(FailureReason.ACCOUNT_LEFT)
         emit(EnrollmentUiState.CheckingIdentity)
 
         // Local declarations first, and in this order. Hostile Location Protection means the user
@@ -103,6 +111,11 @@ internal class EnrollmentCeremony(
     private suspend fun publishAndPoll() {
         emit(EnrollmentUiState.PublishingKey)
 
+        // Answered before anything can be delivered: see RemovalReports.
+        val begun = transport.beginSetup()
+        if (begun is EnrollmentCallResult.Failed) return failAndDestroy(FailureReason.NO_ANSWER)
+        if (begun !is EnrollmentCallResult.Ok) return failAndDestroy(refusal(begun))
+
         // Mints a FRESH keypair, destroying any previous one. A key that outlives a ceremony is a
         // standing unauthenticated path to every envelope the relay has retained.
         keyPairLive = true
@@ -117,28 +130,27 @@ internal class EnrollmentCeremony(
             return
         }
 
-        when (transport.publishKey(encoded)) {
-            is EnrollmentCallResult.Ok -> Unit
-            is EnrollmentCallResult.Unauthorized -> return failAndDestroy(FailureReason.UNAUTHORIZED)
-            is EnrollmentCallResult.RateLimited -> return failAndDestroy(FailureReason.RATE_LIMITED)
-            // NotFound (the device row is gone), Failed, and an Envelope this route cannot send.
-            // None is retryable, and all leave a minted key that must not survive.
-            is EnrollmentCallResult.NotFound,
-            is EnrollmentCallResult.Failed,
-            is EnrollmentCallResult.Envelope,
-            is EnrollmentCallResult.Conflict,
-            -> return failAndDestroy(FailureReason.PUBLISH_REJECTED)
-        }
+        val published = transport.publishKey(encoded)
+        if (published !is EnrollmentCallResult.Ok) return failAndDestroy(refusal(published))
 
         poll()
     }
 
-    /** Reopens a five-minute window against the **same** keypair: rotating would kill the code. */
+    private fun refusal(result: EnrollmentCallResult): FailureReason = when (result) {
+        is EnrollmentCallResult.Unauthorized -> FailureReason.UNAUTHORIZED
+        is EnrollmentCallResult.RateLimited -> FailureReason.RATE_LIMITED
+        // NotFound (the device row is gone), Failed, and an Envelope neither route can send.
+        // None is retryable, and all leave a minted key that must not survive.
+        else -> FailureReason.PUBLISH_REJECTED
+    }
+
+    /** Reopens a five-minute window against the **same** keypair: rotating would kill the code. Without
+     *  one, nothing has begun yet ([FailureReason.NO_ANSWER]) and everything is asked again. */
     suspend fun checkAgain() {
-        if (!keyPairLive) return
+        if (!keyPairLive && !unanswered) return
         isIdle = false
         try {
-            poll()
+            if (keyPairLive) poll() else runInner()
         } finally {
             isIdle = true
         }
@@ -192,7 +204,14 @@ internal class EnrollmentCeremony(
 
     private fun failAndDestroy(reason: FailureReason) {
         teardown()
-        emit(EnrollmentUiState.Failed(reason))
+        unanswered = reason == FailureReason.NO_ANSWER
+        // Whatever failed, it is no longer about this account.
+        emit(EnrollmentUiState.Failed(if (turn.isCurrent()) reason else FailureReason.ACCOUNT_LEFT))
+    }
+
+    /** The envelope is still there, so "Check again" can finish it, unless the account was left. */
+    private fun cancelled() {
+        if (turn.isCurrent()) emit(EnrollmentUiState.ReadyToFinish) else failAndDestroy(FailureReason.ACCOUNT_LEFT)
     }
 
     private suspend fun openAndSeal(envelopeJson: String, delivery: DeliveryMetadata?) {
@@ -247,7 +266,7 @@ internal class EnrollmentCeremony(
         val plaintext = try {
             keys.openEnvelope(fields, info)
         } catch (_: EnrollmentAuthenticationCancelled) {
-            emit(EnrollmentUiState.ReadyToFinish)
+            cancelled()
             return
         }
         if (plaintext == null) {
@@ -298,7 +317,7 @@ internal class EnrollmentCeremony(
             OpenOutcome.Opened -> true
             OpenOutcome.NotEnrolled -> false
             OpenOutcome.Cancelled -> {
-                emit(EnrollmentUiState.ReadyToFinish)
+                cancelled()
                 return
             }
             is OpenOutcome.Failed -> {
@@ -311,6 +330,8 @@ internal class EnrollmentCeremony(
             }
         }
 
+        // From here on, so a lock during the prompt below stores nothing.
+        val lastStep = turn.lastStep()
         var toSeal: ByteArray? = null
         try {
             toSeal = if (previousExpected) {
@@ -324,7 +345,7 @@ internal class EnrollmentCeremony(
             }
 
             // NonCancellable around this call only: a cancel here would zero plaintext mid-read on the sealer.
-            when (withContext(NonCancellable) { sealer.seal(toSeal, VaultRecordKind.LEGACY_ARMOR) }) {
+            when (withContext(NonCancellable) { sealer.seal(toSeal, VaultRecordKind.LEGACY_ARMOR, lastStep) }) {
                 is SealOutcome.Sealed -> {
                     // Sealed and durable by now; zero before cache deletion or report's network round trip.
                     plaintext.fill(0)
@@ -337,7 +358,7 @@ internal class EnrollmentCeremony(
                 is SealOutcome.Failed -> failAndDestroy(FailureReason.SEAL_FAILED)
                 is SealOutcome.Cancelled ->
                     // NOT back to the code: it would go stale with no window to refresh it. The envelope waits 7 days.
-                    emit(EnrollmentUiState.ReadyToFinish)
+                    cancelled()
             }
         } finally {
             plaintext.fill(0)
@@ -371,6 +392,7 @@ internal class EnrollmentCeremony(
                     previousVault = previousVault,
                     sealedKind = { previousVault.sealedKind() },
                     sealer = sealer,
+                    turn = turn,
                     onLocalComplete = {},
                     validate = { ring ->
                         ring.materialGeneration == expected.generation &&
@@ -388,12 +410,12 @@ internal class EnrollmentCeremony(
             KeyringImportOutcome.Imported, KeyringImportOutcome.Replayed -> {
                 plaintext.fill(0)
                 mailCache.clearServerDecryptedBodies()
-                val ack = EnrollmentSession.withKeyring { EnrollmentReport.Keyring(it.materialGeneration, requireNotNull(fingerprint), envelopeVersion) }
-                if (ack == null) failAndDestroy(FailureReason.SEAL_FAILED) else report(ack)
+                // The values the ring was validated against, not the held ring: a lock may have dropped it.
+                report(EnrollmentReport.Keyring(expected.generation, requireNotNull(fingerprint), envelopeVersion))
             }
             KeyringImportOutcome.InvalidRing, KeyringImportOutcome.RefusedIncomparable ->
                 failAndDestroy(FailureReason.KEYRING_REJECTED)
-            KeyringImportOutcome.Cancelled -> emit(EnrollmentUiState.ReadyToFinish)
+            KeyringImportOutcome.Cancelled -> cancelled()
             KeyringImportOutcome.NoSecureLockScreen -> failAndDestroy(FailureReason.NO_SECURE_LOCK_SCREEN)
             is KeyringImportOutcome.Failed -> failAndDestroy(FailureReason.SEAL_FAILED)
         }
@@ -402,11 +424,20 @@ internal class EnrollmentCeremony(
     /** Tells the server what this device holds. A dropped report is not a failed enrollment and
      *  is retried durably. A refused one (409) is final: the server compared the claim with what
      *  it delivered and would not record this device as enrolled, and the same claim cannot
-     *  become true by repeating it. The record stays sealed; the screen says to enroll again. */
-    private suspend fun report(report: EnrollmentReport = EnrollmentReport.Legacy) {
-        when (transport.report(report)) {
+     *  become true by repeating it. The record stays sealed; the screen says to enroll again.
+     *
+     *  Nothing is reported for an account that was left. NonCancellable: a removal that comes while the
+     *  report is on its way must still be corrected, also when the screen is gone. */
+    private suspend fun report(report: EnrollmentReport = EnrollmentReport.Legacy): Unit = withContext(NonCancellable) {
+        if (!turn.isCurrent()) return@withContext failAndDestroy(FailureReason.ACCOUNT_LEFT)
+        val result = transport.report(report)
+        if (!turn.isCurrent()) {
+            transport.reportRemoval(turn)
+            return@withContext failAndDestroy(FailureReason.ACCOUNT_LEFT)
+        }
+        when (result) {
             is EnrollmentCallResult.Ok -> Unit
-            is EnrollmentCallResult.Conflict -> return failAndDestroy(FailureReason.ACKNOWLEDGEMENT_REFUSED)
+            is EnrollmentCallResult.Conflict -> return@withContext failAndDestroy(FailureReason.ACKNOWLEDGEMENT_REFUSED)
             else -> transport.enqueueDurableReport()
         }
         teardown()
@@ -415,6 +446,7 @@ internal class EnrollmentCeremony(
 
     /** Destroys the agreement key, whatever state the ceremony was in. Idempotent. */
     fun teardown() {
+        transport.endSetup()
         if (!keyPairLive) return
         keys.deleteKeyPair()
         keyPairLive = false

@@ -88,14 +88,20 @@ class DeviceEnrollmentActivity : LockedActivity() {
         override fun rememberAcknowledgement(ack: EnrollmentReport.Keyring): Boolean =
             EnrollmentVault(applicationContext).storeKeyringAck(ack)
 
-        override suspend fun seal(plaintext: ByteArray, kind: VaultRecordKind, ack: EnrollmentReport.Keyring?): SealOutcome {
+        override suspend fun seal(
+            plaintext: ByteArray,
+            kind: VaultRecordKind,
+            turn: EnrollmentTurn,
+            ack: EnrollmentReport.Keyring?,
+        ): SealOutcome {
             val vault = EnrollmentVault(applicationContext)
 
             // Off main: ensureKey() is a slow Keystore round trip. The prompt itself must stay on main.
             val (ensured, cipher) = withContext(Dispatchers.IO) {
-                val ok = vault.ensureKey()
-                ok to if (ok) vault.sealCipher() else null
+                val ok = turn.take { vault.ensureKey() }
+                ok to if (ok == true) vault.sealCipher() else null
             }
+            if (ensured == null) return SealOutcome.Cancelled
             if (!ensured) {
                 // Also false when key generation failed or an existing record's key is unusable, so
                 // this is generic rather than "no lock screen".
@@ -143,7 +149,7 @@ class DeviceEnrollmentActivity : LockedActivity() {
                             // Post-shutdown the right outcome is a cancel: Failed would tear down the agreement key.
                             try {
                                 sealExecutor.execute {
-                                    resolveSeal(continuation, commitSeal(vault, authenticated, plaintext, kind, ack))
+                                    resolveSeal(continuation, commitSeal(vault, authenticated, plaintext, kind, turn, ack))
                                 }
                             } catch (e: RejectedExecutionException) {
                                 resolveSeal(continuation, SealOutcome.Cancelled)
@@ -280,7 +286,8 @@ class DeviceEnrollmentActivity : LockedActivity() {
     internal suspend fun openPreviousVaultForTest(): OpenOutcome = vaultOpener.open()
 
     @VisibleForTesting
-    internal suspend fun sealForTest(plaintext: ByteArray): SealOutcome = vaultSealer.seal(plaintext, VaultRecordKind.LEGACY_ARMOR)
+    internal suspend fun sealForTest(plaintext: ByteArray): SealOutcome =
+        vaultSealer.seal(plaintext, VaultRecordKind.LEGACY_ARMOR, EnrollmentTurn().lastStep())
 
     @VisibleForTesting
     internal fun hasPendingVaultPromptForTest(): Boolean = vaultOpener.hasPendingPromptForTest()
@@ -319,6 +326,9 @@ class DeviceEnrollmentActivity : LockedActivity() {
         headline.setText(headlineFor(state))
         detail.setText(detailFor(state))
 
+        checkAgainButton.setText(
+            if (state is EnrollmentUiState.Failed) R.string.email_pgp_retry_button else R.string.enrollment_check_again,
+        )
         checkAgainButton.visibility =
             if (offersCheckAgain(state, idle)) View.VISIBLE else View.GONE
         closeButton.setText(
@@ -382,32 +392,36 @@ class DeviceEnrollmentActivity : LockedActivity() {
         FailureReason.NO_SECURE_LOCK_SCREEN -> R.string.enrollment_failed_no_lock_screen
         FailureReason.NO_DEVICE_KEY -> R.string.enrollment_failed_no_device_key
         FailureReason.PUBLISH_REJECTED -> R.string.enrollment_failed_generic
+        FailureReason.NO_ANSWER -> R.string.enrollment_failed_no_answer
         FailureReason.ENVELOPE_MALFORMED -> R.string.enrollment_failed_generic
         FailureReason.RETIRED_ENVELOPE -> R.string.enrollment_failed_retired_envelope
         FailureReason.SEAL_FAILED -> R.string.enrollment_failed_generic
         FailureReason.KEYRING_REJECTED -> R.string.enrollment_failed_keyring_rejected
         FailureReason.ACKNOWLEDGEMENT_REFUSED -> R.string.enrollment_failed_acknowledgement_refused
+        FailureReason.ACCOUNT_LEFT -> R.string.enrollment_failed_account_left
     }
 }
 
 /** The only step that touches storage, after authentication. [SealOutcome.Sealed] means the
  *  record is durable; a write that did not complete reports [SealOutcome.Failed] and leaves the
- *  previous record in place. */
+ *  previous record in place. [SealOutcome.Cancelled] means [turn] was over: nothing was written. */
 internal fun commitSeal(
     vault: EnrollmentVault,
     authenticated: Cipher,
     plaintext: ByteArray,
     kind: VaultRecordKind,
+    turn: EnrollmentTurn,
     ack: EnrollmentReport.Keyring? = null,
-): SealOutcome =
+): SealOutcome = turn.take {
     runCatching {
         // The format byte selects the parser, so a keyring record binds it into the tag; legacy
         // records predate this and stay AAD-free.
         if (kind == VaultRecordKind.KEYRING) authenticated.updateAAD(byteArrayOf(kind.recordVersion))
         val ciphertext = authenticated.doFinal(plaintext)
-        if (!vault.store(authenticated.iv, ciphertext, kind)) return SealOutcome.Failed("The sealed key could not be stored")
+        if (!vault.store(authenticated.iv, ciphertext, kind)) return@take SealOutcome.Failed("The sealed key could not be stored")
         // The record is durable at this point. A lost acknowledgement only silences the worker's
         // restatement; the ceremony still acknowledges directly, and re-enrolling repairs the rest.
         if (ack != null && !vault.storeKeyringAck(ack)) android.util.Log.w("DeviceEnrollment", "Acknowledgement not stored")
         SealOutcome.Sealed
     }.getOrElse { SealOutcome.Failed(it.message ?: "The seal failed") }
+} ?: SealOutcome.Cancelled

@@ -182,7 +182,7 @@ class EnrollmentVaultTest {
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val plaintext = ByteArray(64) { 3 }
 
-        assertEquals(SealOutcome.Sealed, commitSeal(vault, encryptor(key), plaintext, VaultRecordKind.LEGACY_ARMOR))
+        assertEquals(SealOutcome.Sealed, commitSeal(vault, encryptor(key), plaintext, VaultRecordKind.LEGACY_ARMOR, EnrollmentTurn()))
         val (iv, ct) = EnrollmentVault(context).stored()!!
         val opened = Cipher.getInstance("AES/GCM/NoPadding")
             .apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv)) }
@@ -190,8 +190,24 @@ class EnrollmentVaultTest {
         assertArrayEquals(plaintext, opened)
 
         assertTrue(pendingFile.mkdir())
-        assertTrue(commitSeal(vault, encryptor(key), ByteArray(64) { 4 }, VaultRecordKind.LEGACY_ARMOR) is SealOutcome.Failed)
+        assertTrue(commitSeal(vault, encryptor(key), ByteArray(64) { 4 }, VaultRecordKind.LEGACY_ARMOR, EnrollmentTurn()) is SealOutcome.Failed)
         assertArrayEquals(ct, EnrollmentVault(context).stored()!!.ciphertext)
+    }
+
+    /** An enrollment that finishes after the teardown stores nothing. */
+    @Test
+    fun commitSealAfterATeardownStoresNothing() {
+        val turn = EnrollmentTurn()
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        EnrollmentTeardown.destroy(context)
+
+        assertEquals(
+            SealOutcome.Cancelled,
+            commitSeal(vault, encryptor(key), ByteArray(64) { 5 }, VaultRecordKind.LEGACY_ARMOR, turn),
+        )
+
+        assertNull(EnrollmentVault(context).stored())
+        EnrollmentVault(context).clearTeardownReport()
     }
 
     private fun encryptor(key: SecretKey): Cipher =

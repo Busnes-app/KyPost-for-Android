@@ -17,6 +17,10 @@ internal enum class FailureReason {
     /** The server refused the enrollment key for a reason that is not 401 or 429. */
     PUBLISH_REJECTED,
 
+    /** No answer to the report that must come before a setup ([RemovalReports]). Nothing was minted, so
+     *  "Try again" starts over on the same screen. */
+    NO_ANSWER,
+
     /** 401 on any call. This device's credential is not accepted; re-pairing is the fix. */
     UNAUTHORIZED,
 
@@ -44,6 +48,10 @@ internal enum class FailureReason {
      *  enrolled with them: the account moved on in between. Re-enrolling is the only fix, and
      *  repeating the same claim is not tried. */
     ACKNOWLEDGEMENT_REFUSED,
+
+    /** The account was removed or replaced, or encrypted mail was removed from this device, while
+     *  the ceremony ran. Nothing was saved. */
+    ACCOUNT_LEFT,
 
     /** The Keystore would not mint or return the agreement keypair; nothing was published. */
     NO_DEVICE_KEY,
@@ -80,5 +88,6 @@ internal fun offersCheckAgain(state: EnrollmentUiState, idle: Boolean): Boolean 
     idle && (
         state is EnrollmentUiState.ShowingCode ||
             state is EnrollmentUiState.WaitingTimedOut ||
-            state is EnrollmentUiState.ReadyToFinish
+            state is EnrollmentUiState.ReadyToFinish ||
+            state == EnrollmentUiState.Failed(FailureReason.NO_ANSWER)
         )

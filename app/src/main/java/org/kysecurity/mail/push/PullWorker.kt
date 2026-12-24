@@ -1,13 +1,19 @@
 package org.kysecurity.mail.push
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import org.kysecurity.mail.security.SecurityWipe
 import java.util.concurrent.TimeUnit
 
@@ -27,8 +33,9 @@ class PullWorker(
             return Result.success()
         }
 
-        val graph = PushRuntime.graph(applicationContext)
-        return when (graph.pullCoordinator.pullOnce()) {
+        val asked = inputData.getBoolean(PullScheduler.NOW, false)
+        val puller = PullScheduler.pullerForTest ?: PushRuntime.graph(applicationContext).pullCoordinator
+        return when (puller.pullOnce(evenIfHealthy = asked)) {
             // Transient server/network failure — let WorkManager back off exponentially.
             is PullOutcome.Retry -> Result.retry()
             // Everything else (pulled, not paired, push healthy, 400/401) is terminal for this run;
@@ -40,6 +47,8 @@ class PullWorker(
 
 object PullScheduler {
     private const val PERIODIC_WORK_NAME = "kypost_pull_periodic"
+    internal const val NOW_WORK_NAME = "kypost_pull_now"
+    internal const val NOW = "now"
 
     // WorkManager's hard floor for periodic work; documented as the baseline pull cadence.
     private const val PERIOD_MINUTES = 15L
@@ -60,6 +69,29 @@ object PullScheduler {
             request,
         )
     }
+
+    /** Null in production. */
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    var pullerForTest: PullSyncCoordinator? = null
+
+    /** For a push that could not be used ([PushVerdict.PULL]). It says nothing by itself. A burst makes one pull
+     *  at a time: one that has begun may have asked before this notification was queued, so it is followed by
+     *  one more, after a pause ([PullSyncCoordinator.pullOnce]). One that has not begun, or waits to try again,
+     *  gives way to this. */
+    fun pullNow(context: Context) {
+        WorkManager.getInstance(context.applicationContext)
+            .enqueueUniqueWork(NOW_WORK_NAME, ExistingWorkPolicy.REPLACE, nowRequest())
+    }
+
+    /** Expedited, which is what Google recommends after a push for a phone that sleeps; without a network it
+     *  waits for one. */
+    internal fun nowRequest() = OneTimeWorkRequestBuilder<PullWorker>()
+        .setInputData(workDataOf(NOW to true))
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .setBackoffCriteria(BackoffPolicy.LINEAR, WorkRequest.MIN_BACKOFF_MILLIS, TimeUnit.MILLISECONDS)
+        .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        .build()
 
     fun cancelPeriodic(context: Context) {
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_WORK_NAME)

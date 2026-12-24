@@ -39,8 +39,19 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
             val verdict = runCatching { SecurityWipe.enforceTripwire(this@KyPostApp) }
                 .onFailure { android.util.Log.e("KyPostApp", "Startup tripwire check failed", it) }
                 .getOrElse { WipeResult.Incomplete(listOf("startupTripwireCheck")) }
+            // Before any screen opens. A wipe above has already removed all of it.
+            if (verdict == null) {
+                runCatching { PushRuntime.graph(this@KyPostApp).repository.finishLeaving() }
+                    .onFailure { android.util.Log.e("KyPostApp", "Could not finish an unpair", it) }
+            }
             SecurityWipe.startupVerdict.complete(verdict)
             if (verdict != null) return@launch
+
+            // Not before the screens: it needs the network, and nothing is paired until it is through.
+            if (SecurityWipe.transportsOwed(this@KyPostApp).isNotEmpty()) {
+                runCatching { PushRuntime.graph(this@KyPostApp).syncCoordinator.registerPairedAccount() }
+                    .onFailure { android.util.Log.e("KyPostApp", "Could not cut off an old account's notifications", it) }
+            }
 
             runCatching { DeviceContactsRuntime.graph(this@KyPostApp).bootstrapIfEnabled() }
                 .onFailure { android.util.Log.e("KyPostApp", "Failed to bootstrap device contacts", it) }
@@ -137,6 +148,8 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
     /** [level] is load-bearing: TRIM_MEMORY_UI_HIDDEN fires on every picker trip, not real pressure. */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) org.kysecurity.mail.pgp.EnrollmentSession.clear()
+        // Only a held key: clearing nothing would still cancel an unlock the user is answering.
+        val session = org.kysecurity.mail.pgp.EnrollmentSession
+        if (level >= TRIM_MEMORY_RUNNING_LOW && session.isHeld()) session.clear()
     }
 }

@@ -22,6 +22,13 @@ internal interface EnrollmentTransport {
      *  there is no usable pairing, which the ceremony reports as [UnavailableReason.NOT_PAIRED]. */
     suspend fun deviceId(): String?
 
+    /** Before a key is published. Ok only once the server knows of every removal on this device, and
+     *  from then until [endSetup] no other "not enrolled" is sent. */
+    suspend fun beginSetup(): EnrollmentCallResult
+
+    /** On every way out of a setup, also one that never began. */
+    fun endSetup()
+
     suspend fun publishKey(encodedPublicKey: String): EnrollmentCallResult
 
     suspend fun fetchEnvelope(): EnrollmentCallResult
@@ -31,6 +38,11 @@ internal interface EnrollmentTransport {
     /** Hands the report to [EnrollmentStateWorker], which re-probes live state and retries. Called
      *  when the direct report failed and the device is nonetheless enrolled. */
     fun enqueueDurableReport()
+
+    /** The key was removed while a report was on its way, which may now reach the server after the
+     *  removal's own. Says "not enrolled" once more, unless the account itself was left: then there is
+     *  no device row to correct, and nothing may speak for the next one. */
+    suspend fun reportRemoval(turn: EnrollmentTurn)
 }
 
 /** A port rather than a direct [EnrollmentKeyStore] call so "delete on every exit" is testable. */
@@ -80,8 +92,14 @@ internal interface VaultSealer {
     /** Refresh public delivery metadata after an identical ring replay; its bytes are already durable. */
     fun rememberAcknowledgement(ack: EnrollmentReport.Keyring): Boolean
 
-    /** [ack] is stored beside a keyring record once it is durable, for the worker's restatement. */
-    suspend fun seal(plaintext: ByteArray, kind: VaultRecordKind, ack: EnrollmentReport.Keyring? = null): SealOutcome
+    /** Writes only inside [turn]; refused, it answers [SealOutcome.Cancelled] and nothing was stored.
+     *  [ack] is stored beside a keyring record once it is durable, for the worker's restatement. */
+    suspend fun seal(
+        plaintext: ByteArray,
+        kind: VaultRecordKind,
+        turn: EnrollmentTurn,
+        ack: EnrollmentReport.Keyring? = null,
+    ): SealOutcome
 }
 
 /** The locally cached plaintext of mail the server decrypted; enrolling is what drops it. */

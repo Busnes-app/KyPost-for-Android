@@ -37,12 +37,18 @@ class UnifiedPushEndpointTest {
     }
 
     /** Stands in for the gms channel: every fetch is an FCM token, and is counted. */
-    private fun coordinator(store: FakePushStore, events: CoroutineScope = CoroutineScope(ManualDispatcher())) =
+    private fun coordinator(
+        store: FakePushStore,
+        events: CoroutineScope = CoroutineScope(ManualDispatcher()),
+        wipeOwed: () -> Boolean = { false },
+        cutOwed: suspend () -> Unit = {},
+    ) =
         PushSyncCoordinator(
             repository = store,
             registrationClient = NativeRegistrationClient(callFactory = calls),
             wipeOnIncompletePurge = {},
-            wipeOwed = { false },
+            wipeOwed = wipeOwed,
+            cutOwed = cutOwed,
             fetchRegistrationCredential = { fcmFetches++; PushRegistrationCredential(token = "fcm-token") },
             eventScope = events,
         )
@@ -97,6 +103,41 @@ class UnifiedPushEndpointTest {
 
         assertRegisteredUnifiedPush()
         assertEquals(endpoint, store.state.first().unifiedPushEndpoint)
+    }
+
+    /** An old account's Firebase token is deleted at a later start. The account paired now stays on UnifiedPush. */
+    @Test
+    fun cuttingAnOldRouteLeavesTheAccountOnItsTransport() = runBlocking {
+        val store = FakePushStore()
+        val coordinator = coordinator(store)
+        coordinator.registerPairedAccount()
+        assertTrue("registered without an account", calls.bodies.isEmpty() && store.state.first().syncError == null)
+
+        coordinator.acceptUnifiedPushEndpoint(endpoint, "p256dh-1", "auth-1", ProcessState.generation())
+        coordinator.attemptPairing(pairing)
+        coordinator.registerPairedAccount()
+        assertEquals(2, calls.bodies.size)
+        assertRegisteredUnifiedPush()
+    }
+
+    /** While an erase is unfinished no address is registered. Otherwise the token is fetched after the old one is
+     *  deleted, not before; when that failed, too. */
+    @Test
+    fun aPairedAccountIsRegisteredOnlyWhenItMayBe() = runBlocking {
+        val store = FakePushStore(pairing = pairing.copy(deviceId = "dev-1", deviceSecret = "s-0"))
+        var wipe = true
+        val fetchedBefore = mutableListOf<Int>()
+        val coordinator = coordinator(store, wipeOwed = { wipe }, cutOwed = { fetchedBefore += fcmFetches })
+
+        assertEquals(false, coordinator.mayRegister())
+        coordinator.registerPairedAccount()
+        assertTrue("registered", calls.bodies.isEmpty() && fcmFetches == 0)
+
+        wipe = false
+        assertEquals(true, coordinator.mayRegister())
+        coordinator.registerPairedAccount()
+        assertEquals("fcm-token", lastBody()["deviceToken"]?.jsonPrimitive?.content)
+        assertEquals("fetched before the old one was deleted", 0, fetchedBefore.last())
     }
 
     /** onUnregistered: the distributor revoked the endpoint, so it must never be registered. */

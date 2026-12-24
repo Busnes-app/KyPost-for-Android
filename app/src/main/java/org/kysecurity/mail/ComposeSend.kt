@@ -1,5 +1,6 @@
 package org.kysecurity.mail
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -7,6 +8,7 @@ import kotlinx.coroutines.async
 import okhttp3.Call
 import org.kysecurity.mail.mail.MailDraft
 import org.kysecurity.mail.mail.MailOutcome
+import org.kysecurity.mail.mail.SESSION_ENDED
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -78,6 +80,8 @@ internal object ComposeSend : ProcessScopedState {
         draft: MailDraft,
         session: Long,
         kind: Kind = Kind.SEND,
+        /** False for [callOnce]. */
+        adoptable: Boolean = true,
         send: (MailDraft, onCall: (Call) -> Unit) -> MailOutcome<T>,
     ): InFlight<T> {
         val call = CallHandle()
@@ -93,11 +97,29 @@ internal object ComposeSend : ProcessScopedState {
             }
             InFlight(draft, session, kind, outcome, call).also {
                 running += it
-                inFlight = it
+                if (adoptable) inFlight = it
             }
         }
         sending.outcome.invokeOnCompletion { synchronized(lock) { running -= sending } }
         return sending
+    }
+
+    /** A call under [start]'s session rules that only its caller waits for: nothing for a recreated
+     *  Compose to adopt, and cancelled with the caller. */
+    suspend fun <T> callOnce(
+        scope: CoroutineScope,
+        session: Long,
+        send: (onCall: (Call) -> Unit) -> MailOutcome<T>,
+    ): MailOutcome<T> {
+        val nothing = MailDraft(to = "", subject = "", body = "")
+        val sending = start(scope, nothing, session, adoptable = false) { _, onCall -> send(onCall) }
+        try {
+            sending.outcome.join()
+        } catch (cancelled: CancellationException) {
+            sending.cancel()
+            throw cancelled
+        }
+        return if (sending.outcome.isCancelled) MailOutcome.Unauthorized(SESSION_ENDED) else sending.outcome.await()
     }
 
     fun current(): InFlight<*>? = synchronized(lock) { inFlight }

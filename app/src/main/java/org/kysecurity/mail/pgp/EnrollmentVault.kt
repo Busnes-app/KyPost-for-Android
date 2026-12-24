@@ -31,6 +31,7 @@ private const val ACK_GENERATION = "ack_generation"
 private const val ACK_FINGERPRINT = "ack_fingerprint"
 private const val ACK_VERSION = "ack_version"
 private const val TEARDOWN_REPORT = "teardown_report"
+private const val TEARDOWN_REVISION = "teardown_report_revision"
 
 /** Same shape as the encrypted-prefs opener: three reads in all before absence counts. */
 private const val ABSENCE_RECHECKS = 2
@@ -178,10 +179,12 @@ internal class EnrollmentVault(
         Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secretKey()) }
     }.getOrNull()
 
-    fun openCipher(iv: ByteArray): Cipher? = runCatching {
+    fun openCipher(iv: ByteArray): Cipher? = runCatching { openCipherOrThrow(iv) }.getOrNull()
+
+    /** For the probe: only the exception tells a key that is invalidated from a Keystore that is busy. */
+    internal fun openCipherOrThrow(iv: ByteArray): Cipher =
         Cipher.getInstance("AES/GCM/NoPadding")
             .apply { init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv)) }
-    }.getOrNull()
 
     /**
      * True only once the complete record is synced to disk, renamed into place, and the rename
@@ -251,10 +254,26 @@ internal class EnrollmentVault(
 
     /** Set by `EnrollmentTeardown` after [destroy], read by the worker. [store] clears it: a new
      *  record is a new enrollment and the old teardown no longer describes the device. Dropping
-     *  the pairing clears it too, since there is then no device row it could correct. */
-    fun markTeardownReport(): Boolean = ackPrefs.edit().putBoolean(TEARDOWN_REPORT, true).commit()
-    fun teardownReportPending(): Boolean = ackPrefs.getBoolean(TEARDOWN_REPORT, false)
-    fun clearTeardownReport(): Boolean = ackPrefs.edit().remove(TEARDOWN_REPORT).commit()
+     *  the pairing clears it too, since there is then no device row it could correct.
+     *  Each mark has its own revision: a report already on its way says nothing about a later one. */
+    fun markTeardownReport(): Boolean = synchronized(ackPrefs) {
+        ackPrefs.edit().putBoolean(TEARDOWN_REPORT, true)
+            .putString(TEARDOWN_REVISION, java.util.UUID.randomUUID().toString()).commit()
+    }
+    fun teardownReportPending(): Boolean = teardownReport() != null
+
+    /** The revision of the removal the server has yet to hear about, or null. */
+    fun teardownReport(): String? = synchronized(ackPrefs) {
+        if (ackPrefs.getBoolean(TEARDOWN_REPORT, false)) ackPrefs.getString(TEARDOWN_REVISION, null).orEmpty() else null
+    }
+    fun clearTeardownReport(): Boolean = synchronized(ackPrefs) {
+        ackPrefs.edit().remove(TEARDOWN_REPORT).remove(TEARDOWN_REVISION).commit()
+    }
+
+    /** Clears the marker only while it is still the one [reported] names. */
+    fun clearTeardownReport(reported: String): Boolean = synchronized(ackPrefs) {
+        teardownReport() == reported && clearTeardownReport()
+    }
 
     /** `java.io` cannot open a directory, so this goes through the libc bindings; a failed fsync
      *  throws `ErrnoException` and counts as a failed store. */
@@ -282,8 +301,10 @@ internal class EnrollmentVault(
      *  probes catch failures at their own boundary; the opener maps them to OpenOutcome.Failed.
      *  Reading never rewrites: a legacy record stays where it is until [store] replaces it. */
     fun stored(): StoredRecord? {
-        if (recordFile.exists()) return parseRecord()
-        if (!legacyFile.exists()) return null
+        // notExists, not !exists(): that is true on a storage error as well.
+        if (!Files.notExists(recordFile.toPath())) return parseRecord()
+        if (Files.notExists(legacyFile.toPath())) return null
+        check(legacyFile.canRead()) { "Unreadable enrollment vault" } // preferences would just read as empty
         val iv = prefs.getString(KEY_IV, null)
         val ct = prefs.getString(KEY_CT, null)
         if (iv == null && ct == null) return null

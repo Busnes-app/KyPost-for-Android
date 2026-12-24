@@ -98,6 +98,35 @@
 
 ### Fixed
 
+- Before sending an encrypted message or saving an encrypted draft, the app checks that the PGP key
+  on this device is your account's current one, and again after you unlock the key. If it cannot
+  check, or the key is a different one, nothing is sent or saved and it says why. No migration.
+- Unlocking your PGP key just as the app locks, or as you unpair or remove encrypted mail from this
+  device, no longer brings the key back. Setting up encrypted mail saves nothing if that happens
+  meanwhile.
+- If data is left on this device when its pairing is removed, for example an encryption key that
+  cannot be deleted, that is now always remembered: the app finishes erasing at the next start, and
+  no account can be paired before that. If the app cannot save that a pairing is being removed,
+  nothing is removed and it says so; once saved, a removal that is cut short is finished at the
+  next start.
+- Removing the pairing or erasing the app while offline no longer lets the old account's
+  notifications arrive later. They are not shown, and the app tries to turn them off at each start and
+  before pairing. Another account can be paired meanwhile. Switching accounts
+  always gives the new account its own push registration, so a notification that was still on its way
+  for the old one doesn't arrive. One that arrives while a pairing is being removed isn't kept either.
+  A notification that says it is for another pairing than this phone's isn't shown. Once this phone
+  has had another account, one that doesn't say whose it is isn't shown either: the app asks your
+  own server for it at once.
+- An account paired right after the app erased itself, without restarting, is no longer lost at the
+  next start. The pairing screen now starts over after such an erase.
+- Removing the account or its key while encrypted mail is being set up no longer ends with "set up"
+  on the screen or on the server. If the app locks after the key was saved, setup now finishes.
+- Setting up encrypted mail right after its keys were removed, or after the screen lock was changed, no
+  longer ends with the server refusing encrypted mail from this device. Setup begins only when the
+  server has answered the report about the older keys.
+- After "Remove from this device" the server is told right away that this device has no mail keys. Before,
+  it heard so only at the next setup.
+- A draft for webmail is no longer saved to another account when the account changes meanwhile.
 - Bringing kept contacts into another account no longer stalls on an unusable PGP
   key when the relay supports `omitUnusableKey`. The relay imports that contact
   without a rejected key; valid keys and ordinary edits keep their behavior.

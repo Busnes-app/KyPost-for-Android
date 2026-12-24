@@ -63,6 +63,7 @@ class PinnedKeyRevocationMergeTest {
             transport = FakeClientEncryptedTransport(),
             localKeys = FakePinnedKeys(mapOf(ALICE to listOf(LocalSignerKey(revoked(A, signer = A), confirmed = true)))),
             accountAddress = "me@example.invalid",
+            accountFingerprint = { TEST_ACCOUNT_FINGERPRINT },
         ).send(MailDraft(to = ALICE, subject = "s", body = "b", mode = "plain"), sign = false)
 
         assertFalse("got $outcome", outcome is ClientSendOutcome.RecipientKeyRevoked)
@@ -86,6 +87,7 @@ class PinnedKeyRevocationMergeTest {
             transport = transport,
             localKeys = FakePinnedKeys(mapOf(ALICE to listOf(LocalSignerKey(revokedPin, confirmed = true, pinned = true)))),
             accountAddress = "me@example.invalid",
+            accountFingerprint = { TEST_ACCOUNT_FINGERPRINT },
         )
 
         val outcome = sender.send(MailDraft(to = ALICE, subject = "s", body = "b", mode = "plain"), sign = false)
@@ -112,6 +114,7 @@ class PinnedKeyRevocationMergeTest {
                 transport = transport,
                 localKeys = FakePinnedKeys(mapOf(ALICE to listOf(LocalSignerKey(revokedPin, confirmed = true, pinned = true)))),
                 accountAddress = "me@example.invalid",
+                accountFingerprint = { TEST_ACCOUNT_FINGERPRINT },
             )
 
             val outcome = sender.send(MailDraft(to = ALICE, subject = "s", body = "b", mode = "plain"), sign = false)
@@ -136,6 +139,7 @@ class PinnedKeyRevocationMergeTest {
             transport = transport,
             localKeys = FakePinnedKeys(mapOf(ALICE to listOf(LocalSignerKey(merged ?: pin, confirmed = true)))),
             accountAddress = "me@example.invalid",
+            accountFingerprint = { TEST_ACCOUNT_FINGERPRINT },
         ).send(MailDraft(to = ALICE, subject = "s", body = "b", mode = "plain"), sign = false)
 
         val targets = recipientKeyIds(armorOf(transport.sent.single().deliveries.single().ciphertext))

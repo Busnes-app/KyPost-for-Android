@@ -31,6 +31,13 @@ internal sealed class ClientSendOutcome {
     /** The account is not client-protected after all, so this is the wrong send path entirely. */
     object NotClientProtected : ClientSendOutcome()
 
+    /** The account's current key could not be looked up, so the key held here could not be checked
+     *  against it. Nothing was signed; trying again helps. */
+    object AccountKeyUnconfirmed : ClientSendOutcome()
+
+    /** The key held here is not the account's current key: set this device up again. */
+    object KeyNotTheAccounts : ClientSendOutcome()
+
     /** No mail account configured, so no valid `From` can be built. */
     object NoAccountAddress : ClientSendOutcome()
 
@@ -81,6 +88,9 @@ internal class ClientEncryptedSender(
      *  `suggestedUserIDs[0]`. The relay compares each delivery's own header against it and answers
      *  403 on a mismatch. */
     private val accountAddress: String,
+    /** The account's key fingerprint, computed from the key the server has for it right now; null
+     *  when it cannot be told. It can only refuse: what is encrypted to stays the key held here. */
+    private val accountFingerprint: suspend () -> String?,
     private val now: () -> OffsetDateTime = { OffsetDateTime.now(ZoneOffset.UTC) },
     private val boundaryToken: () -> String = ::randomBoundaryToken,
 ) {
@@ -131,6 +141,10 @@ internal class ClientEncryptedSender(
         // by storing the plaintext, which is the thing client-side protection exists to prevent.
         if (missing.isNotEmpty()) return ClientSendOutcome.KeysMissing(missing)
 
+        // The key held here must be the account's before it signs anything. Asked before the
+        // prompt, which a refusal would make pointless.
+        var expected = accountFingerprint() ?: return ClientSendOutcome.AccountKeyUnconfirmed
+
         if (!EnrollmentSession.isHeld()) {
             when (val outcome = opener.open()) {
                 is OpenOutcome.Opened -> Unit
@@ -139,6 +153,8 @@ internal class ClientEncryptedSender(
                 is OpenOutcome.NoSecureLockScreen -> return ClientSendOutcome.NoSecureLockScreen
                 is OpenOutcome.Failed -> return ClientSendOutcome.UnsealFailed(outcome.message)
             }
+            // Again: the account's key can change while the prompt is up.
+            expected = accountFingerprint() ?: return ClientSendOutcome.AccountKeyUnconfirmed
         }
         // Built once and shared by every delivery and the Sent copy, so no recipient can receive a
         // subtly different message from another.
@@ -164,6 +180,7 @@ internal class ClientEncryptedSender(
 
         // Scoped to withSigner: the explicit active signer, never a historical member; null means the app locked meanwhile.
         val ciphertexts = EnrollmentSession.withSigner { signer ->
+            if (signer != null && PgpFingerprint.of(signer.publicKey) != expected) return@withSigner EncryptedBundle.NotTheAccounts
             val bundle = encryptAll(signer, sign, protectedContent, groups, keys, fields, from, date, boundaryToken)
             if (bundle !is EncryptedBundle.Ok || (sendAt == null && !held)) return@withSigner bundle
             signer?.let { encryptDraftCopy(it, draft, fields, from, date) }?.let { bundle.copy(draftCopy = it) }
@@ -172,6 +189,7 @@ internal class ClientEncryptedSender(
         val bundle = when (ciphertexts) {
             is EncryptedBundle.Ok -> ciphertexts
             is EncryptedBundle.Failed -> return ClientSendOutcome.EncryptFailed(ciphertexts.message)
+            is EncryptedBundle.NotTheAccounts -> return ClientSendOutcome.KeyNotTheAccounts
         }
         val (deliveries, sentCopyArmored, draftCopy) = bundle
 
@@ -250,6 +268,7 @@ internal class ClientEncryptedSender(
             val draftCopy: String? = null,
         ) : EncryptedBundle()
         data class Failed(val message: String) : EncryptedBundle()
+        object NotTheAccounts : EncryptedBundle()
     }
 
     @Suppress("LongParameterList")

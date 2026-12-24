@@ -10,6 +10,7 @@ import org.kysecurity.mail.pgp.PgpComposeState
 import org.kysecurity.mail.pgp.RecipientKeyClient
 import org.kysecurity.mail.pgp.RecipientKeyResult
 import org.kysecurity.mail.pgp.isEnrolled
+import org.kysecurity.mail.pgp.ownFingerprintFromBootstrap
 import org.kysecurity.mail.pgp.pgpComposeStateOf
 import org.kysecurity.mail.pgp.probeEnrollment
 import org.kysecurity.mail.push.PairingData
@@ -66,9 +67,16 @@ class ComposePgpController(
     /** Every address this account sends as; empty when unknown. */
     suspend fun accountAddresses(): List<String> = bootstrap()?.addresses.orEmpty()
 
-    /** The cached bootstrap, or null when unpaired or the fetch failed. */
-    private suspend fun bootstrap(): PgpBootstrapResult.Success? {
-        cachedBootstrap?.let { return it }
+    /** The account's key fingerprint as the server has it now, computed here from the key itself.
+     *  Never from the cache: after a key change and a new enrollment the cached key would refuse
+     *  the right one. Null means couldn't-check. */
+    suspend fun accountFingerprint(): String? = bootstrap(fresh = true)?.let {
+        withContext(Dispatchers.Default) { ownFingerprintFromBootstrap(it) }
+    }
+
+    /** The bootstrap, cached unless [fresh]; null when unpaired or the fetch failed. */
+    private suspend fun bootstrap(fresh: Boolean = false): PgpBootstrapResult.Success? {
+        if (!fresh) cachedBootstrap?.let { return it }
         // Before the pairing read: a fetch that outlives an unpair must not seed the next account.
         val session = ProcessState.generation()
         // pairingProvider() reads Keystore-backed prefs and does an AES unwrap: disk plus crypto.

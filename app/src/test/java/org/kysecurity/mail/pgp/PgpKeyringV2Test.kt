@@ -56,12 +56,12 @@ class PgpKeyringV2Test {
         val bytes = (small.dropLast(1) + " ".repeat(160 * 1024) + "}").toByteArray()
         val sealer = FakeVaultSealer()
         assertEquals(KeyringImportOutcome.Imported, importKeyring(bytes, v6Fingerprint, 6,
-            FakeVaultOpener(outcome = OpenOutcome.NotEnrolled), { null }, sealer, {}))
+            FakeVaultOpener(outcome = OpenOutcome.NotEnrolled), { null }, sealer, EnrollmentTurn(), {}))
         assertArrayEquals(bytes, sealer.received.single())
         assertEquals(VaultRecordKind.KEYRING, sealer.kinds.single())
         assertEquals(EnrollmentReport.Keyring(3, v6Fingerprint, 6), sealer.acks.single())
         EnrollmentSession.clear()
-        assertTrue(installOpenedMaterial(VaultRecordKind.KEYRING, bytes))
+        assertEquals(OpenOutcome.Opened, installOpenedMaterial(VaultRecordKind.KEYRING, bytes, EnrollmentSession.epoch))
         assertEquals(setOf(v4Fingerprint, v6Fingerprint), EnrollmentSession.withKeyring { it.activeFingerprints.values.toSet() })
         val tooLarge = (small + " ".repeat(512 * 1024)).toByteArray()
         assertNull(reopenPgpKeyring(tooLarge))
@@ -72,7 +72,7 @@ class PgpKeyringV2Test {
         EnrollmentSession.putKeyring(requireNotNull(parsePgpKeyring(bytes, v4Fingerprint)))
         val sealer = FakeVaultSealer()
         assertEquals(KeyringImportOutcome.Replayed, importKeyring(bytes, v6Fingerprint, 6,
-            FakeVaultOpener(outcome = OpenOutcome.Opened), { VaultRecordKind.KEYRING }, sealer, {}))
+            FakeVaultOpener(outcome = OpenOutcome.Opened), { VaultRecordKind.KEYRING }, sealer, EnrollmentTurn(), {}))
         assertTrue(sealer.received.isEmpty())
         assertEquals(listOf(EnrollmentReport.Keyring(3, v6Fingerprint, 6)), sealer.replayedAcks)
     }
