@@ -34,6 +34,8 @@ import org.kysecurity.mail.contacts.RecipientField
 import org.kysecurity.mail.contacts.toRecipientCandidateOrNull
 import org.kysecurity.mail.data.DataRuntime
 import androidx.core.view.isVisible
+import org.kysecurity.mail.mail.AddressFault
+import org.kysecurity.mail.mail.addressFault
 import org.kysecurity.mail.mail.MAX_SEND_DELAY_SECONDS
 import org.kysecurity.mail.mail.MailDraft
 import org.kysecurity.mail.mail.MailOutcome
@@ -227,6 +229,9 @@ class ComposeActivity : LockedActivity() {
 
     @androidx.annotation.VisibleForTesting
     internal fun readableNamedForTest(): Boolean = namedReadable.isNotEmpty()
+
+    @androidx.annotation.VisibleForTesting
+    internal fun applyHostedCheckForTest(check: HostedCheck) = applyHostedCheck(check)
 
     @androidx.annotation.VisibleForTesting
     internal fun sendEnabledForTest(): Boolean? = sendMenuItem?.isEnabled
@@ -911,7 +916,9 @@ class ComposeActivity : LockedActivity() {
         preflightJob?.cancel()
         // What was said about other recipients is never left standing for these.
         namedReadable = emptySet()
-        preflightJob = lifecycleScope.launch {
+        // Not Main.immediate: a lookup that answers at once would finish inside the caller, which may
+        // be Send adding a typed address, and before this job is the one the next change cancels.
+        preflightJob = lifecycleScope.launch(Dispatchers.Main) {
             val hosted = pgpController.hostedCheck(addresses)
             if (hosted != HostedCheck.NotHosted) {
                 applyHostedCheck(hosted)
@@ -938,14 +945,17 @@ class ComposeActivity : LockedActivity() {
         // A failed lookup changes nothing here; Send asks again and stops if it can't tell.
         if (known != null) lockEncrypt(known.mustEncrypt.isNotEmpty() && canEncryptHere())
         val text = when {
+            check is HostedCheck.NotAddresses -> badAddressText(check.entries)
             known == null -> getString(R.string.compose_hosted_unknown)
             known.refused.isNotEmpty() -> hostedNoKeyText(known.refused)
-            known.readable.isEmpty() -> null
+            (if (encryptIsOn()) known.readable else known.readableIfPlain).isEmpty() -> null
             encryptLocked -> getString(R.string.compose_hosted_mixed, known.readable.joinToString(", "))
             encryptChip.isChecked -> getString(R.string.compose_pgp_no_key_on_file, known.readable.joinToString(", "))
             else -> {
-                namedReadable = known.readable.map { it.lowercase() }.toSet()
-                getString(R.string.compose_hosted_readable, known.readable.joinToString(", "))
+                namedReadable = known.readableIfPlain.map { it.lowercase() }.toSet()
+                listOf(R.string.compose_hosted_readable to known.readable, R.string.compose_hosted_readable_choice to known.withKey)
+                    .filter { (_, people) -> people.isNotEmpty() }
+                    .joinToString("\n\n") { (text, people) -> getString(text, people.joinToString(", ")) }
             }
         }
         if (text == null) return hideKeylessWarning()
@@ -955,6 +965,17 @@ class ComposeActivity : LockedActivity() {
 
     private fun hostedNoKeyText(addresses: List<String>): String =
         getString(R.string.compose_hosted_no_key, addresses.joinToString(", "))
+
+    private fun badAddressText(entries: List<String>): String = entries.joinToString("\n\n") {
+        getString(
+            when (addressFault(it)) {
+                AddressFault.IP_ADDRESS -> R.string.compose_hosted_address_ip
+                AddressFault.LETTERS -> R.string.compose_hosted_address_letters
+                AddressFault.FORM -> R.string.compose_hosted_address_form
+            },
+            it,
+        )
+    }
 
     private fun canEncryptHere(): Boolean = clientSideAccount && encryptChip.visibility == View.VISIBLE
 
@@ -1163,7 +1184,13 @@ class ComposeActivity : LockedActivity() {
     private fun commitTypedRecipients(): Boolean =
         listOf(toInput, ccInput, bccInput).map { it.commitTypedEmail() }.all { it }
 
-    private fun sendEmail(allowEmptySubject: Boolean = false, sendAt: Instant? = null) {
+    /** [named]: who was named before this tap, so it is read before the typed address becomes a chip.
+     *  A check that starts then, or this send's own, may name more; they wait for the next tap. */
+    private fun sendEmail(
+        allowEmptySubject: Boolean = false,
+        sendAt: Instant? = null,
+        named: Set<String> = namedReadable,
+    ) {
         if (handoffBusy || sending != null || hostedCheckRunning || sendJob?.isActive == true) return
         if (!custodyPermitsSend()) return
         if (!fromChosen()) return
@@ -1189,7 +1216,7 @@ class ComposeActivity : LockedActivity() {
                 return
             }
             SendReadiness.CONFIRM_EMPTY_SUBJECT -> {
-                confirmEmptySubject(sendAt)
+                confirmEmptySubject(sendAt, named)
                 return
             }
         }
@@ -1202,8 +1229,9 @@ class ComposeActivity : LockedActivity() {
 
         hostedCheckRunning = true
         lifecycleScope.launch {
-            val mayGo = try {
-                hostedServerPermitsSend(splitAddresses(to, cc, bcc))
+            // Null: it stops, and the user has been told why.
+            val check = try {
+                hostedServerPermitsSend(splitAddresses(to, cc, bcc), named)
             } finally {
                 hostedCheckRunning = false
             }
@@ -1211,8 +1239,10 @@ class ComposeActivity : LockedActivity() {
             val unchanged = listOf(to, cc, bcc) ==
                 listOf(toInput, ccInput, bccInput).map { it.commaJoinedRecipients() }
             // Changed while the server was asked: the answer is about other people. Send stays offered.
-            if (mayGo && unchanged) {
-                exportAndSend(to, cc, bcc, subject, sendAt, session)
+            if (check != null && unchanged) {
+                // On a hosted server the message goes to exactly what was looked up.
+                val field = { text: String -> if (check == HostedCheck.NotHosted) text else oneFormOf(text) }
+                exportAndSend(field(to), field(cc), field(bcc), subject, sendAt, session)
             } else {
                 applySendAvailability()
             }
@@ -1222,12 +1252,11 @@ class ComposeActivity : LockedActivity() {
     private fun encryptIsOn(): Boolean = encryptChip.isChecked && encryptChip.visibility == View.VISIBLE
 
     /** A hosted server takes mail to its own addresses only encrypted. Asked for exactly the
-     *  recipients of this send; false once the user has been told why it stops. */
-    private suspend fun hostedServerPermitsSend(addresses: List<String>): Boolean {
+     *  recipients of this send; [named] were told before the tap to get a readable copy. The answer
+     *  that lets it go, or null once the user has been told why it stops. */
+    private suspend fun hostedServerPermitsSend(addresses: List<String>, named: Set<String>): HostedCheck? {
         val check = pgpController.hostedCheck(addresses)
-        if (isFinishing || isDestroyed) return false
-        // Who was named before this tap: the answer below may name more, and they wait for the next one.
-        val named = namedReadable
+        if (isFinishing || isDestroyed) return null
         if (check is HostedCheck.Known) {
             // The answer is newer than any preflight still running.
             preflightJob?.cancel()
@@ -1237,7 +1266,11 @@ class ComposeActivity : LockedActivity() {
         val step = hostedSendStep(check, encryptIsOn(), canEncryptHere(), named)
         mustStayEncrypted = check != HostedCheck.NotHosted && encryptIsOn()
         when (step) {
-            HostedSendStep.GO, HostedSendStep.ENCRYPT -> return true
+            HostedSendStep.GO, HostedSendStep.ENCRYPT -> return check
+            HostedSendStep.BAD_ADDRESS -> explainEncryptionRequired(
+                getString(R.string.compose_hosted_nothing_sent, badAddressText((check as HostedCheck.NotAddresses).entries)),
+                webmailHelps = false,
+            )
             HostedSendStep.STOP_UNKNOWN ->
                 Toast.makeText(this, R.string.compose_hosted_unknown, Toast.LENGTH_LONG).show()
             HostedSendStep.NAME_READABLE ->
@@ -1249,7 +1282,7 @@ class ComposeActivity : LockedActivity() {
             HostedSendStep.WEBMAIL ->
                 explainEncryptionRequired(getString(R.string.compose_hosted_needs_webmail), webmailHelps = true)
         }
-        return false
+        return null
     }
 
     /** Nothing was sent, and the composition stays. */
@@ -1316,11 +1349,11 @@ class ComposeActivity : LockedActivity() {
     }
 
     /** Mail without a subject is legal and sometimes meant; ask rather than refuse. */
-    private fun confirmEmptySubject(sendAt: Instant?) {
+    private fun confirmEmptySubject(sendAt: Instant?, named: Set<String>) {
         AlertDialog.Builder(this)
             .setTitle(R.string.compose_empty_subject_title)
             .setNegativeButton(R.string.compose_empty_subject_add) { _, _ -> subjectField.requestFocus() }
-            .setPositiveButton(R.string.compose_empty_subject_send) { _, _ -> sendEmail(allowEmptySubject = true, sendAt = sendAt) }
+            .setPositiveButton(R.string.compose_empty_subject_send) { _, _ -> sendEmail(true, sendAt, named) }
             .showThemed()
     }
 

@@ -687,28 +687,32 @@ class EmailDetailActivity : LockedActivity() {
     }
 
     /** Shows "Encrypted on arrival" when the decrypted root carries the arrival-seal downgrade
-     *  marker, or "PGP: encrypted" / "PGP: could not decrypt" otherwise. */
+     *  marker, "Partly encrypted" / "Not end-to-end encrypted" for a Sent copy that records a readable
+     *  copy, or "PGP: encrypted" / "PGP: could not decrypt" otherwise. */
     private fun renderEncryptionBadge(
         state: PgpMessageState,
         protection: org.kysecurity.mail.pgp.MessageProtection? = null,
+        copies: org.kysecurity.mail.pgp.SentCopies? = null,
     ) {
         pgpProtectionDetails.visibility = View.GONE
         pgpProtectionDetails.text = ""
         pgpEncryptedBadge.setOnClickListener(null)
-        val label = org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(state, protection)
+        val label = org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(state, protection, copies)
         pgpEncryptedBadge.visibility = if (label == null) View.GONE else View.VISIBLE
         if (label == null) return
         pgpEncryptedBadge.setText(label)
         applyStatusBadgeTheme(
             this,
             pgpEncryptedBadge,
-            if (state == PgpMessageState.DECRYPT_FAILED) StatusTone.DANGER else StatusTone.SUCCESS,
+            when {
+                state == PgpMessageState.DECRYPT_FAILED -> StatusTone.DANGER
+                copies != null -> StatusTone.WARNING
+                else -> StatusTone.SUCCESS
+            },
         )
-        if (protection != null && state != PgpMessageState.DECRYPT_FAILED) {
-            val detailRes = when (protection) {
-                org.kysecurity.mail.pgp.MessageProtection.ARRIVAL -> R.string.email_pgp_protection_arrival_details
-            }
-            pgpProtectionDetails.setText(detailRes)
+        if ((protection != null || copies != null) && state != PgpMessageState.DECRYPT_FAILED) {
+            pgpProtectionDetails.text =
+                if (copies != null) copiesText(copies) else getString(R.string.email_pgp_protection_arrival_details)
             pgpEncryptedBadge.isClickable = true
             pgpEncryptedBadge.isFocusable = true
             pgpEncryptedBadge.setOnClickListener {
@@ -716,6 +720,20 @@ class EmailDetailActivity : LockedActivity() {
                     if (pgpProtectionDetails.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             }
         }
+    }
+
+    private fun copiesText(copies: org.kysecurity.mail.pgp.SentCopies): String {
+        fun line(people: org.kysecurity.mail.pgp.CopyRecipients, named: Int, unclear: Int): String {
+            if (people.shown.isEmpty()) return getString(unclear)
+            val list = people.shown.joinToString(", ")
+            return getString(named, if (people.hidden) getString(R.string.email_pgp_copies_others, list) else list)
+        }
+        return listOfNotNull(
+            line(copies.encrypted, R.string.email_pgp_copies_encrypted, R.string.email_pgp_copies_encrypted_unclear)
+                .takeIf { copies.encrypted.any },
+            line(copies.readable, R.string.email_pgp_copies_readable, R.string.email_pgp_copies_readable_unclear),
+            getString(R.string.email_pgp_copies_note),
+        ).joinToString(" ")
     }
 
     /** Shared by [renderPgpBar] and [renderReadOutcome] so the wording cannot drift. */
@@ -803,8 +821,8 @@ class EmailDetailActivity : LockedActivity() {
                 imagesBlockedBar.visibility = if (plainText == null && rendered.hasRemoteImages) View.VISIBLE else View.GONE
                 // The real subject from the encrypted part's protected headers; the envelope one is a placeholder.
                 outcome.body.protectedSubject?.let { subjectView.text = it }
-                if (outcome.protection != null) {
-                    renderEncryptionBadge(PgpMessageState.CLIENT_PROTECTED, outcome.protection)
+                if (outcome.protection != null || outcome.sentCopies != null) {
+                    renderEncryptionBadge(PgpMessageState.CLIENT_PROTECTED, outcome.protection, outcome.sentCopies)
                 }
                 // The verdict actually safe to display — see displaySignatureVerdict's KDoc for why
                 // this can differ from outcome.signature itself.

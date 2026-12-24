@@ -100,4 +100,48 @@ class MessageProtectionTest {
         )
         assertNull(pgpEncryptionBadgeOf(PgpMessageState.NONE, MessageProtection.ARRIVAL))
     }
+
+    private fun copies(encrypted: String?, readable: String?): SentCopies? {
+        val headers = listOfNotNull(encrypted?.let { "X-KyPost-Encrypted-Recipients: $it\r\n" }, readable?.let { "X-KyPost-Readable-Recipients: $it\r\n" })
+        val raw = headers.joinToString("") + "Content-Type: text/plain; charset=utf-8\r\n\r\nBody\r\n"
+        return requireNotNull(PgpMimeReader.read(raw.toByteArray(Charsets.UTF_8))).sentCopies
+    }
+
+    private fun badge(copies: SentCopies?, protection: MessageProtection? = null) =
+        pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, protection, copies)
+
+    @Test
+    fun aRecordedReadableCopyDecidesTheLabelInWhateverFormItIsWritten() {
+        for ((list, shown) in mapOf(
+            "b@y.test" to listOf("b@y.test"),
+            "<b@y.test>" to listOf("b@y.test"),
+            "Bob <b@y.test>, c@y.test" to listOf("b@y.test", "c@y.test"),
+            "\"Smith, Bob\" <b@y.test>, <c@y.test>" to listOf("b@y.test", "c@y.test"),
+        )) {
+            val alone = requireNotNull(copies(null, list))
+            assertEquals(CopyRecipients(any = true, shown = shown, hidden = false), alone.readable)
+            assertEquals(R.string.email_pgp_badge_not_end_to_end, badge(alone))
+            assertEquals(R.string.email_pgp_badge_partly_encrypted, badge(copies("a@x.test", list), MessageProtection.ARRIVAL))
+            assertEquals(R.string.email_pgp_badge_partly_encrypted, badge(copies(list, "a@x.test")))
+        }
+    }
+
+    @Test
+    fun whatIsNoAddressIsNeverShownAndStillCounts() {
+        for (list in listOf("Call this number now, https://evil.test", "<>", ",", "a b@y.test", "x\u202e@y.test")) {
+            val both = requireNotNull(copies(list, list))
+            assertEquals(emptyList<String>(), both.readable.shown + both.encrypted.shown)
+            assertEquals(R.string.email_pgp_badge_partly_encrypted, badge(both))
+            assertEquals(R.string.email_pgp_badge_not_end_to_end, badge(copies(null, list)))
+        }
+        val some = requireNotNull(copies(null, "Smith, Bob <b@y.test>")).readable
+        assertEquals(CopyRecipients(any = true, shown = listOf("b@y.test"), hidden = true), some)
+    }
+
+    @Test
+    fun aSentCopyWithoutAReadableOneKeepsItsLabel() {
+        assertNull(copies("a@x.test, b@y.test", null))
+        assertNull(copies("a@x.test", " "))
+        assertEquals(R.string.email_pgp_badge_encrypted, badge(null))
+    }
 }

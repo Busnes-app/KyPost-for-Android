@@ -666,7 +666,19 @@ Owns production Android app code and resources.
   send: it never means "no key". `MailOutcome.EncryptionRequired` is the server's own refusal
   (409 `encryption_required`) on either route; `noKey` lists those without a key, and webmail can't
   help with them. Never say why an address has none: the server doesn't either, since that would give
-  masked addresses away. Self-hosted servers are unchanged.
+  masked addresses away. Whoever is on `HOSTED_MAIL_DOMAIN` or on a domain of the account's own
+  addresses counts as on the server whatever it answers (`hostedCheckOf`; exact match, never a
+  suffix); without the account's addresses the answer is `Unknown`. On a hosted server every
+  recipient has one form (`mail/MailAddress.kt`, cases shared with the server and webmail in
+  `recipient-addresses.json`): the lookup, the domain rule and the message use it, and an entry
+  without one stops the send with what is wrong. Who was named before Send is
+  read first at the tap, before a typed address becomes a chip: a check that starts then, even one
+  that answers inside the tap, has told nobody, and neither has the question about a missing subject.
+  Self-hosted servers are unchanged.
+- **A Sent copy that records a readable copy** (`X-KyPost-Readable-Recipients` in the ciphertext,
+  written by webmail) decides the reader's badge (`pgp/SentCopies.kt`): "Partly encrypted" or "Not
+  end-to-end encrypted". The header being there counts, not whether its entries can be shown. This app
+  never sends both kinds in one message, so it writes neither header.
 - **Client-side encrypted send.** A client-custody account on an **enrolled** device encrypts and
   signs on the phone and posts ciphertext to `POST /api/mail/send-pgp`; it no longer falls back to
   webmail. `pgpComposeStateOf(hasIdentity, protection, deviceEnrolled, accountAddress)` is the whole

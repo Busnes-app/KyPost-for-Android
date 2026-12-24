@@ -367,6 +367,35 @@ class ComposePgpControllerTest {
         assertEquals(HostedCheck.NotHosted, controllerWith(recipientBody = body(true)).hostedCheck(asked))
     }
 
+    /** A server that calls everyone an outsider changes nothing for our domain and the account's. */
+    @Test
+    fun hostedCheck_knowsItsOwnDomainsWithoutTheServer() = runBlocking {
+        val asked = listOf("a@krotrimail.com", "b@company.example", "c@alias.example", "d@far.example")
+        val controller = controllerWith(
+            bootstrapBody = """{"hasIdentity":true,"protection":"client","accountAddresses":["me@company.example","me@alias.example"]}""",
+            recipientBody = asked.joinToString(",", """{"results":[""", "]}") { """{"address":"$it","hasKey":false}""" },
+            serverUrl = HOSTED,
+        )
+        assertEquals(HostedCheck.Known(emptyList(), asked.take(3), asked.drop(3)), controller.hostedCheck(asked))
+        // Without the account's addresses the answer can't be checked against them.
+        ComposePgpController.resetSessionCache()
+        assertEquals(HostedCheck.Unknown, controllerWith(bootstrapBody = "no", recipientBody = """{"results":[{"address":"d@far.example"}]}""", serverUrl = HOSTED).hostedCheck(listOf("d@far.example")))
+    }
+
+    /** The lookup, the domain rule and the message all use one form of an address. */
+    @Test
+    fun hostedCheck_asksForEachAddressInItsOneForm() = runBlocking {
+        val controller = controllerWith(
+            bootstrapBody = """{"hasIdentity":true,"protection":"client","accountAddresses":["me@company.example"]}""",
+            recipientBody = """{"results":[{"address":"bob@company.example","hasKey":false},{"address":"out@far.example","hasKey":false}]}""",
+            serverUrl = HOSTED,
+        )
+        val written = listOf("bob@company.example (Bob)", "Bob <\"bob\"@COMPANY.example>", "out@far.example(Out)")
+        assertEquals(HostedCheck.Known(emptyList(), listOf("bob@company.example"), listOf("out@far.example")), controller.hostedCheck(written))
+        assertEquals(HostedCheck.NotAddresses(listOf("bob@company.example eve")), controller.hostedCheck(written + "bob@company.example eve"))
+        assertEquals("bob@company.example,out@far.example", oneFormOf(written.joinToString(", ")))
+    }
+
     /** Not an answer, so never "nobody has a key". */
     @Test
     fun hostedCheck_isUnknownWhenTheLookupFailsOrLeavesSomeoneOut() = runBlocking {

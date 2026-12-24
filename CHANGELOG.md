@@ -5,7 +5,10 @@
 - On hosted servers, Encrypt turns on by itself when a recipient has a key there, and stays on. An
   address on the server without a key can't be sent to yet. Compose names anyone outside who gets a
   readable copy before it is sent. A message to both kinds of people is kept and can be finished in
-  webmail. If the keys can't be checked, nothing is sent. Self-hosted servers are unchanged.
+  webmail. If the keys can't be checked, nothing is sent. Nobody on the service's mail domain or your
+  own gets a readable copy, whatever the server says. An address nothing can be sent to is named,
+  with what is wrong with it. A Sent copy from webmail says who got a
+  readable copy instead of just "encrypted". Self-hosted servers are unchanged.
 - Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected
   answer. They are deleted only when you unpair, or when two separate checks confirm the phone
   was removed from your account. Every open screen of the account then closes and a notification

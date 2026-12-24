@@ -21,6 +21,18 @@ fun addressFromHeader(raw: String): String {
     return if (candidate.contains('@')) candidate else ""
 }
 
+/** One address per entry of a header list, "" for an entry that has none. A comma inside a quoted
+ *  name splits nothing. The rule shared with webmail (`lib/addressText.ts`). */
+fun entryAddresses(list: String): List<String> {
+    val entries = mutableListOf(StringBuilder())
+    var quoted = false
+    for (char in list) {
+        if (char == '"') quoted = !quoted
+        if (char == ',' && !quoted) entries += StringBuilder() else entries.last().append(char)
+    }
+    return entries.map { it.toString() }.filter { it.isNotBlank() }.map(::addressFromHeader)
+}
+
 /** Sender, To and Cc without the user's [own] addresses, unless nobody else is left. */
 fun replyAllRecipients(sender: String, to: List<String>, cc: List<String>, own: List<String>): List<String> {
     val all = (listOf(sender) + to + cc).map(::addressFromHeader)

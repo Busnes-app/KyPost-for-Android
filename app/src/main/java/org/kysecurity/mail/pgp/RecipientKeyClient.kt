@@ -24,6 +24,8 @@ sealed class RecipientKeyResult {
         val mustEncrypt: List<String> = emptyList(),
         /** On that server without a key this app can use, while it takes nothing readable for them. */
         val refused: List<String> = emptyList(),
+        /** Have a key, but the server doesn't count them among its own addresses. */
+        val outsideWithKey: List<String> = emptyList(),
         /** Asked about, but not in the answer. */
         val unanswered: List<String> = emptyList(),
     ) : RecipientKeyResult()
@@ -89,6 +91,7 @@ class RecipientKeyClient(
             keyless = parsed.results.filter { !it.hasKey }.map { it.address },
             mustEncrypt = parsed.results.filter { it.hosted && it.hasKey }.map { it.address },
             refused = parsed.results.filter { parsed.encryptedOnly && it.hosted && !it.hasKey }.map { it.address },
+            outsideWithKey = parsed.results.filter { !it.hosted && it.hasKey }.map { it.address },
             unanswered = addresses.filter { it.trim().lowercase() !in answered },
         )
     }

@@ -1,9 +1,13 @@
 package org.kysecurity.mail
 
 import android.content.Context
+import org.kysecurity.mail.contacts.HOSTED_MAIL_DOMAIN
 import org.kysecurity.mail.contacts.requiresEncryptedBook
+import org.kysecurity.mail.mail.mailAddress
+import org.kysecurity.mail.mail.mailDomain
 import org.kysecurity.mail.pgp.EnrollmentVault
 import org.kysecurity.mail.pgp.HostedCheck
+import org.kysecurity.mail.pgp.hostedCheckOf
 import org.kysecurity.mail.pgp.PgpBootstrapClient
 import org.kysecurity.mail.pgp.PgpBootstrapResult
 import org.kysecurity.mail.pgp.PgpComposeState
@@ -29,6 +33,10 @@ fun splitAddresses(vararg commaJoined: String): List<String> {
         .filter { it.isNotEmpty() }
         .filter { seen.add(it.lowercase()) }
 }
+
+/** A recipient field as it goes to a hosted server: each address once, in its one form. */
+internal fun oneFormOf(commaJoined: String): String =
+    splitAddresses(splitAddresses(commaJoined).joinToString(",", transform = ::mailAddress)).joinToString(",")
 
 /** Nothing here decides whether to send: the relay's 409 is the gate, not this preflight. */
 class ComposePgpController(
@@ -104,18 +112,27 @@ class ComposePgpController(
         }
     }
 
-    /** What the hosted server says about [addresses]; [HostedCheck.NotHosted] without any request. */
+    /** What the hosted server says about [addresses], each in its one form ([mailAddress]);
+     *  [HostedCheck.NotHosted] without any request. */
     internal suspend fun hostedCheck(addresses: List<String>): HostedCheck {
         val pairing = withContext(Dispatchers.IO) { pairingProvider() }
         if (pairing == null || pairingUrl(pairing.serverUrl)?.requiresEncryptedBook() != true) return HostedCheck.NotHosted
         val deviceId = pairing.deviceId
         val deviceSecret = pairing.deviceSecret
         if (deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return HostedCheck.Unknown
-        return when (val result = recipientKeyClient.check(pairing.serverUrl, deviceId, deviceSecret, addresses)) {
+        val unusable = addresses.filter { mailAddress(it).isEmpty() }
+        if (unusable.isNotEmpty()) return HostedCheck.NotAddresses(unusable)
+        val asked = addresses.map(::mailAddress).distinctBy { it.lowercase() }
+        return when (val result = recipientKeyClient.check(pairing.serverUrl, deviceId, deviceSecret, asked)) {
             is RecipientKeyResult.Success -> if (result.unanswered.isNotEmpty()) {
                 HostedCheck.Unknown
             } else {
-                HostedCheck.Known(result.mustEncrypt, result.refused, result.keyless - result.refused.toSet())
+                // Without the account's own addresses the answer can't be checked against them.
+                val account = bootstrap() ?: return HostedCheck.Unknown
+                hostedCheckOf(
+                    result,
+                    (account.addresses + account.accountAddress).map(::mailDomain).filterTo(mutableSetOf(HOSTED_MAIL_DOMAIN)) { it.isNotEmpty() },
+                )
             }
             is RecipientKeyResult.Failed -> HostedCheck.Unknown
         }

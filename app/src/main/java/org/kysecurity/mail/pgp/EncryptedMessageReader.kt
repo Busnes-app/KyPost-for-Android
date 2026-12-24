@@ -17,6 +17,8 @@ internal sealed class ReadOutcome {
         /** Local classification of arrival-sealed vs sender-encrypted ciphertext; null when ambiguous
          *  or for signed-only messages. Never taken from server metadata. */
         val protection: MessageProtection? = null,
+        /** Set for an encrypted message that records a readable copy; see [sentCopiesOf]. */
+        val sentCopies: SentCopies? = null,
     ) : ReadOutcome() {
         /** Redacted: the body is a decrypted message. Enforced by `SourceRulesTest`. */
         override fun toString(): String = "Decrypted(redacted)"
@@ -208,6 +210,7 @@ internal class EncryptedMessageReader(
             displayVerdict,
             payload.resolvedSender,
             protection,
+            sentCopies = body.sentCopies,
         )
     }
 }

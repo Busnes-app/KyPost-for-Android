@@ -60,11 +60,13 @@ fun classifyMessageProtection(rootContentType: String?): MessageProtection? {
     return null
 }
 
-/** The reader's encryption badge: arrival-sealed downgrade when marked, generic encrypted otherwise. Null: not encrypted. */
+/** The reader's encryption badge: what a Sent copy records about a readable copy comes first, then the arrival-sealed downgrade when marked, generic encrypted otherwise. Null: not encrypted. */
 @androidx.annotation.StringRes
-fun pgpEncryptionBadgeOf(state: PgpMessageState, protection: MessageProtection? = null): Int? = when {
+fun pgpEncryptionBadgeOf(state: PgpMessageState, protection: MessageProtection? = null, copies: SentCopies? = null): Int? = when {
     state == PgpMessageState.NONE -> null
     state == PgpMessageState.DECRYPT_FAILED -> org.kysecurity.mail.R.string.email_pgp_badge_decrypt_failed
+    copies != null && copies.encrypted.any -> org.kysecurity.mail.R.string.email_pgp_badge_partly_encrypted
+    copies != null -> org.kysecurity.mail.R.string.email_pgp_badge_not_end_to_end
     protection == MessageProtection.ARRIVAL -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted_on_arrival
     else -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted
 }
