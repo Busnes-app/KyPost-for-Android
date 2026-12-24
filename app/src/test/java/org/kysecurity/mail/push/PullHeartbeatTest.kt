@@ -2,13 +2,22 @@ package org.kysecurity.mail.push
 
 import org.kysecurity.mail.testing.FakeCallFactory
 import org.kysecurity.mail.testing.response
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -33,7 +42,7 @@ class PullHeartbeatTest {
     private val threshold = PullSyncCoordinator.PUSH_QUIET_THRESHOLD_MS
     private val now = 10 * threshold
 
-    private class Harness(store: FakePushStore, now: Long, body: String, onRefresh: () -> Unit = {}) {
+    private class Harness(store: FakePushStore, now: Long, body: String, onRefresh: () -> Unit = {}, pauseMs: Long = 0, onRequest: () -> Unit = {}) {
         val requests = AtomicInteger()
         val shown = mutableListOf<IncomingPush>()
         val armed = AtomicInteger()
@@ -43,6 +52,7 @@ class PullHeartbeatTest {
             pullClient = PullNotificationClient(
                 callFactory = FakeCallFactory { req ->
                     requests.incrementAndGet()
+                    onRequest()
                     response(req, body, 200)
                 },
             ),
@@ -50,6 +60,7 @@ class PullHeartbeatTest {
             ensurePeriodic = { armed.incrementAndGet() },
             refreshCapabilities = { refreshed.incrementAndGet(); onRefresh() },
             clock = { now },
+            askPauseMs = pauseMs,
         )
     }
 
@@ -90,6 +101,61 @@ class PullHeartbeatTest {
         // A PUSH answer is not "stop polling": the mode stays and the worker stays armed.
         assertEquals(DeliveryMode.PUSH, store.currentDeliveryMode())
         assertEquals(1, h.armed.get())
+    }
+
+    /** A push came that could not be used: it says that something is there. As old entries as in a heartbeat. */
+    @Test
+    fun pushModeWithARecentPush_pollsWhenAskedTo() = runBlocking {
+        val store = pushModeStore(lastPushAt = now - 1)
+        val body = """{"deliveryMode":"push","cursor":2,"notifications":[
+            ${queued(1, "ancient", now - 2 * threshold - 1)}, ${queued(2, "new", now - 1)}]}"""
+        val h = Harness(store, now, body)
+
+        assertEquals(PullOutcome.Pulled(1), h.coordinator.pullOnce(evenIfHealthy = true))
+        assertEquals(listOf("new"), h.shown.map { (it as IncomingPush.Mail).payload.messageId })
+    }
+
+    /** Pushes that couldn't be used ask one after the other, and not faster than the pause. */
+    @Test
+    fun asksKeepAPauseBetweenThem() = runBlocking {
+        val started = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val h = Harness(pushModeStore(lastPushAt = now), now, """{"deliveryMode":"push","cursor":0,"notifications":[]}""",
+            pauseMs = 300, onRequest = { started += System.nanoTime() / 1_000_000 })
+
+        (1..3).map { async(Dispatchers.IO) { h.coordinator.pullOnce(evenIfHealthy = true) } }.awaitAll()
+
+        assertEquals(3, started.size)
+        for ((earlier, later) in started.zipWithNext()) assertTrue("${later - earlier} ms", later - earlier >= 299)
+    }
+
+    /** A later push takes its place. What it has begun it finishes: a mail that is stored is also shown. */
+    @Test
+    fun anAskThatIsCancelledFinishesItsPull() = runBlocking {
+        val body = """{"deliveryMode":"push","cursor":1,"notifications":[${queued(1, "msg-1", now)}]}"""
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val h = Harness(pushModeStore(lastPushAt = now), now, body, pauseMs = 60_000, onRequest = { asked.countDown(); answer.await() })
+
+        val first = launch(Dispatchers.IO) { h.coordinator.pullOnce(evenIfHealthy = true) }
+        assertTrue(asked.await(5, TimeUnit.SECONDS))
+        first.cancel()
+        answer.countDown()
+        first.join()
+        assertEquals(1, h.shown.size)
+
+        // One that still waits for the pause can be stopped at once.
+        val second = launch(Dispatchers.IO) { h.coordinator.pullOnce(evenIfHealthy = true) }
+        delay(100)
+        withTimeout(5_000) { second.cancelAndJoin() }
+        assertEquals(1, h.requests.get())
+    }
+
+    /** The phone may sleep, or have no network: without these two the ask comes late or fails first. */
+    @Test
+    fun anAskIsExpeditedAndWaitsForANetwork() {
+        val spec = PullScheduler.nowRequest().workSpec
+        assertTrue(spec.expedited)
+        assertEquals(androidx.work.NetworkType.CONNECTED, spec.constraints.requiredNetworkType)
     }
 
     /** No push ever seen: the registration time is the clock, so a fresh pairing gets the threshold. */

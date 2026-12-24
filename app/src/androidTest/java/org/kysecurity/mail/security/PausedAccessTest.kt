@@ -117,7 +117,7 @@ class PausedAccessTest {
         allowNotifications()
         val manager = context.getSystemService(android.app.NotificationManager::class.java)
         fun shown() = manager.activeNotifications.map { it.notification.extras.getCharSequence("android.title").toString() }
-        fun post(id: String) = PushNotificationDispatcher.show(context, PushPayload(id, "Jane", "Quarterly numbers", emptyList(), 1L))
+        fun post(id: String) = PushNotificationDispatcher.show(context, PushPayload(id, "Jane", "Quarterly numbers", emptyList(), 1L), org.kysecurity.mail.ProcessState.generation())
         pairedWithTheHostedServer()
         post("m-0")
         waitFor { shown().any { "Jane" in it } }

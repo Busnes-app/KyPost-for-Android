@@ -25,6 +25,26 @@ class XWingEnrollmentKeysTest {
         }
     }
 
+    /** An old setup whose report is answered late ends with its own clean-up, when a newer one may be under way. */
+    @Test fun aLateCleanUpOfAnOldSetupLeavesTheNewerSetupsKey() = runBlocking {
+        fun aliases() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.aliases().toList()
+            .filter { it.startsWith(XWingEnrollmentKeys.ALIAS) }.toSet()
+        // The prompt is left open, so nothing is published; the key it would unlock is there already.
+        suspend fun begin() = XWingEnrollmentKeys { null }.also { assertFalse(it.prepare()) }
+        XWingEnrollmentKeys.deleteWrapKey()
+
+        val old = begin()
+        val oldKey = aliases()
+        assertEquals(1, oldKey.size)
+        begin()
+        val newKey = aliases() - oldKey
+        assertEquals("the newer setup shares the old one's key", 1, newKey.size)
+
+        assertTrue(old.deleteKeyPair())
+
+        assertEquals(newKey, aliases())
+    }
+
     @Test fun teardownRevokesEveryOwnedWrapAlias() {
         // Use a software key only as a deletion target, never as an enrollment key.
         val alias = XWingEnrollmentKeys.ALIAS + ".test"

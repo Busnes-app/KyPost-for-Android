@@ -22,6 +22,13 @@ internal interface EnrollmentTransport {
      *  there is no usable pairing, which the ceremony reports as [UnavailableReason.NOT_PAIRED]. */
     suspend fun deviceId(): String?
 
+    /** Before a key is published. Ok only once the server knows of every removal on this device, and
+     *  from then until [endSetup] no other "not enrolled" is sent. */
+    suspend fun beginSetup(): EnrollmentCallResult
+
+    /** On every way out of a setup, also one that never began. */
+    fun endSetup()
+
     suspend fun publishKey(encodedPublicKey: String): EnrollmentCallResult
 
     suspend fun fetchEnvelope(): EnrollmentCallResult

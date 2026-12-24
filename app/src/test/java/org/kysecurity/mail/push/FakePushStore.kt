@@ -78,9 +78,11 @@ internal class FakePushStore(
 
     /** What the last [clearPairing] was asked to keep. */
     var keptContacts: Boolean? = null
+    var onClearPairing: () -> Unit = {}
 
-    override suspend fun clearPairing(keepContacts: Boolean): List<String> {
+    override suspend fun clearPairing(keepContacts: Boolean, routesDealtWith: Boolean): List<String> {
         events += "clearPairing"
+        onClearPairing()
         keptContacts = keepContacts
         // Unconditional, as in SecurePairingStore.clearPairing(): the destructive clear drops the
         // marker whether or not the purge it wraps could prove itself complete.

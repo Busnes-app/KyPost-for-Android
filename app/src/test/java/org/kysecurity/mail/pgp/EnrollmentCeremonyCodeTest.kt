@@ -2,6 +2,7 @@ package org.kysecurity.mail.pgp
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -212,5 +213,48 @@ class EnrollmentCeremonyCodeTest {
         ports.ceremony().run()
 
         assertEquals(EnrollmentUiState.Failed(FailureReason.RATE_LIMITED), ports.states.last())
+    }
+
+    /** The server has not answered the report about older keys: it could still forget the new ones. */
+    @Test
+    fun nothingIsPublishedUntilTheServerHasAnsweredTheRemoval() = runBlocking {
+        for ((answer, reason) in listOf(
+            EnrollmentCallResult.Failed("offline") to FailureReason.NO_ANSWER,
+            EnrollmentCallResult.NotFound to FailureReason.PUBLISH_REJECTED,
+            EnrollmentCallResult.Unauthorized to FailureReason.UNAUTHORIZED,
+            EnrollmentCallResult.RateLimited(30L) to FailureReason.RATE_LIMITED,
+        )) {
+            val ports = FakePorts()
+            ports.transport.beginResult = answer
+
+            ports.ceremony().run()
+
+            assertEquals(EnrollmentUiState.Failed(reason), ports.states.last())
+            assertEquals(0, ports.keys.newKeyPairCalls)
+            assertEquals(0, ports.transport.publishedKeys.size)
+        }
+    }
+
+    /** The same screen goes on once the server answers, and asks about the account again. */
+    @Test
+    fun aSetupTheServerDidNotAnswerCanBeTriedAgain() = runBlocking {
+        val ports = FakePorts(fetchResults = mutableListOf(EnrollmentCallResult.Unauthorized))
+        ports.transport.beginResult = EnrollmentCallResult.Failed("offline")
+        val ceremony = ports.ceremony()
+        ceremony.run()
+        assertTrue(offersCheckAgain(ports.states.last(), ceremony.isIdle))
+
+        ceremony.checkAgain()
+        assertEquals("still no answer", EnrollmentUiState.Failed(FailureReason.NO_ANSWER), ports.states.last())
+
+        ports.transport.beginResult = EnrollmentCallResult.Ok
+        ceremony.checkAgain()
+        assertEquals(1, ports.transport.publishedKeys.size)
+
+        // That run got on and failed for good: nothing is left to try again here.
+        assertEquals(EnrollmentUiState.Failed(FailureReason.UNAUTHORIZED), ports.states.last())
+        assertFalse(offersCheckAgain(ports.states.last(), ceremony.isIdle))
+        ceremony.checkAgain()
+        assertEquals(1, ports.transport.publishedKeys.size)
     }
 }

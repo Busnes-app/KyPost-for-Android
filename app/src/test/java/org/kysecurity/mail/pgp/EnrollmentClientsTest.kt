@@ -258,4 +258,34 @@ class EnrollmentClientsTest {
         assertTrue(result is EnrollmentCallResult.Failed)
         assertTrue("no request may be sent", factory.requests.isEmpty())
     }
+
+    /** One server never says anything, one sends a byte now and then, which satisfies OkHttp's own limits. */
+    @Test
+    fun aStateReportEndsWhenTheServerNeverFinishesAnswering() {
+        for (trickles in listOf(false, true)) {
+            java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+                kotlin.concurrent.thread(isDaemon = true) {
+                    runCatching {
+                        server.accept().use { socket ->
+                            if (trickles) socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 9999\r\n\r\n".toByteArray())
+                            while (true) {
+                                if (trickles) socket.getOutputStream().write(' '.code)
+                                Thread.sleep(50)
+                            }
+                        }
+                    }
+                }
+                // The routes are https only, so the test's own client turns them to the local socket.
+                val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                    val url = chain.request().url.newBuilder().scheme("http").host("127.0.0.1").port(server.localPort).build()
+                    chain.proceed(chain.request().newBuilder().url(url).build())
+                }.build()
+                val clients = EnrollmentClients(callFactory = http, stateTimeoutMillis = 500)
+                val started = System.nanoTime()
+                val result = runBlocking { clients.reportState("https://relay.example.com", "d", "s", EnrollmentReport.NotEnrolled) }
+                assertTrue("trickles=$trickles: $result", result is EnrollmentCallResult.Failed)
+                assertTrue("trickles=$trickles", System.nanoTime() - started < 5_000_000_000)
+            }
+        }
+    }
 }

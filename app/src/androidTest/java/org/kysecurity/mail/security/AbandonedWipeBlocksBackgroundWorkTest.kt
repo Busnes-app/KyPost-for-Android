@@ -3,17 +3,16 @@ package org.kysecurity.mail.security
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.work.Configuration
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
-import androidx.work.testing.WorkManagerTestInitHelper
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -35,16 +34,12 @@ class AbandonedWipeBlocksBackgroundWorkTest {
             .commit()
     }
 
+    @get:Rule
+    val workManager = org.kysecurity.mail.FakeWorkManager()
+
     @Before
     fun setUp() {
         wipeStatePrefs().edit().clear().commit()
-        // An executor that never runs anything: these tests drive workers directly and assert on
-        // what is enqueued, and letting WorkManager run the real ones would make live, credentialed
-        // network calls from a test.
-        WorkManagerTestInitHelper.initializeTestWorkManager(
-            context,
-            Configuration.Builder().setExecutor { }.build(),
-        )
     }
 
     @After

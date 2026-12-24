@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import org.kysecurity.mail.contacts.ContactsRuntime
@@ -54,16 +55,13 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
             SecurityWipe.startupVerdict.complete(verdict)
             if (verdict != null) return@launch
 
+            // Also the first look at the start: [onStart] came before the verdict then.
+            launch { SecurityRuntime.graph(this@KyPostApp).appLockManager.locked.collect { if (!it) askIfRemoved() } }
+
             // Not before the screens: it needs the network, and nothing is paired until it is through.
             if (SecurityWipe.transportsOwed(this@KyPostApp).isNotEmpty()) {
-                runCatching {
-                    val graph = PushRuntime.graph(this@KyPostApp)
-                    // Paired already: this account replaced one that could not be cut off then. It has a
-                    // token that is gone now.
-                    if (graph.syncCoordinator.cutOwedTransports() && graph.repository.isPairedNow()) {
-                        graph.syncCoordinator.syncCurrentPairingToken()
-                    }
-                }.onFailure { android.util.Log.e("KyPostApp", "Could not cut off an old account's notifications", it) }
+                runCatching { PushRuntime.graph(this@KyPostApp).syncCoordinator.registerPairedAccount() }
+                    .onFailure { android.util.Log.e("KyPostApp", "Could not cut off an old account's notifications", it) }
             }
 
             runCatching { DeviceContactsRuntime.graph(this@KyPostApp).bootstrapIfEnabled() }
@@ -88,10 +86,21 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
 
         runCatching { PushRuntime.graph(this).pullCoordinator.pullNowAsync() }
             .onFailure { android.util.Log.e("KyPostApp", "Failed to pull", it) }
+        askIfRemoved()
         runCatching { ContactsRuntime.graph(this).coordinator.syncNowAsync() }
             .onFailure { android.util.Log.e("KyPostApp", "Failed to sync contacts (relay)", it) }
         runCatching { DeviceContactsRuntime.graph(this).coordinator.syncNowAsync() }
             .onFailure { android.util.Log.e("KyPostApp", "Failed to sync contacts (device)", it) }
+    }
+
+    /** While the app is in front and open only, like the syncs in [onStart]. */
+    private fun askIfRemoved() {
+        appScope.launch {
+            if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
+            if (SecurityWipe.blockedByAbandonedWipe(this@KyPostApp) || SecurityRuntime.graph(this@KyPostApp).appLockManager.isLockedNow()) return@launch
+            runCatching { PushRuntime.graph(this@KyPostApp).access.recheckOnReturn() }
+                .onFailure { android.util.Log.e("KyPostApp", "Could not ask whether this phone was removed", it) }
+        }
     }
 
     /** Monotonic. Zero means "foreground, or the grace window is already resolved". */

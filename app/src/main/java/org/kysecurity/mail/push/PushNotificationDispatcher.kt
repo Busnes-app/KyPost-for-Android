@@ -109,8 +109,8 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
 
     /** Posts a new-mail notification. Ordinary lock-screen redaction is delegated to
      *  setPublicVersion; [contentSuppressed] is the stronger gate that withholds content from the
-     *  notification altogether. */
-    fun show(context: Context, payload: PushPayload) {
+     *  notification altogether. [session] is the one it came for: see [postNotification]. */
+    fun show(context: Context, payload: PushPayload, session: Long) {
         val access = PushRuntime.graph(context).access
         // A push is also the moment the server is likely back.
         if (access.isPaused) access.recheckOnPush()
@@ -125,9 +125,9 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
         // Decided and posted in one step, so a pause that begins now finds the row and removes it.
         access.withPause { pause ->
             when (pause) {
-                null -> postNotification(context, notificationId, full)
+                null -> postNotification(context, notificationId, full, session)
                 // Made up by opening the app, so say that much and no more.
-                PauseReason.OUTAGE -> postNotification(context, notificationId, redacted)
+                PauseReason.OUTAGE -> postNotification(context, notificationId, redacted, session)
                 PauseReason.SIGN_IN, PauseReason.ORG_INACTIVE, PauseReason.REVOKED -> Unit
             }
         }
@@ -168,8 +168,35 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             .forEach { manager.cancel(it.tag, it.id) }
     }
 
-    fun cancelMail(context: Context, payload: PushPayload) =
-        NotificationManagerCompat.from(context).cancel(uniqueNotificationId("mail-${payload.messageId}"))
+    /** Never one [stableNotificationId] gives out: those are not negative. */
+    internal const val ACCOUNT_REMOVED_ID = -1
+
+    /** The account is gone, so there is nothing to withhold and nothing to open but the app. */
+    fun showAccountRemoved(context: Context, allDeleted: Boolean) {
+        ensureChannel(context)
+        if (!notificationsAllowed(context)) return
+        val id = ACCOUNT_REMOVED_ID
+        val open = PendingIntent.getActivity(
+            context,
+            id,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = context.getString(if (allDeleted) R.string.account_removed_text else R.string.account_removed_text_incomplete)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.account_removed_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(open)
+            .build()
+        postNotification(context, id, notification, org.kysecurity.mail.ProcessState.generation()) // the session after the deletion
+    }
+
+    /** [showAccountRemoved] says that nothing is paired, so it ends before something is. */
+    fun dismissAccountRemoved(context: Context) = NotificationManagerCompat.from(context).cancel(ACCOUNT_REMOVED_ID)
 
     /** The tap target for a mail notification. Both forms of the row carry the same one — the
      *  unlock gate is on the Activity, not on which form was tapped. */
@@ -222,12 +249,12 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
     }
 
     /** No Approve/Deny actions on purpose: they fire from the lock screen with no authentication. */
-    fun showMfaChallenge(context: Context, payload: MfaChallengePayload) {
+    fun showMfaChallenge(context: Context, payload: MfaChallengePayload, session: Long) {
         val tracker = PushRuntime.graph(context).mfaChallengeTracker
         val burst = tracker.liveCount() >= MFA_BURST_THRESHOLD
         val alert = tracker.shouldSuppressAlert(MFA_ALERT_COOLDOWN_MS)
         // Tracked only once a notification is actually on screen; the cooldown rolls back on failure.
-        val notificationId = postMfaNotification(context, payload, burst, alert.suppress)
+        val notificationId = postMfaNotification(context, payload, burst, alert.suppress, session)
             ?: return tracker.restoreAlertCooldown(alert.previousAlertAtEpochMs)
 
         synchronized(postedNotificationIds) {
@@ -247,11 +274,11 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
     }
 
     /** Re-posts the row after a failed response; never re-marks, which would extend the window. */
-    fun repostMfaChallenge(context: Context, payload: MfaChallengePayload) {
+    fun repostMfaChallenge(context: Context, payload: MfaChallengePayload, session: Long) {
         // Only what is still answerable: a wrong match burns the challenge before the deny is sent.
         if (!PushRuntime.graph(context).mfaChallengeTracker.isPending(payload.challengeId)) return
         val burst = synchronized(postedNotificationIds) { burstChallengeId == payload.challengeId }
-        postMfaNotification(context, payload, burst, silent = true)
+        postMfaNotification(context, payload, burst, silent = true, session)
     }
 
     /** Builds and posts the row, returning its id, or null if nothing was posted. */
@@ -260,6 +287,7 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
         payload: MfaChallengePayload,
         burst: Boolean,
         silent: Boolean,
+        session: Long,
     ): Int? {
         ensureMfaChannel(context)
         val notificationId = if (burst) MFA_BURST_NOTIFICATION_ID else mfaNotificationId(payload.challengeId)
@@ -291,7 +319,7 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             .setContentIntent(tapPendingIntent)
             .build()
 
-        return if (postNotification(context, notificationId, notification)) notificationId else null
+        return if (postNotification(context, notificationId, notification, session)) notificationId else null
     }
 
     /** Rebuilds the payload an [mfaApprovalIntent] was assembled from; kept next to its inverse. */
@@ -319,12 +347,29 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             .putExtra(EXTRA_MFA_MATCH_DIGITS, payload.matchDigits)
             .putExtra(EXTRA_MFA_DECOY_DIGITS, payload.decoyDigits.toTypedArray())
 
-    /** Single exit point: POST_NOTIFICATIONS can be revoked between the check and this call. */
-    private fun postNotification(context: Context, id: Int, notification: android.app.Notification): Boolean {
+    /** Called with what is about to be posted, at the last moment before it is. */
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    internal var postingForTest: ((android.app.Notification) -> Unit)? = null
+
+    /** Single exit point: POST_NOTIFICATIONS can be revoked between the check and this call.
+     *
+     *  Nothing is posted once [session] has ended, and it can't end in between: taking a notification
+     *  back doesn't take it back from other apps that read them, or from Android's history. */
+    private fun postNotification(
+        context: Context,
+        id: Int,
+        notification: android.app.Notification,
+        session: Long,
+    ): Boolean {
         if (!notificationsAllowed(context)) return false
+        val manager = NotificationManagerCompat.from(context)
         return try {
-            NotificationManagerCompat.from(context).notify(id, notification)
-            true
+            org.kysecurity.mail.ProcessState.whileCurrent(session) {
+                postingForTest?.invoke(notification)
+                manager.notify(id, notification)
+                true
+            } ?: false
         } catch (e: SecurityException) {
             android.util.Log.w("PushNotifications", "POST_NOTIFICATIONS revoked; dropping notification", e)
             false
