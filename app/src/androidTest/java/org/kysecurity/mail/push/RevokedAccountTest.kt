@@ -128,6 +128,7 @@ class RevokedAccountTest {
         PushNotificationDispatcher.showAccountRemoved(context, allDeleted = true)
         val shownBy = System.currentTimeMillis() + 10_000
         while (!noticeIsThere() && System.currentTimeMillis() < shownBy) Thread.sleep(50)
+        assertTrue("never shown, so this proves nothing", noticeIsThere())
         for (credentials in listOf(
             PushRepository.PairingCredentialState.NotGated,
             PushRepository.PairingCredentialState.Unavailable,
@@ -143,7 +144,7 @@ class RevokedAccountTest {
             assertEquals(pairing, graph.securePairingStore.pairing.value)
             assertTrue(graph.access.isPaused)
             Thread.sleep(500) // a notice is withdrawn a moment after it is asked for
-            assertTrue("no other account came, so the notice stays", noticeIsThere())
+            assertTrue("no other account came, so the notice stays: $credentials", noticeIsThere())
 
             // A later write must not bring the refused one along.
             graph.securePairingStore.saveAccess(AccessState(pause = PauseReason.SIGN_IN))
