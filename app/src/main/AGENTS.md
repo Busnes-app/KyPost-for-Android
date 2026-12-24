@@ -659,7 +659,8 @@ Owns production Android app code and resources.
   `requiresEncryptedBook()` on the pairing's host. `ComposePgpController.hostedCheck` asks `/check`
   on every recipient change and again at Send, for exactly those recipients; `hostedSendStep`
   (`pgp/HostedSendRule.kt`) is the whole rule. A key on the server (`hosted`, `hasKey`) turns Encrypt
-  on and locks it. No key there while the server says `encryptedOnly` means nothing can be sent to
+  on and locks it. That is encryption on this phone: with a server-held key Encrypt can be on too, but
+  the server would get the text, so such a message goes to webmail, whatever the chip says. No key there while the server says `encryptedOnly` means nothing can be sent to
   them. Someone outside without a key is named, then gets the ordinary readable send; together with
   someone who has a key the message is refused and offered to webmail, because this app can't put
   both kinds of copies in one send yet. A failed lookup, or one that leaves someone out, stops the
@@ -681,6 +682,10 @@ Owns production Android app code and resources.
   that answers inside the tap, has told nobody, and neither has the question about a missing subject or about when to send.
   An answer about recipients that changed meanwhile touches nothing on screen. `sendStarting` is one
   state from the tap until the dispatch has taken over: nothing else sends, saves or hands off then.
+  Saving a draft shares that state. No readable draft goes to a hosted server either
+  (`PgpComposeState.readableDrafts`, and `RelayMailSource.saveDraft` refuses it). The word given on
+  pickup links covers one message (`isSameMessageAs`): a rebuilt one that differs is asked about again.
+  Pins and contact keys are compared by `addressKey`, never as written: a miss skips the pin in silence.
   Self-hosted servers are unchanged.
 - **A Sent copy that records a readable copy** (`X-KyPost-Readable-Recipients` in the ciphertext,
   written by webmail) decides the reader's badge (`pgp/SentCopies.kt`): "Partly encrypted" or "Not

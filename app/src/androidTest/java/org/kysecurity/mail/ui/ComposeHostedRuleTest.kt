@@ -40,6 +40,7 @@ import org.kysecurity.mail.ComposePgpController
 import org.kysecurity.mail.ComposeSend
 import org.kysecurity.mail.R
 import org.kysecurity.mail.RecipientInputView
+import org.kysecurity.mail.mail.ClientEncryptedMessage
 import org.kysecurity.mail.mail.KEY_LOOKUP_LIMIT_MESSAGE
 import org.kysecurity.mail.mail.MailAccount
 import org.kysecurity.mail.mail.MailOutcome
@@ -125,13 +126,9 @@ class ComposeHostedRuleTest {
         ComposeSend.resetForNewSession()
         MailRuntime.invalidate()
         MailRuntime.sourceForTest = source
+        ComposeActivity.pairingForTest = { PAIRING }
         ComposeActivity.pgpControllerForTest = ComposePgpController(
-            pairingProvider = {
-                PairingData(
-                    subscriberId = "sub-1", serverUrl = "https://mail.krotri.app", registrationUrl = "",
-                    pairingToken = "", deviceId = "d", deviceSecret = "s", pairedAtEpochMs = 0L,
-                ).takeIf { paired }
-            },
+            pairingProvider = { PAIRING.takeIf { paired } },
             mailboxAddresses = { listOf("me@krotri.example") },
             bootstrapClient = PgpBootstrapClient(callFactory = server),
             recipientKeyClient = RecipientKeyClient(callFactory = server),
@@ -146,6 +143,7 @@ class ComposeHostedRuleTest {
         MailRuntime.invalidate()
         ComposeActivity.pgpControllerForTest = null
         ComposeActivity.clientSenderForTest = null
+        ComposeActivity.pairingForTest = null
         ComposePgpController.resetSessionCache()
     }
 
@@ -208,7 +206,7 @@ class ComposeHostedRuleTest {
     @Test
     fun aMixedMessageNamesWhoCannotGetItAndSendsNothingReadable() {
         val resolved = AtomicReference<List<String>?>()
-        ComposeActivity.clientSenderForTest = { transport, _ ->
+        ComposeActivity.clientSenderForTest = { transport ->
             ClientEncryptedSender(
                 opener = object : VaultOpener {
                     override suspend fun open() = error("the vault opens for nobody without a key")
@@ -269,7 +267,7 @@ class ComposeHostedRuleTest {
     fun theMessageGoesToTheAddressThatWasLookedUp() {
         source.sendOutcomes.add(MailOutcome.Success(MailSendOutcome(sentSaved = true, warning = "")))
         compose("out@FAR.example (Out)") { scenario ->
-            scenario.waitFor("the notice") { "out@far.example" in it.notice() }
+            scenario.waitFor("the notice") { "out@far.example" in it.notice() && it.readableNamedForTest() }
             scenario.onActivity { it.sendForTest() }
             scenario.waitForSends(1)
             assertEquals("out@far.example", source.sends.single().to)
@@ -453,6 +451,11 @@ class ComposeHostedRuleTest {
     }
 
     private companion object {
+        val PAIRING = PairingData(
+            subscriberId = "sub-1", serverUrl = "https://mail.krotri.app", registrationUrl = "",
+            pairingToken = "", deviceId = "d", deviceSecret = "s", pairedAtEpochMs = 0L,
+        )
+        val SERVER_HELD = PgpComposeState(canEncrypt = true, canSign = true, handoffToWebmail = false, readableDrafts = false)
         val CLIENT_CUSTODY = PgpComposeState(canEncrypt = true, canSign = true, handoffToWebmail = false, clientSide = true)
     }
 
@@ -613,6 +616,59 @@ class ComposeHostedRuleTest {
             scenario.onActivity { it.sendForTest() }
             scenario.waitFor("the explanation") { it.activeDialogForTest()?.isShowing == true }
             assertEquals(0, source.sends.size)
+        }
+    }
+
+    /** With the key on the server, Encrypt can be on and the text would still leave readable. */
+    @Test
+    fun aKeyOnTheServerSendsAndSavesNothingFromHere() = compose("key@krotri.example") { scenario ->
+        scenario.onActivity {
+            it.applyPgpComposeStateForTest(SERVER_HELD)
+            assertFalse("a readable draft is offered", it.saveDraftOfferedForTest())
+            it.encrypt().isChecked = true
+            it.sendForTest()
+        }
+        scenario.waitFor("the explanation") { it.activeDialogForTest()?.isShowing == true }
+        scenario.onActivity {
+            assertEquals(it.getString(R.string.compose_hosted_needs_webmail), it.activeDialogForTest()!!.findViewById<TextView>(android.R.id.message)!!.text.toString())
+            it.activeDialogForTest()!!.dismiss()
+            it.encrypt().isChecked = false
+            it.saveDraftForTest()
+        }
+        Thread.sleep(1_000)
+        assertEquals(0, source.sends.size + source.encryptedSends.size + source.plainDraftSaves.size)
+    }
+
+    /** The encrypted way: another account's pairing builds no sender, and what leaves names its account. */
+    @Test
+    fun anEncryptedMessageIsBoundToTheAccountThatWasAsked() {
+        val built = AtomicInteger()
+        ComposeActivity.clientSenderForTest = { transport ->
+            built.incrementAndGet()
+            ClientEncryptedSender(
+                opener = object : VaultOpener {
+                    override suspend fun open() = error("unused")
+                    override fun sealedKind() = null
+                },
+                // Hands a message over without a key: this is about whose it is.
+                resolver = { to ->
+                    transport.send(ClientEncryptedMessage(from = "me@krotri.example", to = to, cc = emptyList(), bcc = emptyList(), deliveries = emptyList(), sentCopy = "", mode = "html"))
+                    ResolveResult.Failed("test relay")
+                },
+                transport = transport, localKeys = { emptyList() }, accountAddress = "me@krotri.example", accountFingerprint = { "AA" },
+            )
+        }
+        compose("key@krotri.example") { scenario ->
+            scenario.waitFor("Encrypt to turn on") { it.encrypt().isChecked && !it.encrypt().isEnabled }
+            ComposeActivity.pairingForTest = { PAIRING.copy(subscriberId = "sub-2") }
+            scenario.onActivity { it.sendForTest() }
+            scenario.waitFor("Send to be offered again") { it.sendEnabledForTest() == true }
+            assertEquals("encrypted for another account", 0, built.get())
+
+            ComposeActivity.pairingForTest = { PAIRING }
+            scenario.onActivity { it.sendForTest() }
+            scenario.waitFor("the message to leave") { source.encryptedSends.size == 1 }
+            assertEquals(MailAccount("sub-1", "https://mail.krotri.app"), source.encryptedSends.single().account)
         }
     }
 }

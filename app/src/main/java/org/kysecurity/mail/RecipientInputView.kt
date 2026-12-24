@@ -22,6 +22,7 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import org.kysecurity.mail.contacts.RecipientCandidate
 import org.kysecurity.mail.contacts.isDuplicateRecipient
+import org.kysecurity.mail.contacts.endsRecipient
 import org.kysecurity.mail.contacts.typedRecipient
 import org.kysecurity.mail.mail.splitRecipients
 import org.kysecurity.mail.contacts.matchRanges
@@ -80,10 +81,7 @@ class RecipientInputView @JvmOverloads constructor(
         field.setOnFocusChangeListener { _, _ -> fitFieldToChips() }
         field.doAfterTextChanged { text ->
             fitFieldToChips()
-            // Not inside a quoted name, where both belong to it.
-            if (text != null && (text.endsWith(",") || text.endsWith(" ")) && text.count { it == '"' } % 2 == 0) {
-                commitTypedEmail()
-            }
+            if (endsRecipient(text?.toString().orEmpty())) commitTypedEmail()
         }
     }
 

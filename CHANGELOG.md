@@ -9,9 +9,11 @@
   own gets a readable copy, whatever the server says. An address nothing can be sent to is named,
   with what is wrong with it. A Sent copy from webmail says who got a
   readable copy instead of just "encrypted". On hosted servers a calendar reply by mail goes only to
-  people outside. Self-hosted servers keep their rules for sending.
+  people outside. With a mail key kept on the server, mail to people there and drafts are written in
+  webmail. Self-hosted servers keep their rules for sending.
 - Compose takes more kinds of addresses, such as long and international domains, and a comma inside a
-  quoted name no longer splits a recipient. An account without a mail key opens webmail from Compose
+  quoted name no longer splits a recipient or stops you while you type it. A key checked in person
+  is found however an international domain is written. An account without a mail key opens webmail from Compose
   without saving a draft. A message is called encrypted only after it was opened.
 - Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected
   answer. They are deleted only when you unpair, or when two separate checks confirm the phone

@@ -40,6 +40,8 @@ class HostedSendRuleTest {
         for (check in listOf(known(must = key), known(must = key, readable = out))) {
             assertEquals(HostedSendStep.ENCRYPT, step(check, named = setOf("key@here.example", "out@far.example")))
             assertEquals(HostedSendStep.WEBMAIL, step(check, canEncrypt = false))
+            // Encrypt is on, but the server would do it.
+            assertEquals(HostedSendStep.WEBMAIL, step(check, encrypting = true, canEncrypt = false))
             // Mixed: encrypting, the sender itself stops at whoever has no key.
             assertEquals(HostedSendStep.GO, step(check, encrypting = true))
         }

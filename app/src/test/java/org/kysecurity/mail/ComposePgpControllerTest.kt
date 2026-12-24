@@ -480,6 +480,13 @@ class ComposePgpControllerTest {
         assertEquals(HostedCheck.Unknown, partial.hostedCheck(listOf("a@krotri.example", "b@krotri.example")).check)
     }
 
+    @Test
+    fun aHostedAccountHasNoReadableDrafts() = runBlocking {
+        assertEquals(false, controllerWith(serverUrl = HOSTED).composeState()?.readableDrafts)
+        ComposePgpController.resetSessionCache()
+        assertEquals(true, controllerWith().composeState()?.readableDrafts)
+    }
+
     private fun controllerWith(
         bootstrapBody: String = """{"hasIdentity":true,"protection":"server"}""",
         recipientBody: String = """{"results":[]}""",

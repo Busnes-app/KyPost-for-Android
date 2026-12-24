@@ -71,7 +71,7 @@ internal enum class HostedSendStep {
     BAD_ADDRESS,
 }
 
-/** The rule at Send. [named] is who the screen has already said gets a readable copy, in lower case.
+/** The rule at Send. [canEncrypt]: on this phone, not by the server. [named] is who the screen has already said gets a readable copy, in lower case.
  *  With [encrypting] on, a recipient without a key stops the send later (`KeysMissing`): one message
  *  never carries encrypted and readable copies from here. */
 internal fun hostedSendStep(
@@ -85,8 +85,10 @@ internal fun hostedSendStep(
     is HostedCheck.NotAddresses -> HostedSendStep.BAD_ADDRESS
     is HostedCheck.Known -> when {
         check.refused.isNotEmpty() -> HostedSendStep.NO_KEY
+        // Before [encrypting]: on a server-held key Encrypt is on too, and the server gets the text.
+        check.mustEncrypt.isNotEmpty() && !canEncrypt -> HostedSendStep.WEBMAIL
         encrypting -> HostedSendStep.GO
-        check.mustEncrypt.isNotEmpty() -> if (canEncrypt) HostedSendStep.ENCRYPT else HostedSendStep.WEBMAIL
+        check.mustEncrypt.isNotEmpty() -> HostedSendStep.ENCRYPT
         check.readableIfPlain.any { it.lowercase() !in named } -> HostedSendStep.NAME_READABLE
         else -> HostedSendStep.GO
     }

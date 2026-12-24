@@ -72,6 +72,9 @@ internal fun mailAddress(entry: String): String {
     return if (clean) "$local@$domain" else ""
 }
 
+/** What two ways of writing one address share, to compare them; what is no address only equals itself. */
+internal fun addressKey(entry: String): String = mailAddress(entry).ifEmpty { entry.trim() }.lowercase()
+
 /** The domain of a recipient, or "". */
 internal fun mailDomain(entry: String): String = mailAddress(entry).substringAfterLast('@', "")
 

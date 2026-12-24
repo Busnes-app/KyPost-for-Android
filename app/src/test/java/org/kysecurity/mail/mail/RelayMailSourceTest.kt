@@ -2308,4 +2308,16 @@ class RelayMailSourceTest {
         assertEquals(0, factory.requests.size)
         assertTrue(source.sendClientEncrypted(message.copy(account = testPairing().mailAccount())) is MailOutcome.Success)
     }
+
+    @Test
+    fun aReadableDraftNeverGoesToAHostedServer() {
+        val callFactory = BodyRecordingCallFactory { request -> jsonResponse(request, """{"ok":true}""") }
+        val source = RelayMailSource(
+            pairingProvider = { testPairing().copy(serverUrl = "https://mail.krotri.app") },
+            cursorProvider = FakeMailCursorProvider(),
+            callFactory = callFactory,
+        )
+        assertTrue(source.saveDraft(MailDraft(to = "bob@example.com", subject = "hi", body = "hello")) is MailOutcome.BadRequest)
+        assertEquals(0, callFactory.bodies.size)
+    }
 }

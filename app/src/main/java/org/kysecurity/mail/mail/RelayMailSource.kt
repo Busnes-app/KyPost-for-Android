@@ -2,11 +2,13 @@ package org.kysecurity.mail.mail
 
 import org.kysecurity.mail.Email
 import org.kysecurity.mail.executeDecoding
+import org.kysecurity.mail.contacts.requiresEncryptedBook
 import org.kysecurity.mail.executeSync
 import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.pgp.OUTER_PLACEHOLDER_SUBJECT
 import org.kysecurity.mail.pgp.isKeyLookupLimit
 import org.kysecurity.mail.push.PairingData
+import org.kysecurity.mail.push.pairingUrl
 import org.kysecurity.mail.push.pairingUrlHost
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -303,6 +305,10 @@ class RelayMailSource(
     override fun saveDraft(draft: MailDraft, onCall: (Call) -> Unit): MailOutcome<Unit> {
         val pairing = pairingProvider() ?: return MailOutcome.Unauthorized("Device is not paired")
         val base = baseUrl(pairing, "/api/mail/draft") ?: return MailOutcome.BadRequest("Server URL is not valid")
+        // This route takes the text readable; Compose doesn't offer it there, whatever it knew then.
+        if (pairingUrl(pairing.serverUrl)?.requiresEncryptedBook() == true) {
+            return MailOutcome.BadRequest("Not saved: this server keeps only encrypted drafts. Continue in webmail.")
+        }
         val body = json.encodeToString(draft.toWireDto())
         val request = Request.Builder().url(base).post(oneShot(body.toRequestBody(JSON_MEDIA_TYPE)))
             .authed(pairing)

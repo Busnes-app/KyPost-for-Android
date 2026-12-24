@@ -11,6 +11,8 @@ data class PgpComposeState(
     val handoffToWebmail: Boolean,
     /** Encrypt here and send via `/api/mail/send-pgp` — client custody on an enrolled device. */
     val clientSide: Boolean = false,
+    /** A draft may go to the server readable. Never on a hosted one. */
+    val readableDrafts: Boolean = true,
 )
 
 // Unknown (null) hides everything; an unrecognized protection degrades to "not server".

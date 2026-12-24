@@ -39,6 +39,7 @@ import org.kysecurity.mail.mail.addressFault
 import org.kysecurity.mail.mail.KEY_LOOKUP_LIMIT_MESSAGE
 import org.kysecurity.mail.mail.MailAccount
 import org.kysecurity.mail.mail.mailAccount
+import org.kysecurity.mail.mail.isSameMessageAs
 import org.kysecurity.mail.mail.MAX_SEND_DELAY_SECONDS
 import org.kysecurity.mail.mail.MailDraft
 import org.kysecurity.mail.mail.MailOutcome
@@ -300,6 +301,12 @@ class ComposeActivity : LockedActivity() {
 
     /** What the hosted check at Send allowed was an encrypted message. */
     private var mustStayEncrypted = false
+
+    /** Somebody in that message gets only what this phone encrypts. */
+    private var mustEncryptHere = false
+
+    /** [PgpComposeState.readableDrafts]. */
+    private var readableDrafts = false
 
     /** The draft as sent, so the post-409 re-send reuses it byte-for-byte with one flag flipped. */
     private var sentDraft: MailDraft? = null
@@ -782,9 +789,9 @@ class ComposeActivity : LockedActivity() {
 
     /** Client custody encrypts its draft here. A server-held key saves through the plaintext
      *  `/api/mail/draft`, as the web app does, so a composition marked to sign or encrypt never
-     *  goes that way (owner Q4 A). */
+     *  goes that way (owner Q4 A), and nothing does on a hosted server. */
     private fun draftSaveAllowed(): Boolean = !handoffOnlyAccount &&
-        (clientSideAccount || (custodyKnown && !markedToSignOrEncrypt()))
+        (clientSideAccount || (custodyKnown && readableDrafts && !markedToSignOrEncrypt()))
 
     private fun markedToSignOrEncrypt(): Boolean =
         (signChip.isChecked && signChip.visibility == View.VISIBLE) ||
@@ -887,6 +894,7 @@ class ComposeActivity : LockedActivity() {
         // Unenrolled client-custody: hidden chips send both flags false, a silent cleartext downgrade.
         handoffOnlyAccount = state.handoffToWebmail
         clientSideAccount = state.clientSide
+        readableDrafts = state.readableDrafts
         custodyKnown = true
         applySendAvailability()
         pgpChips.visibility =
@@ -1236,7 +1244,8 @@ class ComposeActivity : LockedActivity() {
         allowEmptySubject: Boolean = false,
         sendAt: Instant? = null,
         named: Set<String>,
-        allowPickupFallback: Boolean = false,
+        /** Sent before with the user's word on pickup links, which holds for that message only. */
+        confirmed: MailDraft? = null,
     ) {
         if (sendUnderWay()) return
         if (!custodyPermitsSend()) return
@@ -1292,9 +1301,6 @@ class ComposeActivity : LockedActivity() {
                         attachments = attachments.toList(),
                         sign = signChip.isChecked && signChip.visibility == View.VISIBLE,
                         encrypt = encryptIsOn(),
-                        // Never on for a first attempt, only after the user confirmed the dialog naming
-                        // the addresses.
-                        allowPickupFallback = allowPickupFallback,
                         replyToMessageId = replyTo?.messageId,
                         replyToMailbox = replyTo?.mailbox,
                         sendAt = sendAt,
@@ -1302,7 +1308,11 @@ class ComposeActivity : LockedActivity() {
                         // A chosen time is never delayed more.
                         sendDelay = delayed && sendAt == null,
                         account = checked.account,
-                    )
+                    ).let {
+                        // Never on for a first attempt, only after the user confirmed the dialog naming
+                        // the addresses, and nothing was changed since.
+                        it.copy(allowPickupFallback = confirmed?.allowPickupFallback == true && confirmed.isSameMessageAs(it))
+                    }
                 }
             } finally {
                 if (!leaving) stopSend()
@@ -1333,8 +1343,9 @@ class ComposeActivity : LockedActivity() {
         var step = hostedSendStep(check, encryptIsOn(), canEncryptHere(), named)
         if (step == HostedSendStep.ENCRYPT) {
             encryptChip.isChecked = true
-            step = hostedSendStep(check, encryptIsOn(), canEncrypt = false, named)
+            step = hostedSendStep(check, encryptIsOn(), canEncrypt = encryptIsOn(), named)
         }
+        mustEncryptHere = (check as? HostedCheck.Known)?.mustEncrypt?.isNotEmpty() == true
         mustStayEncrypted = check != HostedCheck.NotHosted && encryptIsOn()
         when (step) {
             HostedSendStep.GO -> return checked
@@ -1399,6 +1410,8 @@ class ComposeActivity : LockedActivity() {
                 if (!custodyPermitsSend()) return@launch
                 // Encrypt went off since the hosted check: that check allowed an encrypted message only.
                 if (mustStayEncrypted && !encryptIsOn()) return@launch
+                // Or the account turned out to be one this phone can't encrypt for.
+                if (mustEncryptHere && !canEncryptHere()) return@launch
                 dispatch(draft(html, delayed), session)
             } finally {
                 stopSend()
@@ -1443,7 +1456,7 @@ class ComposeActivity : LockedActivity() {
             }.outcome.await()
         }
         sendJob = lifecycleScope.launch {
-            val sender = withContext(Dispatchers.IO) { (clientSenderForTest ?: ::clientSender)(relay, draft.account) }
+            val sender = withContext(Dispatchers.IO) { clientSender(relay, draft.account) }
             val outcome = if (sender == null) {
                 null
             } else {
@@ -1547,8 +1560,9 @@ class ComposeActivity : LockedActivity() {
 
     /** Null when the device is not paired as [account] or bootstrap never answered, so no From is known. */
     private suspend fun clientSender(transport: ClientEncryptedTransport, account: MailAccount?): ClientEncryptedSender? {
-        val pairing = PushRuntime.graph(this).repository.pairingForAuthenticatedCall() ?: return null
+        val pairing = (pairingForTest ?: { PushRuntime.graph(this).repository.pairingForAuthenticatedCall() })() ?: return null
         if (pairing.mailAccount() != account) return null
+        clientSenderForTest?.let { return it(transport) }
         val deviceId = pairing.deviceId ?: return null
         val deviceSecret = pairing.deviceSecret ?: return null
         // The chosen From goes on every delivery; the relay checks it is one of this account's.
@@ -1630,7 +1644,6 @@ class ComposeActivity : LockedActivity() {
     /** Saves to Drafts and leaves the screen: encrypted here to the account's own key on client
      *  custody, as plaintext through the relay on a server-held key. */
     private fun saveDraft() {
-        // Send disables its item before its own export, while sendJob is not yet set.
         if (sendUnderWay() || sendMenuItem?.isEnabled != true) return
         if (!custodyPermitsSend() || !draftSaveAllowed()) return
         // As on the web: a draft is saved with the From it will send from, never a stand-in.
@@ -1646,42 +1659,43 @@ class ComposeActivity : LockedActivity() {
             return
         }
         if (!commitTypedRecipients()) return
-        // Until the save lands or fails; a second tap would otherwise start a second export.
-        listOf(sendMenuItem, scheduleMenuItem, saveDraftMenuItem).forEach { it?.isEnabled = false }
+        // As a send does: nothing else sends, saves or hands off until the save has taken over.
+        startSend()
         val session = openedSession
         bodyEditor.exportHtml { html ->
-            if (isFinishing || isDestroyed) return@exportHtml
-            // Asked again, as sendEmail does: custody or the toggles can change before this callback.
-            if (!custodyPermitsSend()) return@exportHtml
-            if (!draftSaveAllowed()) {
-                applySendAvailability()
-                return@exportHtml
-            }
-            val draft = MailDraft(
-                to = toInput.commaJoinedRecipients(), cc = ccInput.commaJoinedRecipients(),
-                bcc = bccInput.commaJoinedRecipients(), subject = subjectField.text.toString().trim(),
-                body = html, mode = "html", attachments = attachments.toList(),
+            startDraftSave(html, session)
+            stopSend()
+        }
+    }
+
+    private fun startDraftSave(html: String, session: Long) {
+        if (isFinishing || isDestroyed) return
+        // Asked again, as sendEmail does: custody or the toggles can change before this callback.
+        if (!custodyPermitsSend() || !draftSaveAllowed()) return
+        val draft = MailDraft(
+            to = toInput.commaJoinedRecipients(), cc = ccInput.commaJoinedRecipients(),
+            bcc = bccInput.commaJoinedRecipients(), subject = subjectField.text.toString().trim(),
+            body = html, mode = "html", attachments = attachments.toList(),
+        )
+        val app = application as KyPostApp
+        if (!clientSideAccount) {
+            awaitSend(
+                ComposeSend.start(app.appScope, draft, session, ComposeSend.Kind.DRAFT_SAVE) { d, onCall ->
+                    MailRuntime.graph(app).repository.saveDraft(d, onCall)
+                },
             )
-            val app = application as KyPostApp
-            if (!clientSideAccount) {
-                awaitSend(
-                    ComposeSend.start(app.appScope, draft, session, ComposeSend.Kind.DRAFT_SAVE) { d, onCall ->
-                        MailRuntime.graph(app).repository.saveDraft(d, onCall)
+            return
+        }
+        sendJob = lifecycleScope.launch {
+            val saver = draftSaver()
+            // The unlock prompt is bound to this screen; the relay call outlives it, as a send does.
+            when (val result = saver.encrypt(draft, OffsetDateTime.now(ZoneOffset.UTC))) {
+                is DraftEncryption.Ok -> awaitSend(
+                    ComposeSend.start(app.appScope, draft, session, ComposeSend.Kind.DRAFT_SAVE) { _, onCall ->
+                        MailRuntime.graph(app).repository.saveClientEncryptedDraft(result.draft, onCall)
                     },
                 )
-                return@exportHtml
-            }
-            sendJob = lifecycleScope.launch {
-                val saver = draftSaver()
-                // The unlock prompt is bound to this screen; the relay call outlives it, as a send does.
-                when (val result = saver.encrypt(draft, OffsetDateTime.now(ZoneOffset.UTC))) {
-                    is DraftEncryption.Ok -> awaitSend(
-                        ComposeSend.start(app.appScope, draft, session, ComposeSend.Kind.DRAFT_SAVE) { _, onCall ->
-                            MailRuntime.graph(app).repository.saveClientEncryptedDraft(result.draft, onCall)
-                        },
-                    )
-                    is DraftEncryption.Refused -> if (!isFinishing && !isDestroyed) renderDraftSaveOutcome(result.outcome)
-                }
+                is DraftEncryption.Refused -> if (!isFinishing && !isDestroyed) renderDraftSaveOutcome(result.outcome)
             }
         }
     }
@@ -1915,7 +1929,7 @@ class ComposeActivity : LockedActivity() {
                     allowEmptySubject = true,
                     sendAt = draft.sendAt,
                     named = namedReadable,
-                    allowPickupFallback = draft.allowPickupFallback,
+                    confirmed = draft,
                 )
             }
             .create()
@@ -2146,10 +2160,15 @@ class ComposeActivity : LockedActivity() {
         @Volatile
         internal var pgpControllerForTest: ComposePgpController? = null
 
-        /** Encrypts and sends for a test that has no pairing and no key in the vault. */
+        /** The pairing an encrypted send reads, for a test that has none on the device. */
         @androidx.annotation.VisibleForTesting
         @Volatile
-        internal var clientSenderForTest: (suspend (ClientEncryptedTransport, MailAccount?) -> ClientEncryptedSender?)? = null
+        internal var pairingForTest: (() -> org.kysecurity.mail.push.PairingData?)? = null
+
+        /** Encrypts and sends for a test that has no key in the vault. */
+        @androidx.annotation.VisibleForTesting
+        @Volatile
+        internal var clientSenderForTest: ((ClientEncryptedTransport) -> ClientEncryptedSender)? = null
 
         /** Null in production. Stands in for a provider's `openAssetFileDescriptor`; null falls through. */
         @androidx.annotation.VisibleForTesting

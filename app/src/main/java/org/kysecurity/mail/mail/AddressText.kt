@@ -26,6 +26,9 @@ fun addressFromHeader(raw: String): String {
  *  list in the app is split here. */
 fun splitRecipients(list: String): List<String> = splitOutsideQuotes(list) ?: list.split(',').clean()
 
+/** Whether [typed] ends inside a quoted name, where a comma or a space belongs to it. */
+fun endsInsideQuotes(typed: String): Boolean = typed.isNotEmpty() && splitOutsideQuotes(typed) == null
+
 private fun splitOutsideQuotes(list: String): List<String>? {
     val entries = mutableListOf(StringBuilder())
     var quoted = false

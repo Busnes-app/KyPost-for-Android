@@ -184,6 +184,16 @@ data class MailDraft(
     override fun toString(): String = "MailDraft(redacted)"
 }
 
+/** Whether [other] says the same to the same people from the same account: what a consent to this
+ *  message covers. Recipients in their one form; files by identity, which a rebuilt message keeps. */
+internal fun MailDraft.isSameMessageAs(other: MailDraft): Boolean {
+    fun people(field: String) = splitRecipients(field).map(::addressKey)
+    return people(to) == people(other.to) && people(cc) == people(other.cc) && people(bcc) == people(other.bcc) &&
+        subject == other.subject && body == other.body && mode == other.mode &&
+        attachments == other.attachments && sign == other.sign && encrypt == other.encrypt &&
+        from == other.from && account == other.account
+}
+
 /** One attachment on its way out, held as DECODED bytes.
  *
  *  It used to carry base64 in a `String`, which was the wire form, retained for as long as the

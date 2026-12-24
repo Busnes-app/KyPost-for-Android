@@ -64,8 +64,14 @@ class ComposePgpController(
             protection = bootstrap.protection,
             deviceEnrolled = enrollmentProbe(),
             accountAddress = bootstrap.accountAddress,
-        )
+        ).copy(readableDrafts = !hosted())
     }
+
+    /** Unknown counts as hosted; the demo has no server. */
+    private suspend fun hosted(): Boolean =
+        withContext(Dispatchers.IO) { pairingProvider() }?.let { isHosted(it.serverUrl) } ?: !demoModeProvider()
+
+    private fun isHosted(serverUrl: String): Boolean = pairingUrl(serverUrl)?.requiresEncryptedBook() == true
 
     internal suspend fun draftHandoffMode(): org.kysecurity.mail.pgp.DraftHandoffMode {
         val state = bootstrap() ?: return org.kysecurity.mail.pgp.DraftHandoffMode.REFUSE
@@ -133,8 +139,7 @@ class ComposePgpController(
                 CheckedRecipients(HostedCheck.Unknown)
             }
         val account = pairing.mailAccount()
-        val hosted = pairingUrl(pairing.serverUrl)?.requiresEncryptedBook() == true
-        return CheckedRecipients(if (hosted) hostedAnswer(pairing, account, addresses) else HostedCheck.NotHosted, account)
+        return CheckedRecipients(if (isHosted(pairing.serverUrl)) hostedAnswer(pairing, account, addresses) else HostedCheck.NotHosted, account)
     }
 
     private suspend fun hostedAnswer(pairing: PairingData, account: MailAccount, addresses: List<String>): HostedCheck {
