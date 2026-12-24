@@ -29,11 +29,12 @@ import org.kysecurity.mail.ComposeActivity
 import org.kysecurity.mail.ComposeDraftCache
 import org.kysecurity.mail.Email
 import org.kysecurity.mail.InboxActivity
-import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
-import org.kysecurity.mail.contacts.BookUnauthorized
 import org.kysecurity.mail.contacts.ContactsListActivity
+import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.security.AppRestart
+import org.kysecurity.mail.security.PausedActivity
+import org.kysecurity.mail.security.RemovedAccountCover
 import org.kysecurity.mail.security.SecurityWipe
 
 /** The server removed this phone while its mail is on the screen: every way the app learns it ends the screens. */
@@ -59,7 +60,8 @@ class RemovedAccountScreensTest {
         }
         SecurityWipe.startupVerdict.await()
         ChannelTeardown.forTest = { true }
-        PushRuntime.callFactoryForTest = OkHttpClient.Builder().addInterceptor { chain ->
+        // Judged by AccountAccess like every real client.
+        PushRuntime.callFactoryForTest = OkHttpClient.Builder().addInterceptor { graph.access.intercept(it) }.addInterceptor { chain ->
             asked += chain.request().url.encodedPath
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (removed) 401 else 503).message("no")
                 .body("""{"code":"device_revoked"}""".toResponseBody("application/json".toMediaType())).build()
@@ -70,7 +72,8 @@ class RemovedAccountScreensTest {
 
     @After
     fun clean(): Unit = runBlocking {
-        org.kysecurity.mail.AccountScreens.closeAll(context)
+        instrumentation.runOnMainSync { live().forEach { it.finish() } }
+        RemovedAccountCover.lift()
         graph.repository.purgeStepObserverForTest = null
         graph.repository.clearPairing(routesDealtWith = true)
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
@@ -82,20 +85,63 @@ class RemovedAccountScreensTest {
     }
 
     @Test
-    fun theAppsOwnQuestionEndsThem() = endsTheScreens { graph.revokedAccount.ask() }
+    fun theAppsOwnQuestionEndsThem() = endsTheScreens { askNow() }
+
+    private suspend fun askNow() {
+        // Opening the screens may have asked a moment ago, and then this would wait its time.
+        AccountAccess::class.java.getDeclaredField("askedAtMs").apply { isAccessible = true }.set(graph.access, null)
+        graph.access.recheckOnReturn()
+    }
 
     @Test
     fun aRefusedPullEndsThem() = endsTheScreens { graph.pullCoordinator.pullOnce(evenIfHealthy = true) }
 
     @Test
     fun aRefusedAddressBookEndsThem() = endsTheScreens {
-        val session = ProcessState.generation()
-        val message = BookUnauthorized(
-            eraseIfRevoked = { graph.revokedAccount.eraseIfRevoked(pairing, session) },
-            endSession = { error("not this") },
-            askForSignIn = { error("not this") },
-        ).handle("device_revoked")
-        assertEquals(R.string.account_removed_title, message)
+        val request = okhttp3.Request.Builder().url("https://127.0.0.1:1/api/contacts/book").pairingAuthHeaders("device", "secret").build()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            requireNotNull(PushRuntime.callFactoryForTest).newCall(request).execute().use { assertEquals(401, it.code) }
+        }
+    }
+
+    /** The pairing takes its pause with it, so nothing but the cover hides the old mail by then. */
+    @Test
+    fun anErrorOnceThePairingIsGoneEndsThemToo() = endsTheScreens(failAt = "pairingGone") { askNow() }
+
+    /** Nothing is removed yet: the account stays, paused as before and not stuck, until a later try works. */
+    @Test
+    fun anErrorBeforeAnythingIsRemovedLeavesTheAccountPausedAndTryAgainEndsIt() {
+        open(InboxActivity::class.java)
+        val old = screens()
+        var failures = 0
+        var broken = true
+        graph.repository.purgeStepObserverForTest = { step ->
+            if (step == "leaving" && broken) {
+                failures++
+                throw IllegalStateException("the disk is away")
+            }
+        }
+        removed = true
+        runBlocking { askNow() }
+
+        assertTrue(failures > 0)
+        assertEquals("device", runBlocking { graph.repository.pairingForAuthenticatedCall() }?.deviceId)
+        assertEquals(PauseReason.REVOKED, graph.access.state.value.pause)
+        waitUntil("the paused screen is open") { screens().any { it is PausedActivity } }
+        waitUntil("the cover is lifted") { !RemovedAccountCover.state.value.covering }
+        assertTrue("the inbox shows", old.none { it.window.decorView.visibility == android.view.View.VISIBLE })
+        assertNull(notice())
+
+        val retry = { screens().filterIsInstance<PausedActivity>().first().findViewById<android.widget.Button>(R.id.btnPausedRetry) }
+        // Its own check at the start runs into the same error, and the button works again after it.
+        waitUntil("another try is possible") { retry().isEnabled }
+        broken = false
+        instrumentation.runOnMainSync { live().filterIsInstance<PausedActivity>().first().findViewById<android.widget.Button>(R.id.btnPausedRetry).performClick() }
+
+        waitUntil("the account is gone") { runBlocking { PushRuntime.graph(context).repository.pairingForAuthenticatedCall() } == null }
+        waitUntil("every screen of the account has ended") { screens().none { it in old && !it.isFinishing } }
+        waitUntil("the notice is there") { notice() != null }
+        assertFalse(RemovedAccountCover.state.value.covering)
     }
 
     @Test
@@ -109,7 +155,7 @@ class RemovedAccountScreensTest {
         waitUntil("the notice is gone") { notice() == null }
     }
 
-    private fun endsTheScreens(route: suspend () -> Unit) {
+    private fun endsTheScreens(failAt: String? = null, route: suspend () -> Unit) {
         open(InboxActivity::class.java)
         val inbox = screens().filterIsInstance<InboxActivity>().single()
         instrumentation.runOnMainSync {
@@ -120,23 +166,39 @@ class RemovedAccountScreensTest {
         waitUntil("the contacts are open") { screens().any { it is ContactsListActivity } }
         open(ComposeActivity::class.java)
 
-        val stillOpen = CopyOnWriteArrayList<String>()
+        val old = screens()
+        // Covered from before the deletion begins until they close; a pause alone would end with the pairing.
+        val uncovered = CopyOnWriteArrayList<String>()
         var deleting = false
+        var failed = false
         graph.repository.purgeStepObserverForTest = { step ->
             if (step == "database") {
+                if (!RemovedAccountCover.state.value.covering) uncovered += step
                 deleting = true
-                instrumentation.runOnMainSync { stillOpen += live().filterNot { it.isFinishing }.map { it.javaClass.simpleName } }
+            }
+            if (step == failAt && !failed) {
+                failed = true
+                throw IllegalStateException("on purpose")
             }
         }
         asked.clear()
         removed = true
         runBlocking { route() }
 
-        assertTrue("nothing was deleted; asked $asked", deleting)
-        assertEquals("open while the account is deleted", emptyList<String>(), stillOpen)
-        waitUntil("every screen has ended") { screens().isEmpty() }
+        waitUntil("the account is deleted") { deleting }
+        assertEquals("shown while the account is deleted", emptyList<String>(), uncovered)
+        waitUntil("every screen of the account has ended") { screens().none { it in old && !it.isFinishing } }
         assertNull(runBlocking { graph.repository.pairingForAuthenticatedCall() })
         waitUntil("the notice is there") { notice() != null }
+        assertEquals(failAt != null, failed)
+        if (failAt == null) assertFalse(SecurityWipe.wipeInterrupted(context))
+        assertFalse(RemovedAccountCover.state.value.covering)
+        waitUntil("the start screen is open") { screens().any { it !in old && !it.isFinishing } }
+        // An error ends in a full wipe. In a running app Android may put the empty web view folder back; the next start removes it.
+        if (SecurityWipe.wipeInterrupted(context)) {
+            val atTheNextStart = runBlocking { SecurityWipe.enforceTripwire(context) }
+            assertTrue("$atTheNextStart", atTheNextStart is org.kysecurity.mail.security.WipeResult.Complete)
+        }
         assertFalse(SecurityWipe.wipeInterrupted(context))
     }
 

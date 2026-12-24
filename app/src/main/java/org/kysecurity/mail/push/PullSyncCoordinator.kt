@@ -31,8 +31,6 @@ class PullSyncCoordinator(
     private val refreshCapabilities: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val askPauseMs: Long = ASK_PAUSE_MS,
-    /** [RevokedAccount.eraseIfRevoked]. */
-    private val eraseIfRevoked: suspend (PairingData, session: Long) -> Boolean = { _, _ -> false },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -119,7 +117,6 @@ class PullSyncCoordinator(
                 minCreatedAtEpochMs = if (heartbeat) now - 2 * PUSH_QUIET_THRESHOLD_MS else 0L,
             )
             is PullResult.Unauthorized -> {
-                if (result.deviceRevoked && eraseIfRevoked(pairing, session)) return PullOutcome.NotPaired
                 repository.updateSyncState(lastSyncAtEpochMs = null, syncError = result.message)
                 PullOutcome.Unauthorized
             }

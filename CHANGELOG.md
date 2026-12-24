@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-- If the server says that this phone was removed from the account, the app checks with a second request before it deletes mail, contacts and keys, closes every open screen of the account and then shows a notification. If something could not be deleted, the notification says so, the next start of the phone or app tries again, and no account can be added before that. Any other refusal keeps everything. It asks each time you open the app, at most every 15 minutes.
+- Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected
+  answer. They are deleted only when you unpair, or when two separate checks confirm the phone
+  was removed from your account. Every open screen of the account then closes and a notification
+  says whether everything is gone. If something could not be deleted, the next start tries again,
+  and no account can be added before that. When your sign-in expires or your organization is not
+  active, the app hides them behind an "Access paused" screen until that changes. Krotri accounts
+  also need a connection after the phone restarts and at least once every 24 hours; without one,
+  the app opens again as soon as the server answers. The phone's date and time settings play no
+  part in this. Self-hosted accounts stay open however long their server is away. A
+  refresh with missing data no longer clears the inbox, contacts or groups.
 - Security settings no longer sometimes starts behind the top bar.
 - Removed the empty strip under the top bar on Inbox, message, Contacts and most settings screens.
 - The Krotri Mail logo and the search arrow and icon are now visible on light themes.

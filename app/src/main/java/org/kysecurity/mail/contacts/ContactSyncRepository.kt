@@ -173,6 +173,11 @@ class ContactSyncRepository(
         while (pullFrom != null) {
             val result = client.pull(pairing.serverUrl, deviceId, deviceSecret, pullFrom)
             val response = (result as? ContactSyncResult.Success)?.response ?: return@run failureOutcome(result)
+            // A server that has never held a contact cannot be the one these came from: a lost or
+            // replaced book, not a deletion of every contact.
+            if (pullFrom == 0L && !response.tooOld && response.cursor == 0L && db.contactDao().getAll().any { it.rev > 0 }) {
+                return@run ContactSyncOutcome.Retry("The server's address book is empty. The contacts on this device were kept.")
+            }
             applyDelta(session, pairing.subscriberId, response, emptyList(), snapshot = pullFrom == 0L)
             pullFrom = if (response.tooOld && pullFrom != 0L) 0L else null
         }
@@ -454,20 +459,21 @@ class ContactSyncRepository(
             return
         }
 
+        val changed = response.changed.orEmpty()
         db.withTransaction {
             requireSession(session)
             // Keys verified on this device live in recipient_pins. Sync never adds to them; the one
             // thing it may do is revoke one, and that is stored here, with the sync that brought
             // it, so it holds after the synced contact itself is replaced or removed.
-            val incomingEntities = response.changed.map { dto ->
+            val incomingEntities = changed.map { dto ->
                 dto.toEntity(previous = db.contactDao().getByUid(dto.uid))
             }
             db.contactDao().upsertAll(incomingEntities)
-            response.changed.forEach { recordRevocations(it) }
-            val removed = response.deleted.map { it.uid }.toMutableSet()
+            changed.forEach { recordRevocations(it) }
+            val removed = response.deleted.orEmpty().map { it.uid }.toMutableSet()
             if (snapshot) {
                 // Queued changes are not on the server yet; everything else absent was deleted there.
-                val keep = response.changed.mapTo(HashSet()) { it.uid } +
+                val keep = changed.mapTo(HashSet()) { it.uid } +
                     db.pendingContactChangeDao().getAllPending().map { it.localUid }
                 removed += db.contactDao().allUids().filterNot { it in keep }
             }

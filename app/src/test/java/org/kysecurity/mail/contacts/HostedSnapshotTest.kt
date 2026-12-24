@@ -33,4 +33,12 @@ class HostedSnapshotTest {
             assertThrows(Exception::class.java) { HostedSnapshot.open(scope, key, JsonObject(bad)) }
         }
     }
+
+    @Test fun aMissingBookNeverOutranksContactsAlreadySynced() {
+        val none = Json.parseToJsonElement("""{"revision":0,"book":null}""").jsonObject
+        val some = Json.parseToJsonElement("""{"revision":1,"book":{}}""").jsonObject
+        assertTrue(emptyBookContradicts(none, syncedContacts = true))
+        assertFalse(emptyBookContradicts(none, syncedContacts = false))
+        assertFalse(emptyBookContradicts(some, syncedContacts = true))
+    }
 }

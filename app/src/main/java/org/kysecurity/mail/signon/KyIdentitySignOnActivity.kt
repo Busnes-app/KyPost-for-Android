@@ -39,6 +39,7 @@ import java.security.KeyPair
  * The ID token and the attempt's proof key pair live in locals for one call; neither is stored or logged.
  */
 class KyIdentitySignOnActivity : LockedActivity() {
+    override val openWhilePaused = true
     private lateinit var button: Button
     private lateinit var status: TextView
     private lateinit var serverField: EditText

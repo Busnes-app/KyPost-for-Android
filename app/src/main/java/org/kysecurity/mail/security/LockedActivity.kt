@@ -6,8 +6,11 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.kysecurity.mail.BuildConfig
 
@@ -28,6 +31,54 @@ abstract class LockedActivity : AppCompatActivity() {
     /** False for a screen that routes on and finishes itself: the startup notices are one-shot for
      *  the whole process, so such a screen would spend the latch on a dialog nobody ever sees. */
     protected open val showsStartupNotices: Boolean = true
+
+    /** True only for the screens that explain a pause or lead out of it, and show no mail. */
+    protected open val openWhilePaused: Boolean = false
+
+    /** Hidden behind [PausedActivity] but kept, so an open draft survives the pause. */
+    private var covered = false
+
+    /** [onStartUnlocked] was skipped for a pause and is still owed. */
+    private var startOwed = false
+
+    /** This screen's place in [RemovedAccountCover]. */
+    private var number = 0
+
+    private fun isPaused(): Boolean = !openWhilePaused && (RemovedAccountCover.state.value.covering || accountPaused())
+
+    private fun accountPaused(): Boolean = !org.kysecurity.mail.demo.DemoMode.isActive() &&
+        org.kysecurity.mail.push.PushRuntime.graph(this).access.isPaused
+
+    private fun applyPause() {
+        if (isFinishing || redirectedToUnlock) return
+        val paused = isPaused()
+        if (paused && !covered) {
+            covered = true
+            window.decorView.visibility = View.INVISIBLE
+            startActivity(Intent(this, PausedActivity::class.java))
+        } else if (!paused && covered) {
+            covered = false
+            window.decorView.visibility = View.VISIBLE
+            if (startOwed) {
+                startOwed = false
+                onStartUnlocked()
+            }
+        }
+    }
+
+    /** While the screen is open: without a connection no request goes out that would find the day over. In
+     *  steps, because a confirmation or another pairing moves the end, and a delay stands still while the
+     *  phone sleeps. */
+    private suspend fun coverWhenTimeIsUp() {
+        org.kysecurity.mail.push.PushRuntime.graph(this).access.state.collectLatest {
+            while (true) {
+                // A pause is saved by asking, and each screen that shows mail follows what is saved.
+                if (accountPaused()) applyPause()
+                val left = org.kysecurity.mail.push.PushRuntime.graph(this).access.timeLeftMs()?.takeIf { it > 0 }
+                kotlinx.coroutines.delay(minOf(left ?: TIME_STEP_MS, TIME_STEP_MS))
+            }
+        }
+    }
 
     /** [AppLockManager.isLockedNow], not the flow value: the grace window may have expired. */
     protected fun isLocked(): Boolean = SecurityRuntime.graph(this).appLockManager.isLockedNow()
@@ -52,9 +103,27 @@ abstract class LockedActivity : AppCompatActivity() {
             // harvesting taps meant for us. See [applyOverlayProtection].
             window.applyOverlayProtection()
         }
+        number = RemovedAccountCover.numberOf(savedInstanceState, keepRestored = openWhilePaused)
+        if (RemovedAccountCover.state.value.hasClosed(number)) {
+            redirectedToUnlock = true
+            if (isTaskRoot) startActivity(Intent(this, org.kysecurity.mail.MainActivity::class.java))
+            finish()
+            return
+        }
+        lifecycleScope.launch {
+            // Not only while started: a screen behind others is closed just the same.
+            RemovedAccountCover.state.collect { if (it.hasClosed(number)) finish() }
+        }
         if (!passesStartupTripwire()) return
         redirectToUnlockIfLocked()
         if (redirectedToUnlock || isFinishing) return
+        if (isPaused()) {
+            // Never built, so there is nothing to keep: the paused screen replaces it.
+            redirectedToUnlock = true
+            startActivity(Intent(this, PausedActivity::class.java))
+            finish()
+            return
+        }
         // After the redirect, never before it: these consume a process-wide one-shot latch, and a
         // screen bouncing to UnlockActivity takes the dialog down with it while the latch stays set.
         reportCredentialResets()
@@ -62,6 +131,21 @@ abstract class LockedActivity : AppCompatActivity() {
         railPosition = org.kysecurity.mail.getStoredRailPosition(this)
         onCreateUnlocked(savedInstanceState)
         org.kysecurity.mail.applySideInsets(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { coverWhenTimeIsUp() }
+        }
+        if (!openWhilePaused) {
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    org.kysecurity.mail.push.PushRuntime.graph(this@LockedActivity).access.state.collect { applyPause() }
+                }
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        RemovedAccountCover.save(outState, number)
     }
 
     /** The side the rail was laid out for; a screen resumed after the setting changed rebuilds. */
@@ -69,6 +153,8 @@ abstract class LockedActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // The paused screen left on a resume that has already been withdrawn: put it back.
+        if (covered && isPaused()) startActivity(Intent(this, PausedActivity::class.java))
         val position = railPosition ?: return
         if (org.kysecurity.mail.getStoredRailPosition(this) != position) recreate()
     }
@@ -263,7 +349,9 @@ abstract class LockedActivity : AppCompatActivity() {
         if (redirectedToUnlock) return
         redirectToUnlockIfLocked()
         if (redirectedToUnlock || isFinishing) return
-        onStartUnlocked()
+        startOwed = isPaused()
+        applyPause()
+        if (!startOwed) onStartUnlocked()
     }
 
     private fun redirectToUnlockIfLocked() {
@@ -274,6 +362,8 @@ abstract class LockedActivity : AppCompatActivity() {
     }
 
     private companion object {
+        const val TIME_STEP_MS = 30_000L
+
         /** One-shot: later screens must not bounce the task again on the same verdict. NOT reset
          *  by [NoticeLatches] — [AppRestart.relaunch] keeps the process, so the verdict this
          *  latched on is still there, and clearing it would relaunch the task again forever. */

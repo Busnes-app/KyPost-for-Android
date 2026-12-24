@@ -29,6 +29,7 @@ class DeviceContactSyncWorker(
             DeviceContactSyncScheduler.cancelPeriodic(applicationContext)
             return Result.success()
         }
+        if (org.kysecurity.mail.push.PushRuntime.graph(applicationContext).access.isPaused) return Result.success()
         // syncAll() reports failed stages rather than throwing, so the retry decision reads them
         // rather than a catch that no real failure reaches.
         return try {

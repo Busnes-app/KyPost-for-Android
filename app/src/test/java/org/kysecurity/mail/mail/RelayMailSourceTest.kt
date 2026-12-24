@@ -472,30 +472,6 @@ class RelayMailSourceTest {
     }
 
     @Test
-    fun nonDeltaLegacyResponse_stillParsesAsFullSnapshot() {
-        val cursorProvider = FakeMailCursorProvider(storedCursor = null)
-        val body = """
-            {
-              "tabs": ["Work"],
-              "byTab": {"Work": [{"messageId": "m1", "sender": "a@example.com", "subject": "S", "body": "B", "label": "Work", "status": "unread"}]}
-            }
-        """.trimIndent()
-        val callFactory = FakeCallFactory { request -> jsonResponse(request, body) }
-        val source = RelayMailSource(
-            pairingProvider = { testPairing() },
-            cursorProvider = cursorProvider,
-            callFactory = callFactory,
-        )
-
-        val outcome = source.fetchInbox("INBOX", 50)
-
-        val result = (outcome as MailOutcome.Success).value
-        assertTrue(!result.isDelta)
-        assertEquals(1, result.messages.size)
-        assertEquals("", outcome.checkpoint().cursor)
-    }
-
-    @Test
     fun fetchInbox_sendsPairingHeaders_notQueryParams() {
         val cursorProvider = FakeMailCursorProvider(storedCursor = null)
         val callFactory = FakeCallFactory { request ->
@@ -1120,7 +1096,7 @@ class RelayMailSourceTest {
               {"messageId":"1","sender":"a@example.com","subject":"[Encrypted] Email Sent by KyPost",
                "pgpEncrypted":true,"pgpSigned":true,"pgpVerified":true,"pgpSignerFingerprint":"ABCD"},
               {"messageId":"2","sender":"b@example.com","subject":"plain"}
-            ]},"cursor":"7"}
+            ]},"cursor":"7","delta":false,"removed":[]}
         """.trimIndent()
         val source = RelayMailSource(
             pairingProvider = { testPairing() },
@@ -2007,7 +1983,7 @@ class RelayMailSourceTest {
 
     @Test
     fun inboxRequest_asksForPreviews() {
-        val (source, calls) = sourceAnswering("""{"tabs": [], "byTab": {}, "cursor": "c1", "delta": false}""")
+        val (source, calls) = sourceAnswering("""{"tabs": [], "byTab": {}, "cursor": "c1", "delta": false, "removed": []}""")
 
         source.fetchInbox("INBOX", 50)
 
@@ -2022,7 +1998,7 @@ class RelayMailSourceTest {
                 {"messageId": "1", "subject": "s", "preview": "Lunch at noon?"},
                 {"messageId": "2", "subject": "s", "preview": "$long"},
                 {"messageId": "3", "subject": "s", "body": "<b>legacy body</b>"}
-            ]}, "cursor": "c1", "delta": false}""",
+            ]}, "cursor": "c1", "delta": false, "removed": []}""",
         )
 
         val byId = (source.fetchInbox("INBOX", 50) as MailOutcome.Success).value.messages.associateBy { it.id }
@@ -2038,7 +2014,7 @@ class RelayMailSourceTest {
         val (source, _) = sourceAnswering(
             """{"tabs": ["T"], "byTab": {"T": [
                 {"messageId": "1", "subject": "s", "pgpEncrypted": true, "preview": "decrypted words"}
-            ]}, "cursor": "c1", "delta": false}""",
+            ]}, "cursor": "c1", "delta": false, "removed": []}""",
         )
 
         val email = (source.fetchInbox("INBOX", 50) as MailOutcome.Success).value.messages.single()
@@ -2241,5 +2217,38 @@ class RelayMailSourceTest {
 
         assertTrue(source.answerInvite("m", "", 1, Rsvp.ACCEPTED, account) is CalendarAnswer.Failed)
         assertEquals(emptyList<String>(), calls.urls)
+    }
+
+    /** A partial answer is not "the mailbox is empty": the reconcile that follows would delete it. */
+    @Test
+    fun fetchInbox_refusesAnAnswerMissingASyncField() {
+        val whole = mapOf(
+            "tabs" to "[]", "byTab" to """{"T": [{"messageId": "1", "subject": "s"}]}""",
+            "cursor" to "\"c1\"", "delta" to "false", "removed" to "[]",
+        )
+        fun answer(fields: Map<String, String>) = fields.entries.joinToString(",", "{", "}") { "\"${it.key}\": ${it.value}" }
+        assertTrue(sourceAnswering(answer(whole)).first.fetchInbox("INBOX", 50) is MailOutcome.Success)
+
+        for (body in whole.keys.map { answer(whole - it) } + "{}" + """{"error": "maintenance"}""" +
+            answer(whole + ("byTab" to """{"T": [{"subject": "s"}]}"""))) {
+            val outcome = sourceAnswering(body).first.fetchInbox("INBOX", 50)
+            assertTrue("$body gave $outcome", outcome is MailOutcome.UpstreamFailure)
+        }
+    }
+
+    /** The server's answer while the account has no mailbox: nothing about the mail held here. */
+    @Test
+    fun fetchInbox_anUnconfiguredMailboxIsNotAnEmptyOne() {
+        val outcome = sourceAnswering("""{"tabs": ["T"], "byTab": {"T": []}}""").first.fetchInbox("INBOX", 50)
+
+        assertTrue("got $outcome", outcome is MailOutcome.NotConfigured)
+    }
+
+    @Test
+    fun fetchOlder_refusesAnAnswerWithoutAListing() {
+        for (body in listOf("{}", """{"byTab": {"T": [{"subject": "s"}]}, "hasMore": false}""")) {
+            val outcome = sourceAnswering(body).first.fetchOlder("INBOX", 50, "41")
+            assertTrue("$body gave $outcome", outcome is MailOutcome.UpstreamFailure)
+        }
     }
 }

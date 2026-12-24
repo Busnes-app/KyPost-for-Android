@@ -84,9 +84,9 @@ internal object HostedSignIn {
             } catch (e: CancellationException) {
                 flow?.clear()
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 flow?.clear()
-                signInFailed(activity)
+                Toast.makeText(activity, signInFailure(activity, e), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -100,8 +100,16 @@ internal object HostedSignIn {
     }
 }
 
+/** An unfinished erase is the one thing that keeps an account out, and only a restart ends it: say that. */
+internal fun signInFailure(context: Context, e: Exception): String = when {
+    PushRuntime.graph(context).repository.eraseUnfinished() -> context.getString(R.string.push_pairing_blocked_wipe)
+    else -> (e as? PairingNotSavedException)?.message ?: context.getString(R.string.book_signin_failed)
+}
+
 /** A verified HTTPS callback is still an untrusted Intent. Only a live matching flow may proceed. */
 class HostedCallbackActivity : LockedActivity() {
+    override val openWhilePaused = true
+
     override fun onCreateUnlocked(savedInstanceState: Bundle?) {
         val raw = intent.dataString.orEmpty()
         intent = Intent()
@@ -115,20 +123,14 @@ class HostedCallbackActivity : LockedActivity() {
                 startActivity(Intent(this@HostedCallbackActivity, ContactsListActivity::class.java))
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                signInFailed(this@HostedCallbackActivity)
+            } catch (e: Exception) {
+                Toast.makeText(this@HostedCallbackActivity, signInFailure(this@HostedCallbackActivity, e), Toast.LENGTH_LONG).show()
             } finally {
                 flow.clear()
                 finish()
             }
         }
     }
-}
-
-/** An unfinished erase is the one thing that keeps an account out, and only a restart ends it: say that. */
-private fun signInFailed(context: Context) {
-    val unfinished = PushRuntime.graph(context).repository.eraseUnfinished()
-    Toast.makeText(context, if (unfinished) R.string.push_pairing_blocked_wipe else R.string.book_signin_failed, Toast.LENGTH_LONG).show()
 }
 
 /** What the callback does, apart from its screen. [wrap] asks the person to unlock. */
@@ -143,6 +145,7 @@ internal object HostedCompletion {
         check(!isLocked() && ProcessState.isCurrent(flow.session))
         // Before the code is spent. It also cuts what the previous account could still come by.
         check(graph.syncCoordinator.mayRegister()) { "an erase is unfinished" }
+        val asked = repo.phoneTime()
         val exchanged = transport.post("/api/auth/native/oidc/exchange", flow.exchange(raw))
         val binding = transport.post("/api/auth/sso/keyring-binding", kotlinx.serialization.json.buildJsonObject {},
             exchanged.string("setupToken"))
@@ -171,7 +174,7 @@ internal object HostedCompletion {
                         db.groupDao().getAll().isEmpty())
                 }
                 repo.saveTlsPin(requireNotNull(transport.observed))
-                repo.savePairing(pair, credentials)
+                repo.saveConfirmedPairing(pair, credentials, asked)
                 repo.setContactsOwner(owner)
                 db.withTransaction {
                     check(ProcessState.isCurrent(flow.session) && !isLocked())

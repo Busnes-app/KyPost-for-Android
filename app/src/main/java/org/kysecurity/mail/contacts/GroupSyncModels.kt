@@ -13,9 +13,12 @@ data class GroupDto(
     val updatedAt: String? = null,
 )
 
+/** The server always sends `name`; without it the group held here would lose its own. */
+internal object NamedGroup : CompleteRow<GroupDto>(GroupDto.serializer(), "name")
+
 /** `GET /api/groups` responds `{"groups": [...]}`, not a bare array. `groups` is required: a
  *  reply without it must fail the refresh, not read as "no groups" and delete them all. */
 @Serializable
 data class GroupsListResponseDto(
-    val groups: List<GroupDto>,
+    val groups: List<@Serializable(with = NamedGroup::class) GroupDto>,
 )

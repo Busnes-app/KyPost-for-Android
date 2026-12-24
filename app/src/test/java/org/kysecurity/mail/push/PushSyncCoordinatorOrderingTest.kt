@@ -269,7 +269,11 @@ class PushSyncCoordinatorOrderingTest {
     @Test
     fun aProvenReplacementPurgesThenActivates() = runBlocking {
         val store = FakePushStore(pairing = existing)
-        val coordinator = coordinator(store, { req -> response(req, body("secret-new"), 200) })
+        val asked = store.phoneTime
+        val coordinator = coordinator(store, { req ->
+            store.phoneTime() // Time goes by before the answer.
+            response(req, body("secret-new"), 200)
+        })
 
         val result = coordinator.attemptPairing(replacement)
 
@@ -278,6 +282,28 @@ class PushSyncCoordinatorOrderingTest {
         // order is the assertion — the purge lands only after the registration succeeded.
         // Twice: this older server answers the new push token with a new secret.
         assertEquals(listOf("clearPairing", "persist:secret-new", "persist:secret-new"), store.events)
+        assertEquals(
+            "each saved credential ends a pause, as of its own request",
+            listOf(asked to 2, asked.copy(elapsedMs = asked.elapsedMs + 2) to 3),
+            store.confirmed,
+        )
+    }
+
+    @Test
+    fun aPairingThatCouldNotBeSavedEndsNoPause() {
+        val store = FakePushStore(pairing = existing).apply { refusesPairings = true }
+        val coordinator = coordinator(store, { req -> response(req, body("secret-again"), 200) })
+
+        val results = runBlocking { listOf(coordinator.attemptPairing(existing), coordinator.syncCurrentPairingToken()) }
+
+        for (result in results) {
+            assertEquals(
+                "This phone could not save the pairing. Free some space and pair again.",
+                (result as NativeRegistrationResult.Error).message,
+            )
+        }
+        assertEquals(emptyList<Any>(), store.confirmed)
+        assertEquals("nothing was removed", emptyList<String>(), store.events)
     }
 
     /** Not a replacement: same account, so the mailbox is never touched. */

@@ -153,6 +153,33 @@ class SourceRulesTest {
         assertEquals(emptyList(), offenders, "Build clients with pairingHttpClient(), never directly.")
     }
 
+    /** Account data goes only by the user's own act, a security wipe, an account replacement they
+     *  confirmed, or `AccountAccess`'s confirmed revocation. A screen or client that reads a refusal
+     *  must not delete anything itself. */
+    @Test
+    fun accountDataIsDeletedOnlyFromTheKnownPlaces() {
+        val deletion = Regex("""\.(clearPairing|unpairDevice|resetPairingCredential|wipeAndResetApp)\(|MailVault\.forget\(""")
+        val callers = mainSources().filter { deletion.containsMatchIn(it.readText()) }
+            .map { it.relativePath.removePrefix("org/kysecurity/mail/") }.sorted()
+        assertEquals(
+            listOf(
+                "contacts/HostedContactsUi.kt",
+                "push/PushHomeViewModel.kt",
+                "push/PushPairingActivity.kt",
+                "push/PushRepository.kt",
+                "push/PushRuntime.kt",
+                "push/PushSyncCoordinator.kt",
+                "security/SecurityGraph.kt",
+                "security/SecurityWipe.kt",
+            ),
+            callers,
+        )
+        // The address book may drop only a key the phone's own Keystore can no longer open.
+        val book = mainSources().single { it.relativePath.endsWith("HostedContactsUi.kt") }.readText()
+        assertEquals(1, deletion.findAll(book).count())
+        assertTrue("MailVault.forget()" in book.substringAfter("catch (_: MailKeyLost)").substringBefore("catch (e: BookResponse)"))
+    }
+
     /** `deriveKeys` throws when the Keystore pepper cannot be read, and every PIN path has to abort
      *  on that rather than die: a Keystore fault is not a wrong PIN. `changePin` was the one caller
      *  that skipped it, so an unreadable Keystore killed the process in the middle of the staged

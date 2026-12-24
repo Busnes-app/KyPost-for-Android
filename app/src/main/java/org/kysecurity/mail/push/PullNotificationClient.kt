@@ -14,7 +14,7 @@ sealed class PullResult {
     data class Success(val response: PullNotificationsResponse) : PullResult()
 
     /** 401: bad secret / unknown device. Credentials are wrong — stop hammering. */
-    data class Unauthorized(val message: String, /** See [saysDeviceRevoked]. */ val deviceRevoked: Boolean = false) : PullResult()
+    data class Unauthorized(val message: String) : PullResult()
 
     /** 400: missing pairing credentials. A client bug; don't tight-loop. */
     data class BadRequest(val message: String) : PullResult()
@@ -64,7 +64,7 @@ class PullNotificationClient(
                 PullResult.Success(body)
             }
             400 -> PullResult.BadRequest("Missing pairing credentials")
-            401 -> PullResult.Unauthorized("Bad secret or unknown device", saysDeviceRevoked(code, rawBody))
+            401 -> PullResult.Unauthorized("Bad secret or unknown device")
             else -> PullResult.Retryable(
                 message = "Pull failed ($code)",
                 retryAfterSeconds = parseRetryAfterSeconds(retryAfter),

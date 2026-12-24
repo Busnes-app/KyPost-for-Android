@@ -197,4 +197,21 @@ class ContactFullResyncTest {
 
         assertEquals(List(12) { "remote-$it" }.toSet() + sent + refused, localUids())
     }
+
+    /** A replaced or lost server book reports that it never held a contact. That is not the user
+     *  deleting them all. */
+    @Test
+    fun anEmptyServerBook_keepsTheSyncedContacts() = runBlocking {
+        cursorStore.resetCursor(TEST_PAIRING.subscriberId)
+        val empty = ContactSyncRepository(
+            db = db,
+            client = ContactSyncClient(callFactory = FakeContactServer()),
+            cursorStore = cursorStore,
+            pairingProvider = { TEST_PAIRING },
+        )
+
+        assertTrue(empty.sync() is ContactSyncOutcome.Retry)
+
+        assertEquals(setOf("gone"), localUids())
+    }
 }

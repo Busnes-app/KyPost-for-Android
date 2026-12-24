@@ -73,24 +73,17 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
                 }
                 message(R.string.contacts_book_sign_in_needed)
             } catch (e: BookResponse) {
+                // No refusal costs the pairing, the key or a contact here: AccountAccess has judged
+                // this answer already, and covers this screen if access is paused. Any other 401 only
+                // asks for a new sign-in; it never speaks of the wrapped key.
                 when {
                     e.status == 409 && e.reason == "web_migration_required" -> message(R.string.book_migrate)
-                    e.status == 401 -> message(
-                        BookUnauthorized(
-                            eraseIfRevoked = { graph.revokedAccount.eraseIfRevoked(pair, session) },
-                            endSession = {
-                                graph.syncCoordinator.withRegistrationsHeld {
-                                    if (ProcessState.isCurrent(session) && graph.repository.pairingForAuthenticatedCall()?.deviceId == record.device) {
-                                        graph.repository.resetPairingCredential()
-                                    }
-                                }
-                            },
-                            askForSignIn = {
-                                refused.note(record.wrapped)
-                                activity.showBookSignIn(true)
-                            },
-                        ).handle(e.reason),
-                    )
+                    graph.access.isPaused -> Unit
+                    e.status == 401 -> {
+                        refused.note(record.wrapped)
+                        activity.showBookSignIn(true)
+                        message(R.string.contacts_book_sign_in_needed)
+                    }
                     else -> message(R.string.book_failed)
                 }
             } catch (_: Exception) {
@@ -122,27 +115,6 @@ internal class HostedContactsUi(private val activity: ContactsListActivity) {
         dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
         answer.invokeOnCancellation { activity.runOnUiThread { dialog.dismiss() } }
-    }
-}
-
-/** What a `401` for the address book leads to. Only [eraseIfRevoked] may delete anything, the key included. */
-internal class BookUnauthorized(
-    /** Asks the two other endpoints first; false if they don't both confirm. */
-    private val eraseIfRevoked: suspend () -> Boolean,
-    private val endSession: suspend () -> Unit,
-    private val askForSignIn: () -> Unit,
-) {
-    /** The message for the person. */
-    suspend fun handle(reason: String?): Int = when (reason) {
-        "device_revoked" -> if (eraseIfRevoked()) R.string.account_removed_title else R.string.book_failed
-        "session_expired" -> {
-            endSession()
-            R.string.contacts_sync_unauthorized
-        }
-        else -> {
-            askForSignIn()
-            R.string.contacts_book_sign_in_needed
-        }
     }
 }
 
