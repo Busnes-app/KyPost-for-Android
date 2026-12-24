@@ -116,7 +116,16 @@ class PushGraph(context: Context) {
         withContext(NonCancellable) {
             org.kysecurity.mail.security.RemovedAccountCover.cover()
             // The server has removed this device: there is nobody to tell and nothing it still sends.
-            val result = repository.unpairDevice(deregisterClient, pairing = null, serverRemovedIt = true)
+            val result = try {
+                repository.unpairDevice(deregisterClient, pairing = null, serverRemovedIt = true)
+            } catch (e: Exception) {
+                // Nobody can cancel this block, so a CancellationException too is a step that failed.
+                android.util.Log.e("PushGraph", "The removal stopped on an error", e)
+                // The pause that hides the account goes with its pairing. So only while that is certainly
+                // still here may the screens come back; otherwise the wipe below ends what was begun.
+                val stillHere = runCatching { !repository.eraseUnfinished() && repository.pairingForAuthenticatedCall() != null }
+                if (stillHere.getOrDefault(false)) UnpairOutcome.NotStarted else null
+            }
             // Nothing was removed, so nothing may say it was. The pause that hides it all stays, and
             // the next recheck, or the one at the next start, asks again and tries again.
             if (result === UnpairOutcome.NotStarted) {
@@ -125,15 +134,18 @@ class PushGraph(context: Context) {
                 return@withContext
             }
             var allDeleted = true
-            if (result.cleanupIncomplete) {
-                android.util.Log.e("PushGraph", "Wiping: revocation could not purge ${result.residue}")
+            if (result == null || result.cleanupIncomplete) {
+                android.util.Log.e("PushGraph", "Wiping: revocation could not purge ${result?.residue ?: "everything"}")
                 // What is left now is tried again at the next start, and no account is paired before that.
                 allDeleted = runCatching { org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext) }
                     .onFailure { android.util.Log.e("PushGraph", "The wipe did not finish", it) }
                     .getOrNull() is org.kysecurity.mail.security.WipeResult.Complete
             }
-            org.kysecurity.mail.security.AppRestart.closeScreens(appContext, allDeleted)
-            PushNotificationDispatcher.showAccountRemoved(appContext, allDeleted)
+            // The account is gone, whatever fails here. [closeScreens] ends the cover in any case.
+            runCatching { org.kysecurity.mail.security.AppRestart.closeScreens(appContext, allDeleted) }
+                .onFailure { android.util.Log.e("PushGraph", "Could not open the start screen", it) }
+            runCatching { PushNotificationDispatcher.showAccountRemoved(appContext, allDeleted) }
+                .onFailure { android.util.Log.e("PushGraph", "Could not say that the account is gone", it) }
         }
     }
 

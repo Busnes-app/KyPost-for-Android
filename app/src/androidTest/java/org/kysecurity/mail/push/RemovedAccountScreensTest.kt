@@ -33,6 +33,7 @@ import org.kysecurity.mail.R
 import org.kysecurity.mail.contacts.ContactsListActivity
 import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.security.AppRestart
+import org.kysecurity.mail.security.PausedActivity
 import org.kysecurity.mail.security.RemovedAccountCover
 import org.kysecurity.mail.security.SecurityWipe
 
@@ -101,6 +102,46 @@ class RemovedAccountScreensTest {
         }
     }
 
+    /** The pairing takes its pause with it, so nothing but the cover hides the old mail by then. */
+    @Test
+    fun anErrorOnceThePairingIsGoneEndsThemToo() = endsTheScreens(failAt = "pairingGone") { graph.access.recheck(0) }
+
+    /** Nothing is removed yet: the account stays, paused as before and not stuck, until a later try works. */
+    @Test
+    fun anErrorBeforeAnythingIsRemovedLeavesTheAccountPausedAndTryAgainEndsIt() {
+        open(InboxActivity::class.java)
+        val old = screens()
+        var failures = 0
+        var broken = true
+        graph.repository.purgeStepObserverForTest = { step ->
+            if (step == "leaving" && broken) {
+                failures++
+                throw IllegalStateException("the disk is away")
+            }
+        }
+        removed = true
+        runBlocking { graph.access.recheck(0) }
+
+        assertTrue(failures > 0)
+        assertEquals("device", runBlocking { graph.repository.pairingForAuthenticatedCall() }?.deviceId)
+        assertEquals(PauseReason.REVOKED, graph.access.state.value.pause)
+        waitUntil("the paused screen is open") { screens().any { it is PausedActivity } }
+        waitUntil("the cover is lifted") { !RemovedAccountCover.state.value.covering }
+        assertTrue("the inbox shows", old.none { it.window.decorView.visibility == android.view.View.VISIBLE })
+        assertNull(notice())
+
+        val retry = { screens().filterIsInstance<PausedActivity>().first().findViewById<android.widget.Button>(R.id.btnPausedRetry) }
+        // Its own check at the start runs into the same error, and the button works again after it.
+        waitUntil("another try is possible") { retry().isEnabled }
+        broken = false
+        instrumentation.runOnMainSync { live().filterIsInstance<PausedActivity>().first().findViewById<android.widget.Button>(R.id.btnPausedRetry).performClick() }
+
+        waitUntil("the account is gone") { runBlocking { PushRuntime.graph(context).repository.pairingForAuthenticatedCall() } == null }
+        waitUntil("every screen of the account has ended") { screens().none { it in old && !it.isFinishing } }
+        waitUntil("the notice is there") { notice() != null }
+        assertFalse(RemovedAccountCover.state.value.covering)
+    }
+
     @Test
     fun theNoticeEndsBeforeTheNextPairing(): Unit = runBlocking {
         for (allDeleted in listOf(true, false)) {
@@ -112,7 +153,7 @@ class RemovedAccountScreensTest {
         waitUntil("the notice is gone") { notice() == null }
     }
 
-    private fun endsTheScreens(route: suspend () -> Unit) {
+    private fun endsTheScreens(failAt: String? = null, route: suspend () -> Unit) {
         open(InboxActivity::class.java)
         val inbox = screens().filterIsInstance<InboxActivity>().single()
         instrumentation.runOnMainSync {
@@ -127,10 +168,15 @@ class RemovedAccountScreensTest {
         // Covered from before the deletion begins until they close; a pause alone would end with the pairing.
         val uncovered = CopyOnWriteArrayList<String>()
         var deleting = false
+        var failed = false
         graph.repository.purgeStepObserverForTest = { step ->
             if (step == "database") {
                 if (!RemovedAccountCover.state.value.covering) uncovered += step
                 deleting = true
+            }
+            if (step == failAt && !failed) {
+                failed = true
+                throw IllegalStateException("on purpose")
             }
         }
         asked.clear()
@@ -143,6 +189,9 @@ class RemovedAccountScreensTest {
         assertNull(runBlocking { graph.repository.pairingForAuthenticatedCall() })
         waitUntil("the notice is there") { notice() != null }
         assertFalse(SecurityWipe.wipeInterrupted(context))
+        assertEquals(failAt != null, failed)
+        assertFalse(RemovedAccountCover.state.value.covering)
+        waitUntil("the start screen is open") { screens().any { it !in old && !it.isFinishing } }
     }
 
     private fun mail() = Email(id = "1", subject = "Subject", sender = "Sender", preview = "Preview", folder = "Test")
