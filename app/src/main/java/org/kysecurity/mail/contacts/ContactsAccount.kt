@@ -8,6 +8,9 @@ import org.kysecurity.mail.push.ReconnectExpectation
 interface ContactsOwnerStore {
     fun contactsOwner(): ReconnectExpectation?
     fun setContactsOwner(owner: ReconnectExpectation?)
+
+    /** The account whose data is on this device: paired, reconnecting or just being left. */
+    fun storedAccount(): ReconnectExpectation?
 }
 
 /** "Bring your [count] contacts into [account]?" */

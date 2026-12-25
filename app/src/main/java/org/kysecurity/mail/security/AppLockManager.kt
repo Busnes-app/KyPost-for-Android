@@ -17,6 +17,9 @@ sealed class UnlockAttemptResult {
     /** Not a wrong PIN: it must not count toward the wipe threshold. */
     object VerifierUnavailable : UnlockAttemptResult()
 
+    /** Right, but the app was locked or left meanwhile: it stays locked, and nothing behind it may open. */
+    object LockedAgain : UnlockAttemptResult()
+
     /** The wipe ran but a step failed, so data may remain; the UI must not claim it is gone. */
     data class WipeFailed(val failedSteps: List<String>, val willRetry: Boolean) : UnlockAttemptResult()
 }
@@ -43,17 +46,26 @@ class AppLockManager(
     /** Serialises every PIN check. Non-reentrant: code under it must call [verifyLocked]. */
     private val pinGate = Mutex()
 
-    /** Grace-window deadline on elapsedRealtime; zero means no lock is pending. */
-    @Volatile
-    private var lockDeadlineElapsedMs: Long = 0L
-
-    /** Guards the lock and its keys as one, and [locks], the number of times [lockNow] ran. */
+    /** Guards the lock, its keys and the pending deadline as one, and [locks], the number of times [lockNow] ran. */
     private val turning = Any()
     private var locks = 0
 
+    /** Grace-window deadline on elapsedRealtime; zero means no lock is pending. */
+    private var lockDeadlineElapsedMs: Long = 0L
+
+    /** What the lock was like when an unlock began ([beginUnlock]). */
+    class UnlockStart internal constructor(internal val locks: Int, internal val deadlineElapsedMs: Long)
+
+    /** Taken before the PIN is checked or the fingerprint asked for. Both take a moment, and a lock or a new
+     *  grace window that comes in between counts more than they do. */
+    fun beginUnlock(): UnlockStart {
+        isLockedNow() // an expired window becomes its lock now, not in the middle of the unlock
+        return synchronized(turning) { UnlockStart(locks, lockDeadlineElapsedMs) }
+    }
+
     fun lockNow() {
-        lockDeadlineElapsedMs = 0L
         synchronized(turning) {
+            lockDeadlineElapsedMs = 0L
             locks++
             if (state.isLockEnabled()) _locked.value = true
             credentialKeys = null
@@ -63,58 +75,60 @@ class AppLockManager(
     }
 
     /** elapsedRealtime, unlike the Handler's uptimeMillis, advances during deep sleep. */
-    fun scheduleLock(deadlineElapsedMs: Long) {
+    fun scheduleLock(deadlineElapsedMs: Long) = synchronized(turning) {
         lockDeadlineElapsedMs = deadlineElapsedMs
     }
 
     /** Disarms a pending grace window — the app came back to the foreground inside it. */
-    fun cancelScheduledLock() {
+    fun cancelScheduledLock() = synchronized(turning) {
         lockDeadlineElapsedMs = 0L
     }
 
     /** What every gate must call: it resolves an expired-but-unfired grace window. */
     fun isLockedNow(): Boolean {
         if (_locked.value) return true
-        val deadline = lockDeadlineElapsedMs
-        if (deadline != 0L && elapsedRealtimeMs() >= deadline) {
-            lockNow()
-            return _locked.value
+        return synchronized(turning) {
+            if (lockDeadlineElapsedMs != 0L && elapsedRealtimeMs() >= lockDeadlineElapsedMs) lockNow()
+            _locked.value
         }
-        return false
     }
 
     /** Takes a [BiometricProof], never bare keys: only [CredentialEnvelope.open] mints one, and it
      *  only does so from a Cipher a strong biometric has already authorized. Caching mirrors
-     *  [attemptPin]. */
-    fun unlockWithBiometric(proof: BiometricProof): UnlockAttemptResult {
+     *  [attemptPin]. [start] is from before the prompt. */
+    fun unlockWithBiometric(proof: BiometricProof, start: UnlockStart): UnlockAttemptResult {
         // Under the same lockout as every PIN check; a fingerprint must not clear the ladder.
         val remaining = remainingLockoutMillis()
         if (remaining > 0) return UnlockAttemptResult.Rejected(remaining)
 
         state.resetFailedAttempts()
-        cancelScheduledLock()
-        open(proof.keys)
-        return UnlockAttemptResult.Success
+        return if (open(proof.keys, start)) UnlockAttemptResult.Success else UnlockAttemptResult.LockedAgain
     }
 
     /** On [UnlockAttemptResult.Wiped], [onWipe] has already run by the time this returns. */
-    suspend fun attemptPin(pin: CharArray): UnlockAttemptResult = withContext(Dispatchers.Default) {
-        pinGate.withLock {
-            verifyLocked(pin) {
-                cancelScheduledLock()
-                val before = synchronized(turning) { locks }
-                // A lost wrapping key must not lock out a correct PIN: null then.
-                open(runCatching { deriveAndSeal(pin) }.getOrNull(), before)
+    suspend fun attemptPin(pin: CharArray): UnlockAttemptResult {
+        val start = beginUnlock()
+        return withContext(Dispatchers.Default) {
+            pinGate.withLock {
+                var opened = false
+                val result = verifyLocked(pin) {
+                    // A lost wrapping key must not lock out a correct PIN: null then.
+                    opened = open(runCatching { deriveAndSeal(pin) }.getOrNull(), start)
+                }
+                if (result is UnlockAttemptResult.Success && !opened) UnlockAttemptResult.LockedAgain else result
             }
         }
     }
 
-    /** [keys] first: what waits for the unlock reads the pairing at once, and needs them for that. Stays locked if
-     *  it was locked again since [before]: deriving takes a moment, and the app may have been left meanwhile. */
-    private fun open(keys: CredentialKeys?, before: Int? = null) = synchronized(turning) {
-        if (before != null && locks != before) return@synchronized
+    /** [keys] first: what waits for the unlock reads the pairing at once, and needs them for that. False, and still
+     *  locked, if it was locked since [start], or the app was left and its grace window runs. */
+    private fun open(keys: CredentialKeys?, start: UnlockStart): Boolean = synchronized(turning) {
+        if (locks != start.locks) return false
+        if (lockDeadlineElapsedMs != 0L && lockDeadlineElapsedMs != start.deadlineElapsedMs) return false
+        lockDeadlineElapsedMs = 0L
         if (keys != null && state.isCredentialPinGateEnabled()) credentialKeys = keys
         _locked.value = false
+        true
     }
 
     /** The check-verify-account sequence; every public entry point runs it under [pinGate]. */

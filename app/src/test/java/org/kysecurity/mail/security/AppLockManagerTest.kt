@@ -28,6 +28,9 @@ private class FakeAppLockState(
 ) : AppLockState {
     private var biometricEnabled = false
     private var credentialGateEnabled = false
+
+    /** What happens on the phone while the PIN is being checked. */
+    var meanwhile: () -> Unit = {}
     var failedAttempts = 0
         private set
     private var lockoutUntilElapsed = 0L
@@ -41,6 +44,7 @@ private class FakeAppLockState(
     override fun setCredentialPinGateEnabled(enabled: Boolean) { credentialGateEnabled = enabled }
     override fun setPin(pin: CharArray) { this.pin = pin }
     override fun verifyPin(pin: CharArray): Boolean {
+        meanwhile()
         if (verifierUnavailable) throw PepperUnavailableException("test-alias")
         return this.pin.contentEquals(pin)
     }
@@ -133,6 +137,56 @@ class AppLockManagerTest {
 
         assertEquals(UnlockAttemptResult.Success, manager.attemptPin("482913".toCharArray()))
         assertFalse(manager.isLockedNow())
+    }
+
+    private fun gated() = FakeAppLockState(credentialSalt = CredentialCipher.randomSalt()).apply { setCredentialPinGateEnabled(true) }
+
+    /** Without a grace time the app locks as soon as it is left; with one, once that has passed. */
+    @Test
+    fun attemptPin_staysLocked_whenTheAppIsLeftWhileThePinIsChecked() = runBlocking {
+        for (leave in listOf<(AppLockManager) -> Unit>({ it.lockNow() }, { it.scheduleLock(clock + 60_000L) })) {
+            val state = gated()
+            val left = newManager(state)
+            state.meanwhile = { leave(left) }
+            assertEquals(UnlockAttemptResult.LockedAgain, left.attemptPin("482913".toCharArray()))
+            assertTrue(left.isLockedNow())
+            assertNull(left.cachedCredentialKeys())
+            assertEquals("the PIN was right", 0, state.failedAttempts)
+
+            state.meanwhile = {}
+            left.cancelScheduledLock() // back in front
+            assertEquals(UnlockAttemptResult.Success, left.attemptPin("482913".toCharArray()))
+            assertNotNull(left.cachedCredentialKeys())
+        }
+    }
+
+    @Test
+    fun attemptPin_unlocks_whenTheAppIsBackBeforeTheGraceTimeEnds() = runBlocking {
+        state.meanwhile = { manager.scheduleLock(clock + 60_000L); manager.cancelScheduledLock() }
+        assertEquals(UnlockAttemptResult.Success, manager.attemptPin("482913".toCharArray()))
+        assertFalse(manager.isLockedNow())
+    }
+
+    @Test
+    fun attemptPin_clearsTheDeadlineThatWasThereBefore() = runBlocking {
+        manager.scheduleLock(clock + 10L)
+        assertEquals(UnlockAttemptResult.Success, manager.attemptPin("482913".toCharArray()))
+        clock += 20L
+        assertFalse(manager.isLockedNow())
+    }
+
+    @Test
+    fun unlockWithBiometric_staysLocked_whenTheAppIsLeftDuringThePrompt() {
+        for (leave in listOf<(AppLockManager) -> Unit>({ it.lockNow() }, { it.scheduleLock(clock + 60_000L) })) {
+            val state = gated()
+            val left = newManager(state)
+            val keys = CredentialCipher.deriveKeys("482913".toCharArray(), state.credentialSalt()!!, TestPepper)
+            val start = left.beginUnlock()
+            leave(left)
+            assertEquals(UnlockAttemptResult.LockedAgain, left.unlockWithBiometric(BiometricProof.issue(keys), start))
+            assertTrue(left.isLockedNow())
+            assertNull(left.cachedCredentialKeys())
+        }
     }
 
     @Test
@@ -450,7 +504,7 @@ class AppLockManagerTest {
         manager.attemptPin("000001".toCharArray())
         val keys = CredentialCipher.deriveKeys("482913".toCharArray(), CredentialCipher.randomSalt(), TestPepper)
 
-        manager.unlockWithBiometric(BiometricProof.issue(keys))
+        manager.unlockWithBiometric(BiometricProof.issue(keys), manager.beginUnlock())
 
         assertFalse(manager.locked.value)
         assertEquals(0, state.failedAttempts)
@@ -463,7 +517,7 @@ class AppLockManagerTest {
 
         assertEquals(
             UnlockAttemptResult.Success,
-            manager.unlockWithBiometric(BiometricProof.issue(keys)),
+            manager.unlockWithBiometric(BiometricProof.issue(keys), manager.beginUnlock()),
         )
         assertFalse(manager.isLockedNow())
     }
@@ -475,7 +529,7 @@ class AppLockManagerTest {
         val gatedManager = newManager(gated)
         val keys = CredentialCipher.deriveKeys("482913".toCharArray(), gated.credentialSalt()!!, TestPepper)
 
-        gatedManager.unlockWithBiometric(BiometricProof.issue(keys))
+        gatedManager.unlockWithBiometric(BiometricProof.issue(keys), gatedManager.beginUnlock())
 
         assertArrayEquals(keys.current.encoded, gatedManager.cachedCredentialKeys()?.current?.encoded)
     }
@@ -488,7 +542,7 @@ class AppLockManagerTest {
         val attemptsBefore = state.failedAttempts
 
         val keys = CredentialCipher.deriveKeys("482913".toCharArray(), CredentialCipher.randomSalt(), TestPepper)
-        val result = manager.unlockWithBiometric(BiometricProof.issue(keys))
+        val result = manager.unlockWithBiometric(BiometricProof.issue(keys), manager.beginUnlock())
 
         assertTrue("expected Rejected, got $result", result is UnlockAttemptResult.Rejected)
         assertTrue("must stay locked", manager.locked.value)
@@ -502,7 +556,7 @@ class AppLockManagerTest {
 
         val keys = CredentialCipher.deriveKeys("482913".toCharArray(), CredentialCipher.randomSalt(), TestPepper)
 
-        assertEquals(UnlockAttemptResult.Success, manager.unlockWithBiometric(BiometricProof.issue(keys)))
+        assertEquals(UnlockAttemptResult.Success, manager.unlockWithBiometric(BiometricProof.issue(keys), manager.beginUnlock()))
         assertFalse(manager.locked.value)
     }
 
@@ -525,6 +579,7 @@ class AppLockManagerTest {
             BiometricProof.issue(
                 CredentialCipher.deriveKeys("482913".toCharArray(), CredentialCipher.randomSalt(), TestPepper),
             ),
+            manager.beginUnlock(),
         )
 
         assertNull(manager.cachedCredentialKeys())
@@ -641,12 +696,12 @@ class AppLockManagerTest {
         gated.lockNow()
         assertNull(gated.cachedCredentialKeys())
         val finger = watch("biometric")
-        gated.unlockWithBiometric(BiometricProof.issue(keys))
+        gated.unlockWithBiometric(BiometricProof.issue(keys), gated.beginUnlock())
         finger.join()
         assertEquals(listOf("pin" to true, "biometric" to true), seen)
     }
 
-    /** Left right after the last digit: the lock that came then stands, and so does a grace period that began. */
+    /** Left right after the last digit: the lock that came then stands, and a grace period that began keeps it locked. */
     @Test
     fun aLockDuringTheUnlockStands() = runBlocking {
         lateinit var gated: AppLockManager
@@ -666,8 +721,7 @@ class AppLockManagerTest {
 
         meanwhile = { gated.scheduleLock(clock + 10) }
         gated.attemptPin("482913".toCharArray())
-        assertFalse(gated.isLockedNow())
-        clock += 10
         assertTrue(gated.isLockedNow())
+        assertNull(gated.cachedCredentialKeys())
     }
 }

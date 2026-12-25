@@ -250,6 +250,8 @@ class HostedCallbackActivity : LockedActivity() {
 
     /** In the app's own task: this one is hidden from the recents. */
     private fun openApp(screen: Class<*>) {
+        // Closed meanwhile: whoever left doesn't want the app in front again.
+        if (isFinishing || isDestroyed) return
         startActivity(
             Intent(this, screen).putExtra(AppLockOffer.EXTRA_AFTER_SIGN_IN, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
@@ -270,7 +272,7 @@ class HostedCallbackActivity : LockedActivity() {
             .setPositiveButton(R.string.hosted_signin_contacts_remove) { _, _ ->
                 lifecycleScope.launch {
                     val removed = withContext(Dispatchers.IO) {
-                        ContactsRuntime.graph(this@HostedCallbackActivity).repository.removeHeldForAnother(held.account, session)
+                        HostedCompletion.removeHeld(this@HostedCallbackActivity, held.account, session)
                     }
                     val message = if (removed) R.string.hosted_signin_contacts_removed else R.string.book_signin_failed
                     Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
@@ -291,8 +293,15 @@ class HostedCallbackActivity : LockedActivity() {
 internal object HostedCompletion {
     /** Over the certificate this sign-in saw, also before one is stored: the request carries the device's secret. */
     private suspend fun deregister(pin: TlsPin?, device: PairingData) {
-        requireNotNull(SecurityWipe.pinnedDeregisterClient(pin)).deregister(device)
+        val result = requireNotNull(SecurityWipe.pinnedDeregisterClient(pin)).deregister(device)
+        if (result is DeregisterResult.Error) android.util.Log.w("HostedSignIn", "A device stays registered: ${result.message}")
     }
+
+    /** The user's "Remove" for contacts that kept [account] from signing in. */
+    suspend fun removeHeld(context: Context, account: ReconnectExpectation, session: Long): Boolean =
+        PushRuntime.graph(context).syncCoordinator.withRegistrationsHeld {
+            ContactsRuntime.graph(context).repository.removeHeldForAnother(account, session)
+        }
 
     suspend fun complete(
         context: Context, flow: MailHandoff, raw: String, calls: okhttp3.Call.Factory, isLocked: () -> Boolean,
@@ -307,29 +316,38 @@ internal object HostedCompletion {
         check(graph.syncCoordinator.mayRegister()) { "an erase is unfinished" }
         val asked = repo.phoneTime()
         var new: PairingData? = null
-        val previous = try {
+        var previous: PairingData? = null
+        // The server gave this phone a new device, so the one it had before is of no use to anybody.
+        fun removePrevious() = previous?.takeIf { it.deviceId != new?.deviceId }?.let { device ->
+            (context.applicationContext as KyPostApp).appScope.launch {
+                runCatching { deregister(transport.observed, device) }
+                    .onFailure { android.util.Log.w("HostedSignIn", "Could not remove the previous device", it) }
+            }
+        }
+        try {
             // From here on the server has a device for this phone, so its answer may not get lost to a lock.
             val exchanged = withContext(NonCancellable) {
                 transport.post("/api/auth/native/oidc/exchange", flow.exchange(raw)).also { new = pairingOf(it, flow.origin) }
             }
-            store(context, flow, raw, transport, exchanged, requireNotNull(new), asked, isLocked, wrap)
+            store(context, flow, raw, transport, exchanged, requireNotNull(new), asked, isLocked, { previous = it }, wrap)
         } catch (e: Throwable) {
             withContext(NonCancellable) {
-                // Unless it is stored: then it is this phone's, and the next sign-in or an unpair ends it.
-                new?.takeIf { repo.state.first().pairing?.deviceId != it.deviceId }?.let { device ->
-                    runCatching { deregister(transport.observed, device) }
-                        .onFailure { android.util.Log.w("HostedSignIn", "Could not take the new device back", it) }
+                new?.let { device ->
+                    // Stored, it is this phone's, and the next sign-in or an unpair ends it.
+                    if (repo.state.first().pairing?.deviceId == device.deviceId) {
+                        ApprovalWait.cancel()
+                        removePrevious()
+                    } else {
+                        runCatching { deregister(transport.observed, device) }
+                            .onFailure { android.util.Log.w("HostedSignIn", "Could not take the new device back", it) }
+                    }
                 }
             }
             throw e
         }
+        removePrevious()
         // Not waited for: it needs Google or a distributor too. What it misses is owed, see registerIfOwed.
         (context.applicationContext as KyPostApp).appScope.launch {
-            // The server gave this phone a new device, so the one it had before is of no use to anybody.
-            previous?.takeIf { it.deviceId != new?.deviceId }?.let { device ->
-                runCatching { deregister(transport.observed, device) }
-                    .onFailure { android.util.Log.w("HostedSignIn", "Could not remove the previous device", it) }
-            }
             runCatching { graph.syncCoordinator.registerIfOwed() }
                 .onFailure { android.util.Log.e("HostedSignIn", "Could not register for notifications", it) }
             graph.pullCoordinator.pullNowAsync()
@@ -347,12 +365,13 @@ internal object HostedCompletion {
         ContactsRuntime.graph(context).repository.heldForAnother(account)?.let { throw HeldContactsException(account, it) }
     }
 
-    /** The pairing this one replaced, with its credential, or null when there was none. */
+    /** [replaces] gets the pairing this one replaces, with its credential, before anything is stored. */
     private suspend fun store(
         context: Context, flow: MailHandoff, raw: String, transport: HostedTransport,
         exchanged: kotlinx.serialization.json.JsonObject, pair: PairingData, asked: PhoneTime, isLocked: () -> Boolean,
+        replaces: (PairingData?) -> Unit,
         wrap: suspend (PairingData, MailScope, ByteArray) -> HostedBook?,
-    ): PairingData? {
+    ) {
         val graph = PushRuntime.graph(context)
         val repo = graph.repository
         val binding = transport.post("/api/auth/sso/keyring-binding", kotlinx.serialization.json.buildJsonObject {},
@@ -362,10 +381,11 @@ internal object HostedCompletion {
             val db = DataRuntime.graph(context).database
             refuseOtherAccount(context, pair)
             val row = requireNotNull(wrap(pair, scope, secret))
-            return graph.syncCoordinator.withRegistrationsHeld {
+            graph.syncCoordinator.withRegistrationsHeld {
+                // First, and used for all of it: a lock from here on takes the keys away from everybody else.
+                val credentials = repo.currentCredentialState()
                 check(!isLocked() && ProcessState.isCurrent(flow.session) && !repo.eraseUnfinished())
                 refuseOtherAccount(context, pair)
-                val credentials = repo.currentCredentialState()
                 check(credentials !is PushRepository.PairingCredentialState.Unavailable)
                 val dao = db.hostedBookDao()
                 val old = dao.read()
@@ -373,7 +393,7 @@ internal object HostedCompletion {
                     it.org == scope.org && it.subject == scope.subject && it.origin == scope.origin &&
                         it.client == scope.client && it.issuer == scope.issuer
                 }))
-                val previous = repo.pairingForAuthenticatedCall()
+                replaces(repo.pairingForAuthenticatedCall((credentials as? PushRepository.PairingCredentialState.Available)?.keys))
                 currentCoroutineContext().ensureActive()
                 // All of it or nothing, also when the screen is closed meanwhile.
                 withContext(NonCancellable) {
@@ -382,6 +402,8 @@ internal object HostedCompletion {
                     val pin = requireNotNull(transport.observed)
                     if (!repo.currentTlsPin()?.host.equals(pin.host, ignoreCase = true)) repo.saveTlsPin(pin)
                     repo.saveConfirmedPairing(pair, credentials, asked)
+                    // A pairing that still waits for its approval would replace this one when it comes.
+                    ApprovalWait.cancel()
                     repo.setContactsOwner(ReconnectExpectation(pair.subscriberId, pair.serverUrl))
                     db.withTransaction {
                         // Not whether the app is locked: the pairing is stored by now, and half a sign-in is none.
@@ -389,9 +411,6 @@ internal object HostedCompletion {
                         dao.save(row.copy(revision = old?.revision ?: -1))
                     }
                 }
-                // A pairing that still waits for its approval would replace this one when it comes.
-                ApprovalWait.cancel()
-                previous
             }
         } finally { secret.fill(0) }
     }

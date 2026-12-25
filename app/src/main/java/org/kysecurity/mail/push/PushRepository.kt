@@ -244,6 +244,8 @@ class PushRepository(
 
     override fun setContactsOwner(owner: ReconnectExpectation?) = securePairingStore.setContactsOwner(owner)
 
+    override fun storedAccount(): ReconnectExpectation? = securePairingStore.storedAccount()
+
     private suspend fun purgeDatabase(keepContacts: Boolean) {
         if (keepContacts) {
             // Not a wipe, so opening the database is fine, and deleting its file would take the

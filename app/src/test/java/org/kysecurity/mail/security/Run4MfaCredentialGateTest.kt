@@ -112,6 +112,7 @@ class Run4MfaCredentialGateTest {
             BiometricProof.issue(
                 CredentialCipher.deriveKeys("48291374".toCharArray(), state.credentialSalt()!!, GatePepper),
             ),
+            m.beginUnlock(),
         )
 
         assertNotNull("the sealed keys are the gate's key", m.cachedCredentialKeys())

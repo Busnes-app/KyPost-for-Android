@@ -96,6 +96,7 @@ class UnlockActivity : AppCompatActivity() {
         lifecycleScope.launch {
             when (val result = pin.usePin { appLockManager.attemptPin(it) }) {
                 is UnlockAttemptResult.Success -> completeUnlock()
+                is UnlockAttemptResult.LockedAgain -> sayLockedAgain()
                 is UnlockAttemptResult.Wiped -> restartToFirstRun()
                 is UnlockAttemptResult.WipeFailed -> {
                     // The wipe left its in-progress marker set, so KyPostApp retries it at start.
@@ -122,7 +123,14 @@ class UnlockActivity : AppCompatActivity() {
     private suspend fun completeUnlock() {
         rewrapPairingIfNeeded(this, appLockManager)
         org.kysecurity.mail.pgp.EnrollmentStateWorker.enqueue(this)
-        proceedIntoApp()
+        // Going on would close the screens behind this one, and only a lock screen would come instead.
+        if (appLockManager.isLockedNow()) sayLockedAgain() else proceedIntoApp()
+    }
+
+    private fun sayLockedAgain() {
+        errorText.visibility = View.VISIBLE
+        errorText.text = getString(R.string.unlock_locked_again)
+        submitButton.isEnabled = true
     }
 
     private fun proceedIntoApp() {
@@ -190,11 +198,13 @@ class UnlockActivity : AppCompatActivity() {
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()
 
+        val start = appLockManager.beginUnlock()
         val prompt = BiometricPrompt(
             this,
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return sayLockedAgain()
                     val cipher = result.cryptoObject?.cipher
                     val proof = cipher?.let { CredentialEnvelope.open(unlock.sealed, it) }
                     if (proof == null) {
@@ -206,7 +216,9 @@ class UnlockActivity : AppCompatActivity() {
                         return
                     }
                     // Rejected means an earlier lockout is still running; biometrics skip nothing.
-                    if (appLockManager.unlockWithBiometric(proof) !is UnlockAttemptResult.Success) {
+                    val outcome = appLockManager.unlockWithBiometric(proof, start)
+                    if (outcome is UnlockAttemptResult.LockedAgain) return sayLockedAgain()
+                    if (outcome !is UnlockAttemptResult.Success) {
                         errorText.visibility = View.VISIBLE
                         errorText.text = getString(R.string.unlock_wrong_pin)
                         applyRemainingLockout()

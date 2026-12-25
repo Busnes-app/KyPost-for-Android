@@ -1051,8 +1051,13 @@ Owns production Android app code and resources.
     stored. A pin that is stored for this server stays: it may be newer, and it holds the key of the next
     certificate. Storing also ends a pairing that still waits for approval (`ApprovalWait`). Once it is stored, the device the same account had on this phone before is
     deregistered, best effort: the server gives out a new one for every sign-in. Another account, and contacts that aren't this
-    account's, are named; the contacts go only when the user says so (`removeHeldForAnother`),
-    and not if another account was paired while the question was open.
+    account's, are named; the contacts go only when the user says so (`HostedCompletion.removeHeld`, which holds the
+    registrations), and not if another account was paired or is reconnecting while the question was open.
+    The keys for storing are taken once, before the last look at the lock, and read the previous device too. If a
+    step after the pairing fails, the waiting approval and the previous device still end.
+  - An unlock counts from its start (`AppLockManager.beginUnlock`: before the PIN check, before the fingerprint
+    prompt). A lock or a new grace window since then wins: `UnlockAttemptResult.LockedAgain`, and
+    `UnlockActivity` stays where it is and opens nothing.
   - The callback's task is hidden from the recents, so it opens the inbox in the app's own task.
   `HostedBookSync` runs from the foreground Contacts screen after a system unlock.
   Suppress automatic refresh only within 30 seconds of a successful sync on the same
