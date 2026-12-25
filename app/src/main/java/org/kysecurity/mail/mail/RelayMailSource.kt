@@ -383,6 +383,7 @@ class RelayMailSource(
     /** 200 is sent, 202 is held for later, and a 202 counts only where a hold was asked for: a
      *  chosen [sendAt], or the Send delay. */
     private fun sendOutcome(code: Int, rawBody: String, sendAt: java.time.Instant?, sendDelay: Boolean): MailOutcome<MailSendOutcome> {
+        safetyRefusal(code, rawBody)?.let { return MailOutcome.BadRequest(it) }
         if (code != 200 && code != 202) return mapErrorCode(code, rawBody)
         val parsed = runCatching { json.decodeFromString<RelaySendResponseDto>(rawBody) }.getOrNull()
             ?: return MailOutcome.UpstreamFailure("Malformed send response")
@@ -769,6 +770,14 @@ internal fun encryptionSetupRequired(code: Int, body: String): MailOutcome.Encry
     if ((fields["error"] as? JsonPrimitive)?.contentOrNull != ENCRYPTION_SETUP_REQUIRED) return null
     val message = (fields["message"] as? JsonPrimitive)?.contentOrNull?.trim()
     return MailOutcome.EncryptionSetupRequired(message?.ifBlank { null })
+}
+
+/** The server's own sentence for a message its safety checks refuse, matched on the `code`. Null otherwise. */
+internal fun safetyRefusal(code: Int, body: String): String? {
+    if (code != 422) return null
+    val fields = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
+    if ((fields["code"] as? JsonPrimitive)?.contentOrNull != "send_safety") return null
+    return (fields["error"] as? JsonPrimitive)?.contentOrNull?.trim()?.ifBlank { null }
 }
 
 /** The server sends at most 200 code points (#351), at most 400 UTF-16 units, so this never cuts a

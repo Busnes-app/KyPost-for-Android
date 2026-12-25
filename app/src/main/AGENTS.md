@@ -274,6 +274,12 @@ Owns production Android app code and resources.
   unsnooze, Move the message out. Snoozed is never a Move target, because mail moved there has
   no wake time. Snoozed is a picker entry (`SpecialFolder.SNOOZED`), matched only by the server's exact
   top-level name, so a user's own `INBOX/Snoozed` stays theirs.
+- Files in outgoing mail (KyPost-Server #1063): `outboundFiles` in `GET /api/pgp/bootstrap` says which domains
+  files may go to, and whether the account may send any yet; without the field there is no rule. `sendEmail` asks
+  `ComposePgpController.fileRefusal` for the finished draft, before anything is encrypted, and every later re-send
+  uses that same draft. `filesInText` counts `data:` addresses in the text as files. Keep both the same as the web
+  app's `outboundFilesRefusal` and `filesInText` (`frontend/src/app/compose.ts`), words included. The rule is asked
+  again for each message with files; the cached one counts only when the server doesn't answer.
 - Scheduled send (KyPost-Server #388) is offered only where this device holds the key
   (`clientSideAccount`): its fallback copy for Drafts is encrypted here, to the account's own key,
   and server-held keys get no new features. Compose's overflow "Schedule send" asks `pickWhen`

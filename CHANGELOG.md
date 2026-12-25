@@ -6,6 +6,8 @@
   sign-in goes on after you unlock the app or turn the phone. If another account or its contacts are
   in the way, the app says so and offers to remove the contacts. A sign-in that fails leaves no
   device behind on the server, and signing in again removes the phone's earlier one.
+- Before a message with files is sent, the app checks whether your organization's server lets files go to
+  its recipients. If not, it says so and names them. Pictures inside the text count as files.
 - If you leave the app while your PIN or fingerprint is being checked, it stays locked.
 - A draft that is restored twice in a row keeps Encrypt and Sign.
 - Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected

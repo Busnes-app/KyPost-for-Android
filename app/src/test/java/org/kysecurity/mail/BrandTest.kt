@@ -56,6 +56,7 @@ class BrandTest {
         assertEquals(native(activeBuild, "kypost", "name"), BuildConfig.BRAND_NAME)
         assertEquals(native(activeBuild, "kyidentity", "name"), BuildConfig.BRAND_ACCOUNT_NAME)
         assertEquals(native(activeBuild, "kycalendar", "name"), BuildConfig.BRAND_CALENDAR_NAME)
+        assertEquals(native(activeBuild, "kydrive", "name"), BuildConfig.BRAND_DRIVE_NAME)
         assertEquals(activeBuild.obj("strings").str("operatorLine"), BuildConfig.OPERATOR_LINE)
         assertEquals(activeBuild.obj("strings").str("encryptedMailSubject"), BuildConfig.ENCRYPTED_MAIL_SUBJECT)
         assertEquals(if (isKrotri) "heather-pair" else "busnes-pair", BuildConfig.DEFAULT_THEME_PAIR)
@@ -97,6 +98,7 @@ class BrandTest {
             BuildConfig.BRAND_NAME,
             BuildConfig.BRAND_ACCOUNT_NAME,
             BuildConfig.BRAND_CALENDAR_NAME,
+            BuildConfig.BRAND_DRIVE_NAME,
             BuildConfig.OPERATOR_LINE,
             BuildConfig.ENCRYPTED_MAIL_SUBJECT,
             launcherLabel,

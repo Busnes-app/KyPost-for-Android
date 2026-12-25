@@ -972,6 +972,20 @@ class RelayMailSourceTest {
     }
 
     @Test
+    fun send422FromTheSafetyChecks_showsTheServersSentence() {
+        fun answer(body: String) = RelayMailSource(
+            pairingProvider = { testPairing() },
+            cursorProvider = FakeMailCursorProvider(),
+            callFactory = FakeCallFactory { request -> jsonResponse(request, body, code = 422) },
+        ).sendMail(MailDraft(to = "a@example.com", subject = "s", body = "b"))
+
+        val refused = answer("""{"ok":false,"code":"send_safety","error":"Files can't go there."}""")
+        assertEquals("Files can't go there.", (refused as MailOutcome.BadRequest).message)
+        assertTrue(answer("""{"code":"something_else","error":"x"}""") is MailOutcome.UpstreamFailure)
+        assertTrue(answer("no JSON") is MailOutcome.UpstreamFailure)
+    }
+
+    @Test
     fun resendWithFallback_differsOnlyInAllowPickupFallback() {
         val callFactory = BodyRecordingCallFactory { request ->
             jsonResponse(request, """{"ok":true,"sentSaved":true,"warning":""}""")

@@ -555,7 +555,15 @@ class ComposeActivity : LockedActivity() {
             }
             .launchIn(lifecycleScope)
 
-        attachButton.setOnClickListener { pickAttachments.launch(arrayOf("*/*")) }
+        attachButton.setOnClickListener {
+            lifecycleScope.launch {
+                if (custodyKnown && pgpController.filesNotAllowedYet()) {
+                    explainFileRefusal(FileRefusal.NotYet)
+                } else {
+                    pickAttachments.launch(arrayOf("*/*"))
+                }
+            }
+        }
         renderFrom()
         if (fromRow.isVisible) lifecycleScope.launch { loadOwnAddresses(quiet = true) }
         renderCcBcc()
@@ -1153,6 +1161,16 @@ class ComposeActivity : LockedActivity() {
                 from = composeFrom,
                 sendDelay = delayed,
             )
+            // Before anything is encrypted: after that, the server can't see the files.
+            val refusal = withContext(Dispatchers.Default) {
+                pgpController.fileRefusal(splitAddresses(to, cc, bcc), draft.attachments.size + filesInText(html))
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (refusal != null) {
+                applySendAvailability()
+                explainFileRefusal(refusal)
+                return@launch
+            }
             sentDraft = draft
             sentSession = session
             // A client-custody account encrypts here, not on the relay; both chips unchecked is deliberate.
@@ -1163,6 +1181,21 @@ class ComposeActivity : LockedActivity() {
                 else -> dispatchSend(draft, session)
             }
         } }
+    }
+
+    /** The web app's words. */
+    private fun explainFileRefusal(refusal: FileRefusal) {
+        val message = when (refusal) {
+            FileRefusal.NotYet -> getString(R.string.compose_files_not_yet)
+            is FileRefusal.Outside ->
+                getString(R.string.compose_files_outside, refusal.addresses.joinToString(", "), BuildConfig.BRAND_DRIVE_NAME)
+        }
+        // FLAG_SECURE: it names recipients.
+        activeDialog = AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+            .showSecurely()
     }
 
     /** Mail without a subject is legal and sometimes meant; ask rather than refuse. */
