@@ -21,6 +21,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.whileNothingCanBeSaved
 import org.kysecurity.mail.ComposeActivity
 import org.kysecurity.mail.awaitDestroyed
 import org.kysecurity.mail.data.ContactEntity
@@ -135,7 +136,7 @@ class RevokedAccountTest {
             PushRepository.PairingCredentialState.NotGated,
             PushRepository.PairingCredentialState.Unavailable,
         )) {
-            whileNothingCanBeSaved {
+            whileNothingCanBeSaved(context, "push_pairing_secure") {
                 try {
                     graph.repository.saveConfirmedPairing(fresh, credentials, PhoneTime.now(context))
                     fail("a pairing that is not on disk was reported as saved")

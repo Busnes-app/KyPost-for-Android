@@ -5,6 +5,8 @@
 - When your mail keys changed, the app says so in Security settings and on a message it can't open, and
   you can set up encryption again without removing the old keys first. The phone's keys are replaced only
   if the new ones include every key and every revocation it already has; otherwise nothing changes.
+- If the phone can't save a new PIN, the app lock or a security setting, the app now says so and shows
+  what is really in force.
 - When two separate checks confirm that this phone was removed from your account, or after too many wrong PINs,
   Android now resets the app: mail, contacts, keys, drafts that weren't saved, all settings and the app lock
   are gone, and settings are back to their defaults. Attachments you saved from the app and the contacts it

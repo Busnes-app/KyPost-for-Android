@@ -11,7 +11,7 @@ class CryptoPolicySettings(context: Context) {
     var refuseLegacy: Boolean
         get() = prefs.getBoolean(KEY_REFUSE_LEGACY, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_REFUSE_LEGACY, value).commit()
+            prefs.commitOrUndo(listOf(KEY_REFUSE_LEGACY), prefs.edit().putBoolean(KEY_REFUSE_LEGACY, value))
         }
 
     companion object {

@@ -20,12 +20,12 @@ private class GateState(
     private var lockoutDuration = 0L
 
     override fun isLockEnabled() = lockEnabled
-    override fun enableLock() { lockEnabled = true }
+    override fun enableLock(): Boolean { lockEnabled = true; return true }
     override fun isBiometricEnabled() = biometricEnabled
-    override fun setBiometricEnabled(enabled: Boolean) { biometricEnabled = enabled }
+    override fun setBiometricEnabled(enabled: Boolean): Boolean { biometricEnabled = enabled; return true }
     override fun isCredentialPinGateEnabled() = credentialGateEnabled
-    override fun setCredentialPinGateEnabled(enabled: Boolean) { credentialGateEnabled = enabled }
-    override fun setPin(pin: CharArray) { this.pin = pin }
+    override fun setCredentialPinGateEnabled(enabled: Boolean): Boolean { credentialGateEnabled = enabled; return true }
+    override fun setPin(pin: CharArray): SaveResult { this.pin = pin; return SaveResult.SAVED }
     override fun verifyPin(pin: CharArray): Boolean = this.pin.contentEquals(pin)
     override fun hasPin() = pin != null
     override fun incrementFailedAttempts(): Int { failedAttempts++; return failedAttempts }
@@ -38,7 +38,7 @@ private class GateState(
     }
     private var wipeThreshold: Int? = LockoutPolicy.DEFAULT_WIPE_THRESHOLD
     override fun wipeAfterAttempts() = wipeThreshold
-    override fun setWipeAfterAttempts(attempts: Int?) { wipeThreshold = attempts }
+    override fun setWipeAfterAttempts(attempts: Int?): Boolean { wipeThreshold = attempts; return true }
     override fun credentialSalt() = credentialSalt
     override fun putCredentialSaltIfAbsent(candidate: ByteArray): ByteArray =
         credentialSalt ?: candidate.also { credentialSalt = it }

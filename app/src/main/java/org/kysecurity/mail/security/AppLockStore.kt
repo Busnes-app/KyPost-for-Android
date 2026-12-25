@@ -51,13 +51,18 @@ enum class TripwireState {
 interface AppLockState {
     fun isLockEnabled(): Boolean
 
-    /** No `setLockEnabled(false)`: disarming is [reset], which also destroys the key and hash. */
-    fun enableLock()
+    /** False when the lock is not on disk; it stays off then. No `setLockEnabled(false)`: disarming
+     *  is [reset], which also destroys the key and hash. */
+    fun enableLock(): Boolean
     fun isBiometricEnabled(): Boolean
-    fun setBiometricEnabled(enabled: Boolean)
+
+    /** This and the setters below: false when the change is not on disk, and the old value stays. */
+    fun setBiometricEnabled(enabled: Boolean): Boolean
     fun isCredentialPinGateEnabled(): Boolean
-    fun setCredentialPinGateEnabled(enabled: Boolean)
-    fun setPin(pin: CharArray)
+    fun setCredentialPinGateEnabled(enabled: Boolean): Boolean
+
+    /** Unless SAVED the previous PIN still applies, on [SaveResult.UNCERTAIN] perhaps only until a restart. */
+    fun setPin(pin: CharArray): SaveResult
     fun verifyPin(pin: CharArray): Boolean
     fun hasPin(): Boolean
     fun incrementFailedAttempts(): Int
@@ -70,7 +75,7 @@ interface AppLockState {
 
     /** Null when the wipe is off. Encrypted, because it decides whether mail is destroyed. */
     fun wipeAfterAttempts(): Int?
-    fun setWipeAfterAttempts(attempts: Int?)
+    fun setWipeAfterAttempts(attempts: Int?): Boolean
 
     /** Persisted once: regenerating it makes already-wrapped secrets undecryptable. */
     fun credentialSalt(): ByteArray?
@@ -136,13 +141,15 @@ class AppLockStore(context: Context) : AppLockState {
     /** One byte, so the MAC covers the value and not just the fact that a marker exists. */
     private fun tripwirePayload(enabled: Boolean): ByteArray = byteArrayOf(if (enabled) 1 else 0)
 
-    private fun writeTripwire(enabled: Boolean) = synchronized(TRIPWIRE_LOCK) {
+    private fun writeTripwire(enabled: Boolean): Boolean = synchronized(TRIPWIRE_LOCK) {
         cachedTripwire = null
         val mac = KeystoreTripwireKey.mix(tripwirePayload(enabled))
-        tripwire.edit()
-            .putBoolean(KEY_TRIPWIRE_LOCK_WAS_ENABLED, enabled)
-            .putString(KEY_TRIPWIRE_MAC, Base64.encodeToString(mac, Base64.NO_WRAP))
-            .commit()
+        tripwire.commitOrUndo(
+            listOf(KEY_TRIPWIRE_LOCK_WAS_ENABLED, KEY_TRIPWIRE_MAC),
+            tripwire.edit()
+                .putBoolean(KEY_TRIPWIRE_LOCK_WAS_ENABLED, enabled)
+                .putString(KEY_TRIPWIRE_MAC, Base64.encodeToString(mac, Base64.NO_WRAP)),
+        )
     }
 
     /** True when the encrypted store lost its contents while [wasLockEnabled] says a lock was
@@ -170,31 +177,42 @@ class AppLockStore(context: Context) : AppLockState {
     fun encryptedStoreReadable(): Boolean = runCatching { prefs }.isSuccess
 
     override fun isLockEnabled(): Boolean = prefs.getBoolean(KEY_LOCK_ENABLED, false)
-    override fun enableLock() {
+
+    /** Under the tripwire's lock: a reader in between would keep "a lock was set" from a key that goes again. */
+    override fun enableLock(): Boolean = synchronized(TRIPWIRE_LOCK) {
+        cachedTripwire = null
+        val wasEnabled = isLockEnabled()
         // Tripwire key FIRST: writing the marker before the key it is authenticated with exists
         // would leave an unverifiable marker, which tripwireState() reads as tampering.
+        val hadKey = KeystoreTripwireKey.exists()
         KeystoreTripwireKey.ensureExists()
-        prefs.edit().putBoolean(KEY_LOCK_ENABLED, true).commit()
-        writeTripwire(true)
+        if (saveFlag(KEY_LOCK_ENABLED, true)) {
+            if (writeTripwire(true)) return@synchronized true
+            saveFlag(KEY_LOCK_ENABLED, wasEnabled)
+        }
+        // Left behind without its marker, the key reads as tampering.
+        if (!hadKey) KeystoreTripwireKey.destroy()
+        false
     }
+
+    private fun saveFlag(key: String, value: Boolean): Boolean =
+        prefs.commitOrUndo(listOf(key), prefs.edit().putBoolean(key, value))
 
     override fun isBiometricEnabled(): Boolean = prefs.getBoolean(KEY_BIOMETRIC_ENABLED, false)
-    override fun setBiometricEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_BIOMETRIC_ENABLED, enabled).commit()
-    }
+    override fun setBiometricEnabled(enabled: Boolean): Boolean = saveFlag(KEY_BIOMETRIC_ENABLED, enabled)
 
     override fun isCredentialPinGateEnabled(): Boolean = prefs.getBoolean(KEY_CREDENTIAL_PIN_GATE_ENABLED, false)
-    override fun setCredentialPinGateEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_CREDENTIAL_PIN_GATE_ENABLED, enabled).commit()
-    }
+    override fun setCredentialPinGateEnabled(enabled: Boolean): Boolean = saveFlag(KEY_CREDENTIAL_PIN_GATE_ENABLED, enabled)
 
-    override fun setPin(pin: CharArray) {
+    override fun setPin(pin: CharArray): SaveResult {
         val hash = PinHasher.hash(pin)
-        prefs.edit()
-            .putString(KEY_PIN_SALT, Base64.encodeToString(hash.salt, Base64.NO_WRAP))
-            .putString(KEY_PIN_HASH, Base64.encodeToString(hash.hash, Base64.NO_WRAP))
-            .putInt(KEY_PIN_HASH_VERSION, PinHasher.VERSION_PEPPERED)
-            .commit()
+        return prefs.saveOrUndo(
+            listOf(KEY_PIN_SALT, KEY_PIN_HASH, KEY_PIN_HASH_VERSION),
+            prefs.edit()
+                .putString(KEY_PIN_SALT, Base64.encodeToString(hash.salt, Base64.NO_WRAP))
+                .putString(KEY_PIN_HASH, Base64.encodeToString(hash.hash, Base64.NO_WRAP))
+                .putInt(KEY_PIN_HASH_VERSION, PinHasher.VERSION_PEPPERED),
+        )
     }
 
     override fun hasPin(): Boolean = prefs.contains(KEY_PIN_HASH)
@@ -214,7 +232,7 @@ class AppLockStore(context: Context) : AppLockState {
 
     override fun incrementFailedAttempts(): Int = synchronized(counterLock) {
         val next = prefs.getInt(KEY_FAILED_ATTEMPTS, 0) + 1
-        prefs.edit().putInt(KEY_FAILED_ATTEMPTS, next).commit()
+        prefs.edit().putInt(KEY_FAILED_ATTEMPTS, next).commitInTurn()
         next
     }
 
@@ -224,7 +242,7 @@ class AppLockStore(context: Context) : AppLockState {
                 .putInt(KEY_FAILED_ATTEMPTS, 0)
                 .putLong(KEY_LOCKOUT_UNTIL_ELAPSED, 0L)
                 .putLong(KEY_LOCKOUT_DURATION, 0L)
-                .commit()
+                .commitInTurn()
         }
     }
 
@@ -234,7 +252,7 @@ class AppLockStore(context: Context) : AppLockState {
         prefs.edit()
             .putLong(KEY_LOCKOUT_UNTIL_ELAPSED, untilElapsedMs)
             .putLong(KEY_LOCKOUT_DURATION, durationMs)
-            .commit()
+            .commitInTurn()
     }
 
     override fun wipeAfterAttempts(): Int? {
@@ -242,9 +260,10 @@ class AppLockStore(context: Context) : AppLockState {
         return if (stored == WIPE_DISABLED) null else stored
     }
 
-    override fun setWipeAfterAttempts(attempts: Int?) {
-        prefs.edit().putInt(KEY_WIPE_AFTER_ATTEMPTS, attempts ?: WIPE_DISABLED).commit()
-    }
+    override fun setWipeAfterAttempts(attempts: Int?): Boolean = prefs.commitOrUndo(
+        listOf(KEY_WIPE_AFTER_ATTEMPTS),
+        prefs.edit().putInt(KEY_WIPE_AFTER_ATTEMPTS, attempts ?: WIPE_DISABLED),
+    )
 
     override fun credentialSalt(): ByteArray? =
         prefs.getString(KEY_CREDENTIAL_SALT, null)?.let { Base64.decode(it, Base64.NO_WRAP) }
@@ -253,20 +272,20 @@ class AppLockStore(context: Context) : AppLockState {
      *  [counterLock], which is shared across instances — a field lock would not order two stores. */
     override fun putCredentialSaltIfAbsent(candidate: ByteArray): ByteArray = synchronized(counterLock) {
         credentialSalt() ?: candidate.also {
-            prefs.edit().putString(KEY_CREDENTIAL_SALT, Base64.encodeToString(it, Base64.NO_WRAP)).commit()
+            prefs.edit().putString(KEY_CREDENTIAL_SALT, Base64.encodeToString(it, Base64.NO_WRAP)).commitInTurn()
         }
     }
 
     override fun reset() {
         // Tripwire FIRST: clearing the store first leaves a window that reads as a broken tripwire.
         destroyTripwire()
-        prefs.edit().clear().commit()
+        prefs.edit().clear().commitInTurn()
     }
 
     /** False when its key is still there. Opens nothing: a wipe has deleted the encrypted half by then. */
     fun destroyTripwire(): Boolean = synchronized(TRIPWIRE_LOCK) {
         cachedTripwire = null
-        tripwire.edit().clear().commit()
+        tripwire.edit().clear().commitInTurn()
         // Left behind, the durable half would arm a wipe on the next launch.
         KeystoreTripwireKey.destroy()
         !runCatching { KeystoreTripwireKey.exists() }.getOrDefault(true)

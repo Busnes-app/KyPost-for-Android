@@ -17,6 +17,8 @@ import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isEnabled
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.isNotChecked
+import androidx.test.espresso.matcher.ViewMatchers.withHint
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -35,6 +37,7 @@ import org.kysecurity.mail.afterSplash
 import org.kysecurity.mail.contacts.ContactsRuntime
 import org.kysecurity.mail.contacts.device.DeviceContactsRuntime
 import org.kysecurity.mail.mail.MailRuntime
+import org.kysecurity.mail.whileNothingCanBeSaved
 
 /** Each weakening change raises the PIN prompt, and cancelling it leaves the setting as it was.
  *  No test enters a wrong PIN, so the class never advances the wipe counter. */
@@ -192,6 +195,68 @@ class SecuritySettingsPinConfirmTest {
         }
     }
 
+    @Test
+    fun aLockThatCannotBeSavedReadsOff() {
+        appLockStore.reset()
+        launch {
+            whileNothingCanBeSaved(context, "app_lock_tripwire") {
+                awaitThenClick(withText(R.string.security_require_unlock_title))
+                for (hint in listOf(R.string.unlock_pin_hint, R.string.security_confirm_pin_hint)) {
+                    onView(withHint(hint)).inRoot(isDialog()).perform(replaceText(NEW_PIN))
+                }
+                onView(withText(R.string.security_set_pin_confirm)).inRoot(isDialog()).perform(click())
+
+                assertTrue("the PIN itself is saved first", awaitCondition { appLockStore.hasPin() })
+                assertTrue(awaitMatch(withText(R.string.security_require_unlock_title), isNotChecked()))
+                assertFalse(appLockStore.isLockEnabled())
+            }
+        }
+    }
+
+    @Test
+    fun aWipeThresholdThatCannotBeSavedIsNotShown() = launch {
+        whileNothingCanBeSaved(context, "app_lock_secure") {
+            awaitThenClick(withText(wipeButtonLabel(30)))
+            onView(withText(attemptsLabel(10))).inRoot(isDialog()).perform(click())
+
+            assertFalse("shown although it is not saved", awaitCondition(SETTLE_MS) {
+                runCatching { onView(withText(wipeButtonLabel(10))).check(matches(isEnabled())) }.isSuccess
+            })
+            assertEquals(30, appLockStore.wipeAfterAttempts())
+        }
+    }
+
+    @Test
+    fun biometricUnlockThatCannotBeSavedReadsOff() = launch {
+        whileNothingCanBeSaved(context, "app_lock_secure") {
+            awaitThenClick(withText(R.string.security_use_biometric_title))
+            enterThePin(R.string.security_confirm_change_title)
+
+            assertTrue(awaitMatch(withText(R.string.security_use_biometric_title), isNotChecked()))
+            assertFalse(appLockStore.isBiometricEnabled())
+        }
+    }
+
+    @Test
+    fun aCredentialGateThatCannotBeSwitchedOffReadsOn() {
+        assertTrue(appLockStore.setCredentialPinGateEnabled(true))
+        launch {
+            whileNothingCanBeSaved(context, "app_lock_secure") {
+                awaitThenClick(withText(R.string.security_credential_gate_title))
+                enterThePin(R.string.security_credential_gate_pin_title)
+
+                assertTrue(awaitMatch(withText(R.string.security_credential_gate_title), isChecked()))
+                assertTrue(appLockStore.isCredentialPinGateEnabled())
+            }
+        }
+    }
+
+    private fun enterThePin(title: Int) {
+        awaitDisplayed { onView(withText(title)).inRoot(isDialog()) }
+        onView(isAssignableFrom(EditText::class.java)).inRoot(isDialog()).perform(replaceText(TEST_PIN))
+        onView(withText(R.string.security_set_pin_confirm)).inRoot(isDialog()).perform(click())
+    }
+
     private fun launch(body: () -> Unit) {
         ActivityScenario.launch(SecuritySettingsActivity::class.java).afterSplash().use { body() }
     }
@@ -263,6 +328,9 @@ class SecuritySettingsPinConfirmTest {
 
     private companion object {
         const val TEST_PIN = "482913"
+
+        /** Chosen on the screen, so it has to pass [PinPolicy]. */
+        const val NEW_PIN = "4829137506"
         const val TIMEOUT_MS = 10_000L
         const val POLL_MS = 100L
         const val SETTLE_MS = 2_000L
