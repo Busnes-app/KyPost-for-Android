@@ -1,8 +1,12 @@
 package org.kysecurity.mail
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class OutboundFilesTest {
 
@@ -38,6 +42,17 @@ class OutboundFilesTest {
         assertEquals(1, filesInText("""<style>p { background: url("data:image/png,A") }</style>"""))
         assertEquals(1, filesInText("""<img srcset="a.png 1x, data:image/png,A 2x">"""))
         assertEquals(1, filesInText("<svg><image xlink:href=\"data:image/png,A\"/></svg>"))
+    }
+
+    /** The server's own cases, copied unchanged from KyPost-Server `testdata/files-in-text.json`. */
+    @Test
+    fun theServersCasesCountTheSame() {
+        val cases = Json.parseToJsonElement(javaClass.getResource("/kypost-server/files-in-text.json")!!.readText()).jsonObject
+        for ((group, expected) in mapOf("files" to 1, "none" to 0)) {
+            val entries = cases.getValue(group).jsonObject
+            assertTrue(entries.isNotEmpty())
+            entries.forEach { (name, html) -> assertEquals(expected, filesInText(html.jsonPrimitive.content), name) }
+        }
     }
 
     @Test
