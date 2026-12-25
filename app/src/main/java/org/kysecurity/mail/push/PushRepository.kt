@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import org.kysecurity.mail.ScopedValue
 import org.kysecurity.mail.contacts.contactsDataStore
+import org.kysecurity.mail.contacts.isHostedMail
 import org.kysecurity.mail.mail.mailSyncDataStore
 import org.kysecurity.mail.security.AppLockStore
 import org.kysecurity.mail.security.SecurityRuntime
@@ -39,6 +40,7 @@ internal val Context.pushDataStore by preferencesDataStore(
 )
 
 private val KEY_LAST_SYNC_AT = longPreferencesKey("sync_last_at")
+private val KEY_REGISTERED_DEVICE = stringPreferencesKey("sync_registered_device")
 private val KEY_LAST_PUSH_AT = longPreferencesKey("push_last_received_at")
 private val KEY_SYNC_ERROR = stringPreferencesKey("sync_error")
 private val KEY_DELIVERY_MODE = stringPreferencesKey("delivery_mode")
@@ -242,6 +244,8 @@ class PushRepository(
 
     override fun setContactsOwner(owner: ReconnectExpectation?) = securePairingStore.setContactsOwner(owner)
 
+    override fun storedAccount(): ReconnectExpectation? = securePairingStore.storedAccount()
+
     private suspend fun purgeDatabase(keepContacts: Boolean) {
         if (keepContacts) {
             // Not a wipe, so opening the database is fine, and deleting its file would take the
@@ -386,6 +390,7 @@ class PushRepository(
         editPlain { prefs ->
             prefs.remove(KEY_SYNC_ERROR)
             prefs.remove(KEY_LAST_SYNC_AT)
+            prefs.remove(KEY_REGISTERED_DEVICE)
             prefs.remove(KEY_LAST_PUSH_AT)
             // Registration state that belongs to the credential being reset, not to the account.
             // The UnifiedPush endpoint stays: the distributor is still registered, and re-pairing needs it.
@@ -497,6 +502,7 @@ class PushRepository(
         inMemoryHistory.value = emptyList()
         editPlain { prefs ->
             prefs.remove(KEY_LAST_SYNC_AT)
+            prefs.remove(KEY_REGISTERED_DEVICE)
             prefs.remove(KEY_LAST_PUSH_AT)
             prefs.remove(KEY_SYNC_ERROR)
             prefs.remove(KEY_DELIVERY_MODE)
@@ -662,6 +668,12 @@ class PushRepository(
         }
     }
 
+    override suspend fun markRegistered(deviceId: String?) {
+        editPlain { prefs ->
+            if (deviceId == null) prefs.remove(KEY_REGISTERED_DEVICE) else prefs[KEY_REGISTERED_DEVICE] = deviceId
+        }
+    }
+
     override suspend fun markPushReceived(nowEpochMs: Long, generation: Long?) {
         editPlain { prefs ->
             // Inside the write, as in [appendPayload].
@@ -716,6 +728,7 @@ class PushRepository(
             lastTokenSyncAtEpochMs = prefs[KEY_LAST_SYNC_AT],
             lastPushReceivedAtEpochMs = prefs[KEY_LAST_PUSH_AT],
             syncError = prefs[KEY_SYNC_ERROR],
+            registeredDeviceId = prefs[KEY_REGISTERED_DEVICE],
             history = history,
             latestPayload = history.firstOrNull(),
             deliveryMode = DeliveryMode.fromWire(prefs[KEY_DELIVERY_MODE]),
@@ -751,7 +764,16 @@ data class PushState(
     val unifiedPushEndpoint: String? = null,
     val unifiedPushP256dh: String? = null,
     val unifiedPushAuth: String? = null,
+    /** The device whose push address the server took at the last attempt; see [PushStore.markRegistered]. */
+    val registeredDeviceId: String? = null,
 ) {
+    /** The browser sign-in stores a pairing before the server has a push address for it, unlike every other way
+     *  to pair. [lastTokenSyncAtEpochMs] can't tell: a pull writes it too. */
+    val registrationOwed: Boolean get() = pairedWithHosted && pairing?.deviceId != registeredDeviceId
+
+    val pairedWithHosted: Boolean
+        get() = pairing?.deviceId != null && pairingUrl(pairing.serverUrl)?.isHostedMail() == true
+
     fun unifiedPushCredential(): PushRegistrationCredential? =
         unifiedPushEndpoint?.takeIf { it.isNotBlank() }?.let {
             PushRegistrationCredential(it, PushTransport.UNIFIED_PUSH, unifiedPushP256dh, unifiedPushAuth)

@@ -56,7 +56,13 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
             if (verdict != null) return@launch
 
             // Also the first look at the start: [onStart] came before the verdict then.
-            launch { SecurityRuntime.graph(this@KyPostApp).appLockManager.locked.collect { if (!it) askIfRemoved() } }
+            launch { SecurityRuntime.graph(this@KyPostApp).appLockManager.locked.collect {
+                    if (!it) {
+                        askIfRemoved()
+                        registerIfOwed()
+                    }
+                }
+            }
 
             // Not before the screens: it needs the network, and nothing is paired until it is through.
             if (SecurityWipe.transportsOwed(this@KyPostApp).isNotEmpty()) {
@@ -87,19 +93,28 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
         runCatching { PushRuntime.graph(this).pullCoordinator.pullNowAsync() }
             .onFailure { android.util.Log.e("KyPostApp", "Failed to pull", it) }
         askIfRemoved()
+        registerIfOwed()
         runCatching { ContactsRuntime.graph(this).coordinator.syncNowAsync() }
             .onFailure { android.util.Log.e("KyPostApp", "Failed to sync contacts (relay)", it) }
         runCatching { DeviceContactsRuntime.graph(this).coordinator.syncNowAsync() }
             .onFailure { android.util.Log.e("KyPostApp", "Failed to sync contacts (device)", it) }
     }
 
+    private fun askIfRemoved() = whileOpen("Could not ask whether this phone was removed") {
+        PushRuntime.graph(this@KyPostApp).access.recheckOnReturn()
+    }
+
+    private fun registerIfOwed() = whileOpen("Could not register for notifications") {
+        val graph = PushRuntime.graph(this@KyPostApp)
+        if (!graph.access.isPaused) graph.syncCoordinator.registerIfOwed()
+    }
+
     /** While the app is in front and open only, like the syncs in [onStart]. */
-    private fun askIfRemoved() {
+    private fun whileOpen(failure: String, ask: suspend () -> Unit) {
         appScope.launch {
             if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
             if (SecurityWipe.blockedByAbandonedWipe(this@KyPostApp) || SecurityRuntime.graph(this@KyPostApp).appLockManager.isLockedNow()) return@launch
-            runCatching { PushRuntime.graph(this@KyPostApp).access.recheckOnReturn() }
-                .onFailure { android.util.Log.e("KyPostApp", "Could not ask whether this phone was removed", it) }
+            runCatching { ask() }.onFailure { android.util.Log.e("KyPostApp", failure, it) }
         }
     }
 

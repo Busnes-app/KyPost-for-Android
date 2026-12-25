@@ -1799,6 +1799,11 @@ class ComposeActivity : LockedActivity() {
         }
     }
 
+    /** Encrypt and Sign as this composition has them. While a restored draft's own wait for the account's
+     *  custody, the chips still show their default, not what was chosen. */
+    private fun pgpToggles(): Pair<Boolean, Boolean> =
+        restoredPgpToggles ?: (encryptChip.isChecked to signChip.isChecked)
+
     private fun currentDraft(bodyHtml: String): CachedDraft = CachedDraft(
         // Typed-but-unchipped addresses too, or a lock or rotation drops them.
         to = joinRecipients(toInput.commaJoinedRecipients(), toInput.typedAddress()),
@@ -1807,8 +1812,8 @@ class ComposeActivity : LockedActivity() {
         subject = subjectField.text.toString(),
         bodyHtml = bodyHtml,
         attachments = attachments.toList(),
-        encrypt = encryptChip.isChecked,
-        sign = signChip.isChecked,
+        encrypt = pgpToggles().first,
+        sign = pgpToggles().second,
         replyTo = replyTo,
         sourceDraft = sourceDraft,
         from = composeFrom,

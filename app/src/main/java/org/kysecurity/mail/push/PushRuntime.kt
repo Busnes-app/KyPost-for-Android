@@ -90,6 +90,7 @@ class PushGraph(context: Context) {
         cutReplacedTransport = { repository.cutReplacedTransport() },
         renewUnifiedPush = { UnifiedPushRegistrar.registerAgain(appContext) },
         cutOwed = { repository.cutOwedTransports() },
+        capturePinBaseline = { pin, url -> captureTlsPinBaseline(pin, url, PushRuntime.callFactoryForTest) },
     )
     val mfaResponseClient = MfaResponseClient(callFactory = pinnedOrFallbackCallFactory)
 

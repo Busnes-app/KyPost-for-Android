@@ -719,6 +719,7 @@
     <string name="unlock_pin_hint">PIN</string>
     <string name="unlock_button">Unlock</string>
     <string name="unlock_wrong_pin">Wrong PIN</string>
+    <string name="unlock_locked_again">The app was locked again meanwhile. Enter your PIN.</string>
     <string name="unlock_locked_out">Too many attempts — try again in %1$s</string>
     <string name="unlock_use_pin_button">Use PIN</string>
     <string name="unlock_biometric_unavailable">Fingerprint unlock is unavailable — enter your PIN</string>
@@ -928,6 +929,15 @@
     <string name="book_link_required">Mail needs a verified sign-in link. Enable Open supported links for Mail and try again.</string>
     <string name="book_browser">Install a supported version of Chrome or Firefox to sign in.</string>
     <string name="book_signin_failed">Could not unlock this account. Check the account and device lock, then sign in again.</string>
+    <string name="hosted_signin_other_account">This phone is connected to another Mail account. Open Pairing in Settings and choose Unpair device, then sign in again.</string>
+    <string name="hosted_signin_contacts_title">Remove the other account\'s contacts?</string>
+    <plurals name="hosted_signin_contacts_message">
+        <item quantity="one">This phone still has %1$d contact that doesn\'t belong to this account. Remove it, then sign in again. Changes that were never synced are lost.</item>
+        <item quantity="other">This phone still has %1$d contacts that don\'t belong to this account. Remove them, then sign in again. Changes that were never synced are lost.</item>
+    </plurals>
+    <string name="hosted_signin_groups_message">This phone still has contact groups or unsent changes that don\'t belong to this account. Remove them, then sign in again. Changes that were never synced are lost.</string>
+    <string name="hosted_signin_contacts_remove">Remove</string>
+    <string name="hosted_signin_contacts_removed">Contacts removed. Sign in again.</string>
     <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
     <string name="account_removed_title">This phone was removed from your account</string>
     <string name="account_removed_text_incomplete">Not everything of this account could be deleted from this phone yet. Restart the phone and open the app: it then tries again. Until that is done, no account can be added.</string>
