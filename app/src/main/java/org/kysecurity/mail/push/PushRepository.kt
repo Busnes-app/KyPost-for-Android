@@ -228,8 +228,6 @@ class PushRepository(
             is PairingCredentialState.NotGated ->
                 securePairingStore.savePairing(pairing, gateEnabled = false)
         }
-        // It was about the account before. Not earlier: a pairing that could not be saved threw above.
-        PushNotificationDispatcher.dismissAccountRemoved(context)
         editPlain { prefs ->
             prefs.remove(KEY_SYNC_ERROR)
         }
@@ -417,6 +415,11 @@ class PushRepository(
             // No enrollment can begin or write until the pairing is gone, so the purge below is final.
             org.kysecurity.mail.pgp.EnrollmentTurn.whileLeaving { clearPairingHeld(keepContacts, stillDelivering) }
         } finally {
+            // Queued for the account that is left; the purge above may have queued a report itself.
+            runCatching {
+                PullScheduler.cancelNow(context)
+                org.kysecurity.mail.pgp.EnrollmentStateWorker.cancel(context)
+            }.onFailure { android.util.Log.e(TAG, "Could not cancel queued work", it) }
             org.kysecurity.mail.MailBackgroundExecutor.resume()
         }
     }
@@ -556,12 +559,9 @@ class PushRepository(
         keepContacts: Boolean = false,
         /** The server removed this device itself, so there is nobody to tell and nothing it still sends. */
         serverRemovedIt: Boolean = false,
-        /** Once this unpair is written down, before anything is deleted. */
-        begun: suspend () -> Unit = {},
     ): UnpairOutcome {
         // Before the server is told: if this phone can't save anything, all of it stays usable.
         if (!leavingRecorded(keepContacts)) return UnpairOutcome.NotStarted
-        begun()
         purgeStepObserverForTest?.invoke("deregister")
         val networkResult = if (serverRemovedIt) {
             DeregisterResult.Success

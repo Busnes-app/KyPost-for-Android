@@ -124,7 +124,7 @@ those MediaStore rows so the wipe can remove them, and the row is committed sync
 *before* the file is written — recorded after, a process death in between leaves a copy
 nothing will ever find again. **Files a user has since moved, copied, or opened into
 another app are beyond the app's reach entirely.** A row the provider refuses to delete
-does not fail the wipe: it is counted and reported to the user on the next launch, because
+does not fail the wipe: it is counted and named on the erase screen before the app closes, because
 a permanently blocked app is the wrong answer to a file they can delete themselves.
 
 ### Cached mail at rest

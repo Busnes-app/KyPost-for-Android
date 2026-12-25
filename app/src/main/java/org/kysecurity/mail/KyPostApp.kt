@@ -12,6 +12,7 @@ import org.kysecurity.mail.contacts.ContactsRuntime
 import org.kysecurity.mail.contacts.device.DeviceContactsRuntime
 import org.kysecurity.mail.push.PushNotificationDispatcher
 import org.kysecurity.mail.push.PushRuntime
+import org.kysecurity.mail.security.AppLockManager
 import org.kysecurity.mail.security.AppLockSettings
 import org.kysecurity.mail.security.SecurityRuntime
 import org.kysecurity.mail.security.SecurityWipe
@@ -33,8 +34,11 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
 
         appScope.launch {
             // Warm the security graph on IO: building it is a Keystore round trip plus a Tink load.
-            runCatching { SecurityRuntime.graph(this@KyPostApp) }
-                .onFailure { android.util.Log.e("KyPostApp", "Failed to warm the security graph", it) }
+            // Not while a wipe is owed: that comes first and needs none.
+            if (!SecurityWipe.wipeOwed(this@KyPostApp)) {
+                runCatching { SecurityRuntime.graph(this@KyPostApp) }
+                    .onFailure { android.util.Log.e("KyPostApp", "Failed to warm the security graph", it) }
+            }
 
             // Encrypted lock state gone while the tripwire says one existed: destroy the local database.
             val verdict = runCatching { SecurityWipe.enforceTripwire(this@KyPostApp) }
@@ -43,17 +47,27 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
             // Off the main thread, before any screen opens: the screens wait for the verdict and read
             // the pairing as they open. Not after a wipe: it has already removed all of it.
             if (verdict == null) {
+                runCatching { org.kysecurity.mail.contacts.device.DeviceContactAccountManager(this@KyPostApp).finishRemoval() }
+                    .onFailure { android.util.Log.e("KyPostApp", "Could not finish removing the contacts account", it) }
                 runCatching { PushRuntime.graph(this@KyPostApp).repository.finishLeaving() }
                     .onFailure { android.util.Log.e("KyPostApp", "Could not finish an unpair", it) }
             }
+            // Again: an unpair that couldn't be finished owes a wipe, and no store may be opened then.
+            val open = verdict == null && !SecurityWipe.wipeOwed(this@KyPostApp)
+            // Here, or the first screen builds it on the main thread: its key takes a Keystore round trip. Not
+            // before the unpair above, which deletes the file as long as nobody has it open.
+            if (open) {
+                runCatching { org.kysecurity.mail.data.DataRuntime.graph(this@KyPostApp) }
+                    .onFailure { android.util.Log.e("KyPostApp", "Could not prepare the database", it) }
+            }
             // Android rebuilds screens from what they saved before the process ended, a draft included.
-            if (verdict != null ||
+            if (!open ||
                 runCatching { PushRuntime.graph(this@KyPostApp).repository.keepsNoAccount() }.getOrDefault(false)
             ) {
                 org.kysecurity.mail.security.RemovedAccountCover.closeRestored()
             }
             SecurityWipe.startupVerdict.complete(verdict)
-            if (verdict != null) return@launch
+            if (!open) return@launch
 
             // Also the first look at the start: [onStart] came before the verdict then.
             launch { SecurityRuntime.graph(this@KyPostApp).appLockManager.locked.collect {
@@ -77,15 +91,21 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
     }
 
+    /** The lock, or null while a wipe is owed or the start has not settled: nothing is open then, so there is
+     *  nothing to lock, and the graph would open the stores before that is decided. Also null when the Keystore
+     *  can't be read; [org.kysecurity.mail.security.LockedActivity] shows nothing then. */
+    private fun lockIfOpen(): AppLockManager? {
+        if (!SecurityWipe.startupVerdict.isCompleted || SecurityWipe.wipeOwed(this)) return null
+        return runCatching { SecurityRuntime.graph(this).appLockManager }
+            .onFailure { android.util.Log.e("KyPostApp", "The app lock can't be read", it) }.getOrNull()
+    }
+
     override fun onStart(owner: LifecycleOwner) {
-        applyLockGrace()
-
         // Nothing below runs while locked, mid-wipe, or before the verdict: these are credentialed syncs.
-        if (SecurityWipe.blockedByAbandonedWipe(this)) return
-        // enforceTripwire may be mid-wipe right now, and a sync would write rows behind the deletion.
-        if (!SecurityWipe.startupVerdict.isCompleted) return
+        val lock = lockIfOpen() ?: return
+        applyLockGrace(lock)
 
-        if (SecurityRuntime.graph(this).appLockManager.isLockedNow()) return
+        if (lock.isLockedNow()) return
 
         val access = runCatching { PushRuntime.graph(this).access }.getOrNull()
         if (access?.isPaused == true) return access.recheckAsync()
@@ -113,7 +133,7 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
     private fun whileOpen(failure: String, ask: suspend () -> Unit) {
         appScope.launch {
             if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
-            if (SecurityWipe.blockedByAbandonedWipe(this@KyPostApp) || SecurityRuntime.graph(this@KyPostApp).appLockManager.isLockedNow()) return@launch
+            if (lockIfOpen()?.isLockedNow() != false) return@launch
             runCatching { ask() }.onFailure { android.util.Log.e("KyPostApp", failure, it) }
         }
     }
@@ -127,29 +147,29 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
         backgroundedAtElapsedMs = 0L
         // Resolve the deadline instead of locking unconditionally: foregrounding or a successful
         // unlock may have cancelled it while this already-queued callback was waiting.
-        SecurityRuntime.graph(this).appLockManager.isLockedNow()
+        lockIfOpen()?.isLockedNow()
     }
 
     /** Locking is deferred by [AppLockSettings.graceMillis] so a file-picker trip cannot lock. */
     override fun onStop(owner: LifecycleOwner) {
+        val lock = lockIfOpen() ?: return
         val grace = AppLockSettings(this).graceMillis()
         if (grace <= 0L) {
             lockHandler.removeCallbacks(engageLock)
-            SecurityRuntime.graph(this).appLockManager.lockNow()
+            lock.lockNow()
             backgroundedAtElapsedMs = 0L
             return
         }
         backgroundedAtElapsedMs = SystemClock.elapsedRealtime()
         // The Handler runs on uptimeMillis, which stops in deep sleep; scheduleLock uses elapsedRealtime.
-        SecurityRuntime.graph(this).appLockManager.scheduleLock(backgroundedAtElapsedMs + grace)
+        lock.scheduleLock(backgroundedAtElapsedMs + grace)
         lockHandler.removeCallbacks(engageLock)
         lockHandler.postDelayed(engageLock, grace)
     }
 
     /** Re-checks the elapsed time itself: a Handler callback dies with the process, and Doze delays it. */
-    private fun applyLockGrace() {
+    private fun applyLockGrace(appLockManager: AppLockManager) {
         lockHandler.removeCallbacks(engageLock)
-        val appLockManager = SecurityRuntime.graph(this).appLockManager
         val backgroundedAt = backgroundedAtElapsedMs
         backgroundedAtElapsedMs = 0L
         if (backgroundedAt == 0L) {

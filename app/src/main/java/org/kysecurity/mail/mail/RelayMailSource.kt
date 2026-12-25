@@ -24,6 +24,8 @@ private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 private const val NOT_CONFIGURED_PREFIX = "imap configuration is required"
 private const val FULL_RESYNC_SINCE = "0"
 private const val CHANGE_TYPE_UPDATED = "updated"
+/** A proxy before the server stopped waiting for it (504, and Cloudflare's 524): the server may still send. */
+private val GATEWAY_GAVE_UP = setOf(504, 524)
 private const val HEADER_RETRY_AFTER = "Retry-After"
 
 /** The JSON field, not the error prose — the prose is user-facing copy and may be reworded. */
@@ -78,6 +80,9 @@ class RelayMailSource(
      *  same [mapErrorCode] path as any other bad credential, rather than a special-cased result. */
     private fun Request.Builder.authed(pairing: PairingData): Request.Builder =
         pairingAuthHeaders(pairing.deviceId.orEmpty(), pairing.deviceSecret.orEmpty())
+
+    private fun Request.Builder.slowReply(): Request.Builder =
+        tag(org.kysecurity.mail.SlowReply::class.java, org.kysecurity.mail.SlowReply)
 
     override fun fetchInbox(mailbox: String, limit: Int, forceFullResync: Boolean): MailOutcome<MailFetchResult> {
         val pairing = pairingProvider() ?: return MailOutcome.Unauthorized("Device is not paired")
@@ -305,6 +310,7 @@ class RelayMailSource(
         val body = json.encodeToString(draft.toWireDto())
         val request = Request.Builder().url(base).post(oneShot(body.toRequestBody(JSON_MEDIA_TYPE)))
             .authed(pairing)
+            .slowReply()
             .build()
         return execute(request, onCall) { code, rawBody -> mutationOutcome(code, rawBody) }
     }
@@ -314,7 +320,8 @@ class RelayMailSource(
         val base = baseUrl(pairing, "/api/mail/draft") ?: return MailOutcome.BadRequest("Server URL is not valid")
         val body = json.encodeToString(RelayClientEncryptedDraftDto(draft.to, draft.pgpDraft))
         val request = Request.Builder().url(base).post(oneShot(body.toRequestBody(JSON_MEDIA_TYPE)))
-            .authed(pairing).build()
+            .authed(pairing)
+            .slowReply().build()
         return execute(request, onCall) { code, rawBody ->
             if (code != 200) return@execute mapErrorCode(code, rawBody)
             val reply = runCatching { json.parseToJsonElement(rawBody) as? JsonObject }.getOrNull()
@@ -333,12 +340,14 @@ class RelayMailSource(
         }
         val base = baseUrl(pairing, "/api/mail/send") ?: return MailOutcome.BadRequest("Server URL is not valid")
         val body = json.encodeToString(draft.toSendWireDto())
-        val request = Request.Builder().url(base).post(oneShot(body.toRequestBody(JSON_MEDIA_TYPE)))
+        val sent = SendBody(body.toRequestBody(JSON_MEDIA_TYPE))
+        val request = Request.Builder().url(base).post(sent)
             .authed(pairing)
+            .slowReply()
             .build()
-        return execute(request, onCall) { code, rawBody ->
+        return executeSend(request, sent, onCall, held = draft.sendAt != null || draft.sendDelay) { code, rawBody ->
             if (draft.replyToMessageId != null && isReplyThreadingRefusal(code, rawBody)) {
-                return@execute MailOutcome.ReplyThreadingRefused(rawBody.trim())
+                return@executeSend MailOutcome.ReplyThreadingRefused(rawBody.trim())
             }
             sendOutcome(code, rawBody, draft.sendAt, draft.sendDelay)
         }
@@ -369,12 +378,14 @@ class RelayMailSource(
                 replyToMailbox = message.replyToMailbox,
             ),
         )
-        val request = Request.Builder().url(base).post(oneShot(body.toRequestBody(JSON_MEDIA_TYPE)))
+        val sent = SendBody(body.toRequestBody(JSON_MEDIA_TYPE))
+        val request = Request.Builder().url(base).post(sent)
             .authed(pairing)
+            .slowReply()
             .build()
-        return execute(request, onCall) { code, rawBody ->
+        return executeSend(request, sent, onCall, held = message.sendAt != null || message.sendDelay) { code, rawBody ->
             if (message.replyToMessageId != null && isReplyThreadingRefusal(code, rawBody)) {
-                return@execute MailOutcome.ReplyThreadingRefused(rawBody.trim())
+                return@executeSend MailOutcome.ReplyThreadingRefused(rawBody.trim())
             }
             sendOutcome(code, rawBody, message.sendAt, message.sendDelay)
         }
@@ -386,7 +397,7 @@ class RelayMailSource(
         safetyRefusal(code, rawBody)?.let { return MailOutcome.BadRequest(it) }
         if (code != 200 && code != 202) return mapErrorCode(code, rawBody)
         val parsed = runCatching { json.decodeFromString<RelaySendResponseDto>(rawBody) }.getOrNull()
-            ?: return MailOutcome.UpstreamFailure("Malformed send response")
+            ?: return MailOutcome.SendUnanswered(held = code == 202) // It was accepted.
         if (code == 200) {
             // A relay older than KyPost-Server #388 ignores sendAt and sends at once. It went: say so.
             // A 200 to sendDelay is an ordinary send: the delay is Off, or this message is never held.
@@ -395,12 +406,13 @@ class RelayMailSource(
                 MailSendOutcome(sentSaved = parsed.sentSaved, warning = warning, calendarReplySent = parsed.calendarReply),
             )
         }
-        if (sendAt == null && !sendDelay) return MailOutcome.UpstreamFailure("Mail relay request failed ($code)")
+        // From here on the server has it, whatever the rest of the answer says.
+        if (sendAt == null && !sendDelay) return MailOutcome.SendUnanswered(held = true)
         val at = runCatching { java.time.Instant.parse(parsed.sendAt) }.getOrNull()
-        if (!parsed.scheduled || at == null) return MailOutcome.UpstreamFailure("Malformed schedule response")
+        if (!parsed.scheduled || at == null) return MailOutcome.SendUnanswered(held = true)
         // A held message is canceled by its id; one we cannot name is not offered as cancelable.
         val heldId = parsed.id.takeIf { sendAt == null && parsed.delayed && it.matches(SCHEDULED_ID) }
-        if (sendAt == null && heldId == null) return MailOutcome.UpstreamFailure("Malformed schedule response")
+        if (sendAt == null && heldId == null) return MailOutcome.SendUnanswered(held = true)
         return MailOutcome.Success(MailSendOutcome(sentSaved = false, warning = "", scheduledAt = at, heldId = heldId))
     }
 
@@ -602,6 +614,7 @@ class RelayMailSource(
             .authed(pairing)
             // The one route allowed past the JSON-sized default; see [BodyLimit].
             .tag(org.kysecurity.mail.BodyLimit::class.java, org.kysecurity.mail.BodyLimit(MAX_ATTACHMENT_DOWNLOAD_BYTES))
+            .slowReply()
             .build()
         // Binary response: read bytes and metadata headers inside the use block, not execute()'s
         // string() path.
@@ -645,6 +658,7 @@ class RelayMailSource(
         val body = json.encodeToString(CalendarRsvpRequestDto(messageId, folder, index, answer.name))
         val request = Request.Builder().url(base).post(oneShot(body.toRequestBody(JSON_MEDIA_TYPE)))
             .authed(pairing)
+            .slowReply()
             .build()
         return when (val outcome = execute(request) { code, raw -> MailOutcome.Success(calendarAnswer(code, raw)) }) {
             is MailOutcome.Success -> outcome.value
@@ -745,6 +759,23 @@ class RelayMailSource(
         if (code == 429) return rateLimited(body, retryAfter)
         encryptionSetupRequired(code, body)?.let { return it }
         return onResponse(code, body)
+    }
+
+    /** [execute] for a send: once the whole message has gone out, no answer does not mean that it wasn't sent. */
+    private fun executeSend(
+        request: Request,
+        sent: SendBody,
+        onCall: (Call) -> Unit,
+        held: Boolean,
+        onResponse: (code: Int, body: String) -> MailOutcome<MailSendOutcome>,
+    ): MailOutcome<MailSendOutcome> {
+        var answered = false
+        val outcome = execute(request, onCall) { code, body ->
+            answered = code !in GATEWAY_GAVE_UP
+            onResponse(code, body)
+        }
+        val refused = outcome is MailOutcome.RateLimited || outcome is MailOutcome.EncryptionSetupRequired
+        return if (answered || refused || !sent.written) outcome else MailOutcome.SendUnanswered(held)
     }
 
     /** Null unless serverUrl is still https: re-checked per request, not only at pairing time. */
@@ -956,4 +987,23 @@ internal fun oneShot(body: okhttp3.RequestBody): okhttp3.RequestBody = object : 
     override fun contentLength() = body.contentLength()
     override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
     override fun isOneShot() = true
+}
+
+/** A [oneShot] body that knows whether all of it went out. Before that the server has nothing it could send. */
+internal class SendBody(body: okhttp3.RequestBody) : okhttp3.RequestBody() {
+    private val body = oneShot(body)
+
+    @Volatile
+    var written = false
+        private set
+
+    override fun contentType() = body.contentType()
+    override fun contentLength() = body.contentLength()
+    override fun isOneShot() = true
+    override fun writeTo(sink: okio.BufferedSink) {
+        body.writeTo(sink)
+        // Until then the last part may still wait in this app.
+        sink.flush()
+        written = true
+    }
 }

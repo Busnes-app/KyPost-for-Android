@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PKG=org.kysecurity.mail
-RUNNER="$PKG.test/androidx.test.runner.AndroidJUnitRunner"
+RUNNER="$PKG.test/org.kysecurity.mail.KyPostTestRunner"
 LEGACY=org.kysecurity.mail.pgp.EnrollmentVaultCrashDurabilityTest
 KEYRING=org.kysecurity.mail.pgp.EnrollmentKeyringCrashDurabilityTest
 # Override only to exercise this script's own reboot check (point it at /dev/null and the run

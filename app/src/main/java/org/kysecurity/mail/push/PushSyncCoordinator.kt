@@ -153,6 +153,8 @@ class PushSyncCoordinator(
         /** The replaced account's pairing with its secret, read when [credentialState] was. */
         replaced: PairingData?,
     ): NativeRegistrationResult {
+        // An erase that began during the request deletes what would be saved from here on.
+        erasedMeanwhile()?.let { return it }
         // NOTHING is destroyed until the replacement is proven. Purging first meant a
         // replacement that failed at the FCM token fetch — offline, say — had already deleted
         // the mail, contacts, keys and pairing of the account that was working a moment ago.
@@ -183,7 +185,10 @@ class PushSyncCoordinator(
         // that order: a pin with no pairing is inert, but a pairing with no pin reads as
         // NeverPaired, and every credentialed call then goes out through the unpinned TOFU
         // window until some later resync happens to repair it.
-        result.tlsPin?.let { repository.saveTlsPin(capturePinBaseline(it, pairing.serverUrl)) }
+        val pin = result.tlsPin?.let { capturePinBaseline(it, pairing.serverUrl) }
+        // Again: the lines above ask the network.
+        erasedMeanwhile()?.let { return it }
+        pin?.let { repository.saveTlsPin(it) }
         persistSuccess(pairing, result, asked, credentialState)?.let { return it }
         // After the replacement purge above, which clears the endpoint along with the pairing.
         recordUnifiedPush(credential.transport, credential.token, credential.p256dh, credential.auth)
@@ -216,6 +221,10 @@ class PushSyncCoordinator(
         cutOwed()
         return null
     }
+
+    /** A wipe for wrong PINs doesn't wait for the registrations, so one can begin while the server answers. */
+    private fun erasedMeanwhile(): NativeRegistrationResult.Error? =
+        if (wipeOwed()) NativeRegistrationResult.Error(PHONE_WAS_RESET) else null
 
     /** [registrationRefusal] for the hosted sign-in, before its code is spent. In turn with registrations, or it
      *  could delete the token of a pairing made meanwhile. For an account that is paired already, call
@@ -344,6 +353,7 @@ class PushSyncCoordinator(
         asked: PhoneTime,
         credentialState: PushRepository.PairingCredentialState,
     ): NativeRegistrationResult.Error? {
+        erasedMeanwhile()?.let { return it }
         try {
             repository.saveConfirmedPairing(
                 pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
@@ -365,6 +375,7 @@ class PushSyncCoordinator(
     }
 
     private suspend fun notRegistered(error: String?) {
+        if (wipeOwed()) return // It would create the stores again.
         repository.markRegistered(null)
         repository.updateSyncState(lastSyncAtEpochMs = null, syncError = error)
     }
@@ -396,6 +407,7 @@ class PushSyncCoordinator(
         p256dh: String? = null,
         auth: String? = null,
     ): NativeRegistrationResult = registrationGate.withLock {
+        erasedMeanwhile()?.let { return@withLock it }
         // Owed from here on: the process may end, or the app be locked, before the server has it.
         repository.markRegistered(null)
         syncLocked(token, transport, p256dh, auth)
@@ -457,6 +469,7 @@ class PushSyncCoordinator(
         p256dh: String?,
         auth: String?,
     ): NativeRegistrationResult {
+        erasedMeanwhile()?.let { return it }
         // Read INSIDE the gate, not by the caller before it: a registration that completed while
         // this one queued replaced the deviceSecret, and re-registering with the stale one is the
         // request the server rejects.
@@ -506,6 +519,7 @@ class PushSyncCoordinator(
         // refreshes with its own secret. Only a server without the route (null: 404) gets register.
         registrationClient.refresh(pairing = pairing, token = token, transport = transport, p256dh = p256dh, auth = auth)
             ?.let { refreshed ->
+                erasedMeanwhile()?.let { return it }
                 if (refreshed is NativeRegistrationResult.Success) {
                     // Same secret, and no delivery mode in the reply: keep the stored ones.
                     refreshed.transport?.let { repository.updateTransport(it) }
@@ -573,7 +587,7 @@ class PushSyncCoordinator(
         val floor = if (key == stored?.relayIdentityKey) stored?.statementIssuedAt ?: 0 else 0
         val baseline = next.copy(statementIssuedAt = floor)
         val ready = if (key != null && floor <= 0) capturePinBaseline(baseline, serverUrl) else baseline
-        if (ready != stored) repository.saveTlsPin(ready)
+        if (ready != stored && !wipeOwed()) repository.saveTlsPin(ready)
     }
 
     private suspend fun persistDelivery(pairing: PairingData, result: NativeRegistrationResult.Success) {
@@ -584,6 +598,8 @@ class PushSyncCoordinator(
     companion object {
         /** The stored sync error of a registration deferred because the app was locked. */
         const val CREDENTIAL_GATE_DEFERRAL = "Unlock with your PIN to sync push registration"
+
+        const val PHONE_WAS_RESET = "This app is being erased from this phone. Open it again and start over."
 
         /** Nothing was changed for the account that was to be replaced. */
         const val CANNOT_SAVE = "This phone could not save the change of account. Free some storage and try again."
