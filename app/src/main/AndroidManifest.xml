@@ -68,6 +68,12 @@
         </provider>
 
         <activity
+            android:name=".security.EraseActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask" />
+
+        <activity
             android:name=".ThemesActivity"
             android:exported="false" />
 

@@ -9,6 +9,7 @@ import org.kysecurity.mail.data.DataRuntime
 import org.kysecurity.mail.push.PushRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,7 +19,6 @@ import org.kysecurity.mail.mail.mailSyncDataStore
 import org.kysecurity.mail.push.pushDataStore
 import java.io.File
 import java.io.IOException
-import kotlin.coroutines.resume
 
 /** Every preferences DataStore, by file name. Each is cleared through DataStore before its file
  *  goes: see [org.kysecurity.mail.clearAndDelete]. */
@@ -99,15 +99,14 @@ private const val KEY_STRANDED_DOWNLOADS = "stranded_downloads"
 /** Captured at wipe start: the sweep deletes the flag's own file, so a resume reads it here. */
 private const val KEY_HOSTILE_LOCATION_WAS_ENABLED = "hostile_location_was_enabled"
 
-/** See [SecurityWipe.accountRemoved]. */
-private const val KEY_ACCOUNT_REMOVED = "account_removed"
+/** An [EraseReason], kept for a start that has to go on with the wipe. */
+private const val KEY_WIPE_REASON = "wipe_reason"
 
-/** What [SecurityWipe.beginRemoval] writes at once. */
-private val REMOVAL_KEYS = listOf(KEY_WIPE_IN_PROGRESS, KEY_ACCOUNT_REMOVED, KEY_ACCOUNT_LEFT)
+/** For each thing outside the app's own storage. None may hold up the others or the reset. */
+private const val OUTSIDE_TIMEOUT_MS = 2_000L
 
-private const val WEBVIEW_CLEAR_TIMEOUT_MS = 5_000L
-private const val WEBVIEW_DELETE_TRIES = 15
-private const val WEBVIEW_DELETE_PAUSE_MS = 200L
+/** Android ends the process within a second. Alive after this, the reset did not happen. */
+private const val RESET_TIMEOUT_MS = 10_000L
 
 /** Enough to ride out a transient failure, few enough that a permanent one gets reported. */
 private const val MAX_WIPE_RESUMES = 3
@@ -126,6 +125,9 @@ sealed class WipeResult {
     ) : WipeResult()
 }
 
+/** Why this phone is erased; the erase screen says it. */
+enum class EraseReason { ACCOUNT_REMOVED, WRONG_PINS, OTHER }
+
 /** Must never report [WipeResult.Complete] unless every step really ran. */
 object SecurityWipe {
     private const val TAG = "SecurityWipe"
@@ -143,57 +145,154 @@ object SecurityWipe {
      *  step: a clean wipe reported to the user as incomplete, having burnt two of three resumes. */
     private val wipeGate = kotlinx.coroutines.sync.Mutex()
 
-    /** [NonCancellable]: a half-finished wipe is worse than either outcome.
+    /** Erases this app from the phone. Android does it ([PhoneReset.clear]): it ends the process and deletes the
+     *  app's files and Keystore keys, so nothing that still runs here can write them again. Before that comes what
+     *  lies outside. The mark is among the files, so a stop at any point leaves it, and the next start begins
+     *  again; the key goes first, so what a power cut in the middle of the reset might leave can't be read.
      *
+     *  Only if Android refuses, or three starts ended before the reset, the app erases by hand ([runWipe]).
+     *  This process then ends too. So in production it never returns; the result is for tests.
+     *
+     *  [NonCancellable]: a half-finished wipe is worse than either outcome.
      *  [webViewMayBeLoaded] is false only from [enforceTripwire]: every screen waits on
      *  [startupVerdict], so nothing can have loaded WebView in this process yet. */
-    suspend fun wipeAndResetApp(context: Context, webViewMayBeLoaded: Boolean = true): WipeResult =
-        withContext(Dispatchers.IO + NonCancellable) {
-            wipeGate.withLock {
-                // Mail work stays suspended for the WHOLE wipe, not just the database step: a task
-                // submitted after that step builds a fresh [org.kysecurity.mail.mail.MailGraph],
-                // and building one builds a [DataRuntime] graph, which recreates on disk the
-                // database this routine has just deleted. `finally`, because the process survives
-                // the wipe — see [org.kysecurity.mail.security.AppRestart].
-                org.kysecurity.mail.MailBackgroundExecutor.quiesce()
+    suspend fun wipeAndResetApp(
+        context: Context,
+        reason: EraseReason = EraseReason.OTHER,
+        webViewMayBeLoaded: Boolean = true,
+    ): WipeResult = withContext(Dispatchers.IO + NonCancellable) {
+        wipeGate.withLock {
+            val appContext = context.applicationContext
+            // Before anything else, as in the account purge: outgoing-session work reads as stale.
+            org.kysecurity.mail.ProcessState.advanceGeneration()
+            // Captured before destruction and restored after a wipe by hand; it must not downgrade posture.
+            val currentlyEnabled = runCatching { HostileLocationSettings(appContext).isEnabled() }
+                .onFailure { android.util.Log.e(TAG, "Could not read the protection flag before wiping", it) }
+                .getOrDefault(false)
+            // Makes an interrupted wipe resumable; commit(), before anything is destroyed.
+            val hostileLocationWasEnabled = markWipeInProgress(appContext, currentlyEnabled, reason)
+            runCatching { EraseScreen.replaceScreens(appContext) }
+                .onFailure { android.util.Log.e(TAG, "Could not close the screens", it) }
+            if (wipeAttempts(appContext) <= MAX_WIPE_RESUMES) resetPhone(appContext)
+
+            // Still here. Mail work stays suspended for the WHOLE wipe, not just the database step: a task
+            // submitted after that step builds a fresh [org.kysecurity.mail.mail.MailGraph], and building one
+            // builds a [DataRuntime] graph, which recreates on disk the database this routine has just deleted.
+            android.util.Log.e(TAG, "Android did not reset the app; erasing by hand")
+            org.kysecurity.mail.MailBackgroundExecutor.quiesce()
+            val result = try {
+                runWipe(appContext, webViewMayBeLoaded, hostileLocationWasEnabled)
+            } finally {
+                // Graphs from before still hold the deleted files' contents and the key set whose master key is
+                // gone. Before resume, or mail work in between uses them and creates the database again.
                 try {
-                    runWipe(context, webViewMayBeLoaded)
+                    AppRestart.invalidateGraphs()
                 } finally {
-                    // The process goes on. Graphs from before still hold the deleted files' contents and
-                    // the key set whose master key is gone: what they save now, a new pairing too, can't
-                    // be read after a restart. Here, not only in AppRestart: not every caller relaunches.
-                    // Before resume, or mail work in between uses them and creates the database again.
-                    try {
-                        AppRestart.invalidateGraphs()
-                    } finally {
-                        org.kysecurity.mail.MailBackgroundExecutor.resume()
-                    }
+                    org.kysecurity.mail.MailBackgroundExecutor.resume()
                 }
             }
+            EraseScreen.awaitRead()
+            PhoneReset.endProcess(appContext)
+            result
         }
+    }
 
-    private suspend fun runWipe(context: Context, webViewMayBeLoaded: Boolean): WipeResult {
-        // Before anything else, as in the account purge: outgoing-session work reads as stale.
-        org.kysecurity.mail.ProcessState.advanceGeneration()
-        val appContext = context.applicationContext
+    /** What Android's reset leaves alone, then the reset. Returns only if that did not happen. */
+    private suspend fun resetPhone(appContext: Context) {
+        stepObserverForTest?.invoke("outside")
+        // The server has removed the device itself: there is nobody to tell. And with the key gone, an earlier
+        // start came past this.
+        val tellServer = eraseReason(appContext) != EraseReason.ACCOUNT_REMOVED && masterKeyExists()
+        val account = if (!tellServer) null else limited("pairing") {
+            val repository = PushRuntime.graph(appContext).repository
+            repository.pairingForAuthenticatedCall() to repository.currentTlsPin()
+        }
+        listOf(
+            outside.async { limited("contacts") { removePhoneContacts(appContext) } },
+            outside.async {
+                // Too slow: names the recorded ones until the sweep, which goes on, knows better.
+                limited("downloads") { sweepDownloads(appContext).also { EraseScreen.filesLeft.value = it } }
+                    ?: DownloadedAttachmentLedger.recordedCount(appContext).let { EraseScreen.filesLeft.compareAndSet(0, it) }
+            },
+            outside.async { limited("unifiedPush") { org.kysecurity.mail.push.UnifiedPushRegistrar.unregister(appContext) } },
+        ).forEach { it.await() }
+
+        stepObserverForTest?.invoke("key")
+        limited("key") { check(deleteKeystoreKey(ENCRYPTED_PREFS_MASTER_KEY_ALIAS)) { "it is still there" } }
+
+        stepObserverForTest?.invoke("network")
+        listOf(
+            outside.async { org.kysecurity.mail.push.ChannelTeardown.run(appContext, FCM_TEARDOWN_TIMEOUT_MS) },
+            outside.async {
+                limited("server", org.kysecurity.mail.push.PushGraph.DEREGISTER_CALL_TIMEOUT_MS) {
+                    deregisterForWipe(account?.first, account?.second) { client, pairing -> client.deregister(pairing) }
+                        ?.let { android.util.Log.i(TAG, "Told the server: $it") }
+                }
+            },
+        ).forEach { it.await() }
+
+        EraseScreen.awaitRead()
+        stepObserverForTest?.invoke("reset")
+        val accepted = runCatching { PhoneReset.clear(appContext) }
+            .onFailure { android.util.Log.e(TAG, "Android refused the reset", it) }
+            .getOrDefault(false)
+        if (accepted) delay(RESET_TIMEOUT_MS)
+    }
+
+    /** Not a child of the wipe: a call into another app can't be cancelled, only left behind. */
+    private val outside = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /** Null when [work] failed or took too long. It may still go on, until the process ends. */
+    private suspend fun <T> limited(name: String, ms: Long = OUTSIDE_TIMEOUT_MS, work: suspend () -> T): T? {
+        val running = outside.async {
+            runCatching { work() }.onFailure { android.util.Log.e(TAG, "Before the reset, failed: $name", it) }.getOrNull()
+        }
+        return withTimeoutOrNull(ms) { running.await() }
+            ?: null.also { if (!running.isCompleted) android.util.Log.e(TAG, "Before the reset, too slow: $name") }
+    }
+
+    private fun masterKeyExists(): Boolean = runCatching {
+        java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(ENCRYPTED_PREFS_MASTER_KEY_ALIAS)
+    }.getOrDefault(false)
+
+    /** The account first: with it Android deletes its contacts, also when that takes longer than this process has. */
+    private fun removePhoneContacts(appContext: Context) {
+        val accounts = DeviceContactAccountManager(appContext)
+        if (accounts.accountExists()) {
+            accounts.oweRemoval()
+            check(accounts.removeAccountBlocking()) { "the contacts account is still there" }
+        }
+        deleteSyncedDeviceContactRows(appContext)
+    }
+
+    /** How many saved attachments are left in shared Downloads, where only the user can delete them.
+     *
+     *  The count on the throwing path is the ledger's own size, read BEFORE the sweep. A placeholder list's
+     *  `.size` was reported to the user as a fact, on the one screen whose purpose is telling them the truth
+     *  about what survived, when the ledger might hold two hundred. */
+    private fun sweepDownloads(appContext: Context): Int {
+        val recordedBeforeSweep = DownloadedAttachmentLedger.recordedCount(appContext)
+        val stranded = runCatching { DownloadedAttachmentLedger.deleteAll(appContext).size }
+            .onFailure { android.util.Log.e(TAG, "Downloads sweep threw", it) }
+            .getOrElse { maxOf(recordedBeforeSweep, 1) }
+        if (stranded > 0) android.util.Log.e(TAG, "$stranded saved attachment(s) stay in shared Downloads")
+        return stranded
+    }
+
+    private suspend fun runWipe(
+        appContext: Context,
+        webViewMayBeLoaded: Boolean,
+        hostileLocationWasEnabled: Boolean,
+    ): WipeResult {
         val failed = mutableListOf<String>()
 
         /** Records the failure in [failed]; no step below may catch its own exceptions. */
         suspend fun step(name: String, body: suspend () -> Unit) {
-            stepObserverForTest?.invoke(name)
             runCatching { body() }.onFailure {
                 failed += name
                 android.util.Log.e(TAG, "Wipe step failed: $name", it)
             }
         }
-
-        // Captured before destruction and restored after; a wipe must not downgrade posture.
-        val currentlyEnabled = runCatching { HostileLocationSettings(appContext).isEnabled() }
-            .onFailure { android.util.Log.e(TAG, "Could not read the protection flag before wiping", it) }
-            .getOrDefault(false)
-
-        // Makes an interrupted wipe resumable; commit(), before anything is destroyed.
-        val hostileLocationWasEnabled = markWipeInProgress(appContext, currentlyEnabled)
 
         // Captured before sharedPrefs deletes the credential the deregister authenticates with.
         val pairingForDeregister = runCatching { PushRuntime.graph(appContext).repository.pairingForAuthenticatedCall() }
@@ -255,25 +354,12 @@ object SecurityWipe {
         // does not own; a row it can never delete would otherwise fail this wipe on every resume
         // until MAX_WIPE_RESUMES bricked the app permanently, over a file the user can remove
         // themselves in ten seconds. Reported instead — see [WipeResult.Complete]'s scope.
-        //
-        // The count on the throwing path is the ledger's own size, read BEFORE the sweep. A
-        // placeholder list's `.size` was reported to the user as a fact — "1 attachment could not
-        // be removed" — on the one screen whose entire purpose is telling them the truth about
-        // what survived, when the ledger might hold two hundred.
-        val recordedBeforeSweep = DownloadedAttachmentLedger.recordedCount(appContext)
-        val strandedDownloads = runCatching { DownloadedAttachmentLedger.deleteAll(appContext) }
-            .onFailure { android.util.Log.e(TAG, "Downloads sweep threw", it) }
-            .getOrElse { List(maxOf(recordedBeforeSweep, 1)) { index -> "<sweep failed #$index>" } }
-        if (strandedDownloads.isNotEmpty()) {
-            android.util.Log.e(
-                TAG,
-                "Local wipe could not remove ${strandedDownloads.size} saved attachment(s) from " +
-                    "shared Downloads; they are outside the sandbox and must be deleted by hand",
-            )
-            // Persisted, not returned: the wipe always relaunches, so the screen that could read a
-            // return value is gone by the time there is one to read. Same shape as
+        val strandedDownloads = sweepDownloads(appContext)
+        EraseScreen.filesLeft.value = strandedDownloads
+        if (strandedDownloads > 0) {
+            // Persisted too: this process ends, and nobody may have seen the erase screen. Same shape as
             // `credentialResetsPending`, and in the retained prefs file so it outlives the sweep.
-            recordStrandedDownloads(appContext, strandedDownloads.size)
+            recordStrandedDownloads(appContext, strandedDownloads)
         }
         // Before the sharedPrefs sweep: creating the store would recreate its file and keyset.
         step("enrollmentTeardown") {
@@ -413,7 +499,6 @@ object SecurityWipe {
             }
         }
 
-        stepObserverForTest?.invoke("wipeMarker")
         if (failed.isEmpty() && !clearWipeMarker(appContext)) failed += "wipeMarker"
         return if (failed.isEmpty()) {
             WipeResult.Complete
@@ -481,15 +566,19 @@ object SecurityWipe {
      *  on disk; then nothing has begun, and what was there before still counts. */
     fun beginRemoval(context: Context): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
-        val before = REMOVAL_KEYS.associateWith { prefs.getBoolean(it, false) }
-        val editor = prefs.edit()
-        REMOVAL_KEYS.forEach { editor.putBoolean(it, true) }
-        if (before[KEY_WIPE_IN_PROGRESS] != true) editor.putInt(KEY_WIPE_ATTEMPTS, 0)
+        val owed = prefs.getBoolean(KEY_WIPE_IN_PROGRESS, false)
+        val reason = prefs.getString(KEY_WIPE_REASON, null)
+        val editor = prefs.edit().putBoolean(KEY_WIPE_IN_PROGRESS, true).putString(KEY_WIPE_REASON, EraseReason.ACCOUNT_REMOVED.name)
+        if (!owed) editor.putInt(KEY_WIPE_ATTEMPTS, 0)
         if (editor.commit()) return true
         // A failed commit stays in memory and would be written with the next one.
-        prefs.edit().apply { before.forEach { (key, was) -> if (was) putBoolean(key, true) else remove(key) } }.commit()
+        prefs.edit().putString(KEY_WIPE_REASON, reason).apply { if (!owed) remove(KEY_WIPE_IN_PROGRESS) }.commit()
         return false
     }
+
+    fun eraseReason(context: Context): EraseReason =
+        context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_WIPE_REASON, null)?.let { name -> EraseReason.entries.firstOrNull { it.name == name } } ?: EraseReason.OTHER
 
     /** The routes by which an account that is gone may still be delivered to this phone. Nobody is kept from
      *  pairing for them, since some phones never reach Google again; but nothing that comes by one is used
@@ -525,18 +614,6 @@ object SecurityWipe {
         context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_ACCOUNT_LEFT, true).commit()
 
-    /** The server removed this phone from its account, and no account came after it: the sign-in screen says so. */
-    fun accountRemoved(context: Context): Boolean =
-        context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ACCOUNT_REMOVED, false)
-
-    fun setAccountRemoved(context: Context, removed: Boolean) {
-        val prefs = context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_ACCOUNT_REMOVED, false) != removed) {
-            prefs.edit().apply { if (removed) putBoolean(KEY_ACCOUNT_REMOVED, true) else remove(KEY_ACCOUNT_REMOVED) }.commit()
-        }
-    }
-
     private fun wipeAttempts(appContext: Context): Int =
         appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE).getInt(KEY_WIPE_ATTEMPTS, 0)
 
@@ -561,10 +638,13 @@ object SecurityWipe {
         return !wipeOwed(context)
     }
 
-    /** A wipe is owed and none is running: only a new process can finish it, because this one may still hold open
-     *  what could not be deleted. */
-    fun needsRestart(context: Context): Boolean =
-        wipeOwed(context) && !wipeGate.isLocked && !RemovedAccountCover.state.value.covering
+    /** For a wipe that is owed while the app runs, because it could not begin or stopped on an error. Waits for one
+     *  that is under way. */
+    suspend fun finishOwed(context: Context) {
+        startupVerdict.await()
+        wipeGate.withLock { }
+        if (wipeInterrupted(context) && abandonedWipe(context) == null) wipeAndResetApp(context)
+    }
 
     /** How many saved attachments the last wipe could not remove from shared Downloads; zero when
      *  there is nothing to report. Survives the wipe's own sweep — see [PREFS_NAMES_RETAINED]. */
@@ -600,7 +680,7 @@ object SecurityWipe {
     }
 
     /** Returns the posture the first run observed, sticky across resumes. */
-    private fun markWipeInProgress(appContext: Context, hostileLocationEnabled: Boolean): Boolean {
+    private fun markWipeInProgress(appContext: Context, hostileLocationEnabled: Boolean, reason: EraseReason): Boolean {
         val prefs = appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
         val alreadyRecorded = prefs.getBoolean(KEY_HOSTILE_LOCATION_WAS_ENABLED, false)
         val posture = hostileLocationEnabled || alreadyRecorded
@@ -615,6 +695,8 @@ object SecurityWipe {
             .putBoolean(KEY_WIPE_ABANDONED, false)
             // Here too: the pairing's file goes even when the push graph can't be opened.
             .putBoolean(KEY_ACCOUNT_LEFT, true)
+            // A wipe that goes on keeps the reason it began with.
+            .apply { if (reason != EraseReason.OTHER || !resuming) putString(KEY_WIPE_REASON, reason.name) }
             .commit()
         return posture
     }
@@ -630,6 +712,7 @@ object SecurityWipe {
             // they record that destruction is still owed.
             .remove(KEY_WIPE_ABANDONED)
             .remove(KEY_WIPE_FAILED_STEPS)
+            .remove(KEY_WIPE_REASON)
             .commit()
         // Still on disk, so the next start wipes. In memory too, or an account paired until then would go with it.
         if (!cleared) {
@@ -696,20 +779,12 @@ object SecurityWipe {
 
     /** Nothing is caught: failures must reach `failed`. WebView statics must run on Main. */
     private suspend fun clearWebViewState(appContext: Context, webViewMayBeLoaded: Boolean) {
-        // Not when no screen has loaded it: asking would, and that writes the folder anew.
-        val clearLiveWebView: (suspend () -> Unit)? = if (webViewMayBeLoaded && LiveWebViews.used) {
+        val clearLiveWebView: (suspend () -> Unit)? = if (webViewMayBeLoaded) {
             {
                 withContext(Dispatchers.Main) {
-                    LiveWebViews.endAll()
                     android.webkit.WebStorage.getInstance().deleteAllData()
-                    val cookies = android.webkit.CookieManager.getInstance()
-                    val answered = withTimeoutOrNull(WEBVIEW_CLEAR_TIMEOUT_MS) {
-                        kotlinx.coroutines.suspendCancellableCoroutine { waiting ->
-                            cookies.removeAllCookies { if (waiting.isActive) waiting.resume(Unit) }
-                        }
-                    }
-                    if (answered == null) throw IOException("WebView did not say that its cookies are gone")
-                    cookies.flush()
+                    android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                    android.webkit.CookieManager.getInstance().flush()
                 }
             }
         } else {
@@ -733,19 +808,12 @@ object SecurityWipe {
      *  On a cold start pass null. The statics load Chromium, which recreates [profile] under the
      *  delete, so a resumed wipe failed this step on every launch: each launch re-ran the whole
      *  wipe and erased whatever pairing had been made since. With nothing loaded, the directory
-     *  is all of WebView's state. Its delete reports false, not throws.
-     *
-     *  A running WebView may write once more after it was cleared, so the delete is repeated for a moment. Empty
-     *  folders are nobody's data. A file that stays fails the step: the wipe is owed until the next start, where
-     *  nothing has loaded WebView yet, and no account comes in before that. */
+     *  is all of WebView's state. Its delete reports false, not throws. */
     internal suspend fun clearWebViewProfile(profile: File, clearLiveWebView: (suspend () -> Unit)?) {
         clearLiveWebView?.invoke()
-        for (attempt in 1..WEBVIEW_DELETE_TRIES) {
-            profile.deleteRecursively()
-            if (profile.walk().none { it.isFile }) return
-            if (attempt < WEBVIEW_DELETE_TRIES) delay(WEBVIEW_DELETE_PAUSE_MS)
+        if (profile.exists() && !profile.deleteRecursively()) {
+            throw IOException("Failed to delete the WebView profile directory")
         }
-        throw IOException("Failed to delete the WebView profile directory")
     }
 
     /** CALLER_IS_SYNCADAPTER makes the delete immediate; these rows live outside the sandbox. */
@@ -770,7 +838,7 @@ object SecurityWipe {
 
         if (wipeInterrupted(appContext)) {
             android.util.Log.e(TAG, "Previous wipe did not complete; resuming")
-            return wipeAndResetApp(appContext, webViewMayBeLoaded = false)
+            return wipeAndResetApp(appContext, eraseReason(appContext), webViewMayBeLoaded = false)
         }
 
         // Tri-state. `null` is "the encrypted store would not open", which is NOT "the PIN hash is

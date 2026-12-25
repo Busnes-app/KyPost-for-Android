@@ -179,7 +179,7 @@ android {
         versionCode = 36
         versionName = "0.6.1.2"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "org.kysecurity.mail.KyPostTestRunner"
         // Re-checks the keyguard before every test class; see androidTest KeyguardGuard.kt.
         testInstrumentationRunnerArguments["listener"] = "org.kysecurity.mail.KeyguardGuard"
         buildConfigField(

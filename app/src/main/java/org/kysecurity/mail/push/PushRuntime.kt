@@ -7,17 +7,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.kysecurity.mail.contacts.isHostedMail
+import org.kysecurity.mail.security.EraseReason
 
-class PushGraph(context: Context) : org.kysecurity.mail.ClosableGraph {
+class PushGraph(context: Context) {
     private val appContext = context.applicationContext
-
-    @Volatile
-    private var closed = false
-
-    /** Work that still holds this graph may not save anything any more; see [PushSyncCoordinator]. */
-    override fun closeGraph() {
-        closed = true
-    }
 
     /** The single [SecurePairingStore] for the process; it owns the pairing StateFlow. */
     val securePairingStore = SecurePairingStore(appContext)
@@ -89,7 +82,6 @@ class PushGraph(context: Context) : org.kysecurity.mail.ClosableGraph {
         // Refuse a new pairing while an interrupted wipe is owed its resume, or that resume erases it.
         // The same for an unpair that is not finished: what it left would be the new account's.
         wipeOwed = { repository.eraseUnfinished() },
-        isLive = { !closed },
         deregisterReplaced = { previous ->
             val result = deregisterClient.deregister(previous)
             if (result !is DeregisterResult.Success) {
@@ -118,49 +110,20 @@ class PushGraph(context: Context) : org.kysecurity.mail.ClosableGraph {
         ),
     )
 
-    /** What an unpair does, for a device two endpoints agree was revoked, and then a whole wipe: the phone may be
-     *  lost. So attachments saved from the app, WebView's data, the database with its key and the app lock go too. */
+    /** For a device two endpoints agree was revoked: the phone may be lost, so all of the app goes, not only what an
+     *  unpair takes. */
     internal suspend fun endRevokedAccount(asked: PairingData) = syncCoordinator.withRegistrationsHeld {
         val current = repository.pairingForAuthenticatedCall()
         // A registration that finished while this waited gave the device a new credential.
         if (current?.deviceId != asked.deviceId || current?.deviceSecret != asked.deviceSecret) return@withRegistrationsHeld
         withContext(NonCancellable) {
-            org.kysecurity.mail.security.RemovedAccountCover.cover()
-            // A stop from here on leaves the wipe owed, and the next start runs it before any screen.
-            val begun = runCatching {
-                repository.purgeStepObserverForTest?.invoke("begin")
-                org.kysecurity.mail.security.SecurityWipe.beginRemoval(appContext)
-            }
-                .onFailure { android.util.Log.e("PushGraph", "Could not note the removal", it) }
-                .getOrDefault(false)
-            // Nothing was removed, so nothing may say it was. The pause that hides it all stays, and
-            // the next recheck, or the one at the next start, asks again and tries again.
-            if (!begun) {
+            // Nothing is removed before that is on disk. If it can't be saved, the pause that hides it all stays,
+            // and the next recheck, or the one at the next start, asks again and tries again.
+            if (org.kysecurity.mail.security.SecurityWipe.beginRemoval(appContext)) {
+                org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext, EraseReason.ACCOUNT_REMOVED)
+            } else {
                 android.util.Log.e("PushGraph", "The phone could not save that the account is ending; it stays paused")
-                org.kysecurity.mail.security.RemovedAccountCover.lift()
-                return@withContext
             }
-            // The server has removed this device: there is nobody to tell and nothing it still sends.
-            try {
-                repository.unpairDevice(
-                    deregisterClient,
-                    pairing = null,
-                    serverRemovedIt = true,
-                )
-            } catch (e: Exception) {
-                // Nobody can cancel this block, so a CancellationException too is a step that failed. The wipe
-                // below ends what was begun.
-                android.util.Log.e("PushGraph", "The removal stopped on an error", e)
-            }
-            // What is left now is tried again at the next start, and no account is paired before that.
-            val allDeleted = runCatching { org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext) }
-                .onFailure { android.util.Log.e("PushGraph", "The wipe did not finish", it) }
-                .getOrNull() is org.kysecurity.mail.security.WipeResult.Complete
-            // The account is gone, whatever fails here. [closeScreens] ends the cover in any case.
-            runCatching { org.kysecurity.mail.security.AppRestart.closeScreens(appContext, allDeleted) }
-                .onFailure { android.util.Log.e("PushGraph", "Could not open the start screen", it) }
-            runCatching { PushNotificationDispatcher.showAccountRemoved(appContext, allDeleted) }
-                .onFailure { android.util.Log.e("PushGraph", "Could not say that the account is gone", it) }
         }
     }
 

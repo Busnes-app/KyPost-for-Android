@@ -20,7 +20,7 @@ class DeviceContactsGraph(context: Context) : ClosableGraph {
         groupSyncRepository = ContactsRuntime.graph(appContext).groupSyncRepository,
     )
     val coordinator = DeviceContactSyncCoordinator(
-        syncAll = { repository.syncAll() },
+        syncAll = repository::syncAll,
         // Paused access keeps the phone's copy as it is.
         enabled = { settings.isEnabled() && !PushRuntime.graph(appContext).access.isPaused },
         hostileLocationEnabled = { hostileLocationSettings.isEnabled() },

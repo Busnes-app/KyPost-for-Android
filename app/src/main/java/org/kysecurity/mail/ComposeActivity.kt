@@ -341,7 +341,6 @@ class ComposeActivity : LockedActivity() {
 
         subjectField = findViewById(R.id.composeSubjectField)
         bodyEditor = findViewById(R.id.composeBodyEditor)
-        org.kysecurity.mail.security.LiveWebViews.add(bodyEditor)
         // blockNetworkLoads: without it, pressing Reply fetched every remote image the sender embedded.
         bodyEditor.settings.apply {
             blockNetworkLoads = true

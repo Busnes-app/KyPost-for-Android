@@ -58,15 +58,14 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   teardown (`PurgeSessionOrderTest`). Work that outlives its caller (a callback, a background
   completion) captures the generation when it starts and checks `ProcessState.isCurrent` before
   touching session state; a stale result is dropped. `SessionGenerationTest` pins the ordering.
-- `SecurityWipe.wipeAndResetApp` destroys local plaintext **before** any network call, records a
-  durable `wipe_in_progress` marker so an interrupted wipe resumes at next launch
-  (`enforceTripwire` checks it first), and returns `WipeResult` — never report a wipe as complete
-  without checking it. A resume at startup runs before any screen, so no WebView is loaded yet:
-  its `webViewState` step must delete `app_webview` directly and not call the WebView statics,
-  which load Chromium and recreate the directory under the delete (a wipe that failed on every
-  launch). With nothing paired the wipe sends no deregister and reports none: an unpair that
-  escalates to a wipe has already sent it. If neither that nor deleting the Firebase token worked, the
-  wipe is still complete, but it leaves `transports_owed` and no account is paired before it is settled.
+- `SecurityWipe.wipeAndResetApp` records a durable `wipe_in_progress` marker first, so an interrupted
+  wipe resumes at the next launch (`enforceTripwire` checks it first), and ends in Android's reset of
+  the app: in production it never returns. The order and its reasons are in `app/src/main/AGENTS.md`.
+  Only when that reset did not happen does `runWipe` erase by hand; it returns `WipeResult`, and a
+  wipe is never reported as complete without checking it. A resume at startup runs before any screen,
+  so no WebView is loaded yet: its `webViewState` step must delete `app_webview` directly and not call
+  the WebView statics, which load Chromium and recreate the directory under the delete. With nothing
+  paired, or when the server removed the phone itself, the wipe sends no deregister.
 - The reader shows an encryption badge on every encrypted message ("PGP: encrypted", or "PGP:
   could not decrypt"), the same labels as iOS and the web reader, beside the signature notice.
 - `LockedActivity` redirects in `onCreate` (not only `onStart`), so every subclass must

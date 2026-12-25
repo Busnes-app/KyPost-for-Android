@@ -758,11 +758,9 @@
     <!-- Shown when a PIN check anywhere in the app reaches the wrong-attempt threshold and the
          destructive reset runs. Every PIN entry point can trigger it, not just the unlock screen,
          so the user must be told what happened rather than seeing "Incorrect PIN". -->
-    <string name="security_start_wiped_notice">Local data on this device has been erased.</string>
-    <string name="security_start_wipe_incomplete_notice">Erasing local data did not finish; it will be retried when the app next starts.</string>
     <string name="security_wiped_notice">Too many wrong PIN attempts. Local data on this device has been erased.</string>
     <string name="security_wipe_incomplete_notice">Too many wrong PIN attempts. Erasing local data did not finish; it will be retried when the app next starts.</string>
-    <string name="security_wipe_incomplete_final_notice">Erasing local data did not finish and will not be retried automatically. Some data may still be on this device — reinstall the app to remove it.</string>
+    <string name="security_wipe_incomplete_final_notice">Erasing local data did not finish and will not be retried automatically. Some data may still be on this device.</string>
     <string name="security_wipe_threshold_button">Erase after: %1$s</string>
     <string name="security_wipe_threshold_never">Never erase</string>
     <string name="security_wipe_threshold_dialog_title">Erase after wrong PINs</string>
@@ -771,9 +769,6 @@
     <string name="security_stranded_downloads_title">Some saved files remain</string>
     <string name="security_stranded_downloads_toast">Some attachments you saved to Downloads could not be removed. Delete them from the Downloads folder yourself.</string>
     <string name="security_tripwire_unreadable_title">Secure storage is unavailable</string>
-    <string name="security_wipe_restart_title">Erasing is not finished</string>
-    <string name="security_wipe_restart_message">Some data could not be deleted while the app is running. Close the app and open it again: it finishes erasing before anything opens.</string>
-    <string name="security_wipe_restart_close">Close app</string>
     <string name="security_wipe_blocked_title">Manual recovery required</string>
     <string name="security_wipe_blocked_close">Close</string>
     <string name="security_wipe_blocked_open_settings">App info</string>
@@ -946,14 +941,9 @@
     <string name="hosted_signin_contacts_remove">Remove</string>
     <string name="hosted_signin_contacts_removed">Contacts removed. Sign in again.</string>
     <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
-    <string name="account_removed_title">This phone was removed from your account</string>
-    <string name="account_removed_text_incomplete">Not everything of this account could be deleted from this phone yet. Close the app and open it again: it then tries again. Until that is done, no account can be added. A message whose sending you delayed is still sent.</string>
-    <string name="account_removed_text">Mail, contacts, keys, drafts, settings and the app lock of this app were deleted from this phone, and so were the attachments saved from it. A message whose sending you delayed is still sent. To use the app again, pair it or sign in again.</string>
-    <string name="account_removed_sign_in">The data of your account was removed from this phone: mail, contacts, keys, unsaved drafts, saved attachments and settings. A message whose sending you delayed is still sent. The app lock has to be set up again.</string>
-    <plurals name="account_removed_text_files_left">
-        <item quantity="one">Mail, contacts, keys, drafts, settings and the app lock of this app were deleted from this phone. %1$d attachment saved from it could not be deleted: delete it in Downloads. A message whose sending you delayed is still sent. To use the app again, pair it or sign in again.</item>
-        <item quantity="other">Mail, contacts, keys, drafts, settings and the app lock of this app were deleted from this phone. %1$d attachments saved from it could not be deleted: delete them in Downloads. A message whose sending you delayed is still sent. To use the app again, pair it or sign in again.</item>
-    </plurals>
+    <string name="erase_account_removed">This account was removed from this phone. Its mail, contacts, keys, drafts and saved attachments are being deleted, with the settings and the app lock. A message whose sending you delayed is still sent. The app closes when it is done.</string>
+    <string name="erase_wrong_pins">Too many wrong PINs. All data of this app is being deleted from this phone, with the settings and the app lock. The app closes when it is done. Set it up again to use it.</string>
+    <string name="erase_other">All data of this app is being deleted from this phone. The app closes when it is done. Set it up again to use it.</string>
     <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
     <string name="book_conflict">Choose which version to keep</string>
     <string name="book_deleted_groups">Keeping the phone version will leave out groups deleted in webmail.</string>
@@ -973,5 +963,4 @@
     <string name="access_paused_retry">Try again</string>
     <string name="access_paused_sign_in_action">Sign in again</string>
     <string name="access_paused_pairing">Pairing options</string>
-    <string name="access_removed">This phone was removed from your account. Its mail, contacts, drafts and saved attachments were erased from this phone, with the settings and the app lock.</string>
 </resources>

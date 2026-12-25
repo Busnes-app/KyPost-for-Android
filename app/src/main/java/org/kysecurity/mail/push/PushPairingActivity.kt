@@ -55,7 +55,6 @@ import org.kysecurity.mail.signon.AuthenticatorPin
 import org.kysecurity.mail.signon.KyIdentitySignOnActivity
 import org.kysecurity.mail.signon.PendingPairingLink
 import org.kysecurity.mail.security.LockedActivity
-import org.kysecurity.mail.security.SecurityWipe
 import org.kysecurity.mail.security.showSecurely
 
 class PushPairingActivity : LockedActivity() {
@@ -78,7 +77,6 @@ class PushPairingActivity : LockedActivity() {
     private lateinit var needsDistributorText: TextView
 
     private lateinit var statusText: TextView
-    private lateinit var accountRemovedText: TextView
     private lateinit var serverUrlText: TextView
     private lateinit var subscriberText: TextView
     private lateinit var deviceIdText: TextView
@@ -166,12 +164,6 @@ class PushPairingActivity : LockedActivity() {
                     PushRuntime.graph(this@PushPairingActivity).access.state.collect { render(viewModel.uiState.value) }
                 }
                 launch {
-                    viewModel.wiped.collect { message ->
-                        Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
-                        org.kysecurity.mail.security.AppRestart.relaunch(this@PushPairingActivity)
-                    }
-                }
-                launch {
                     ReviewExchangeState.inFlight.collect {
                         render(viewModel.uiState.value)
                     }
@@ -253,7 +245,6 @@ class PushPairingActivity : LockedActivity() {
         btnKyIdentitySignOn = findViewById(R.id.btnKyIdentitySignOn)
         btnTryDemo = findViewById(R.id.btnTryDemo)
         statusText = findViewById(R.id.pushPairingStatus)
-        accountRemovedText = findViewById(R.id.pushPairingAccountRemoved)
         serverUrlText = findViewById(R.id.pushPairingServerUrl)
         subscriberText = findViewById(R.id.pushPairingSubscriber)
         deviceIdText = findViewById(R.id.pushPairingDeviceId)
@@ -315,9 +306,6 @@ class PushPairingActivity : LockedActivity() {
             getString(R.string.push_pairing_status_with_mode, baseStatus, modeLabel)
         }
         applyStatusText(this, statusText, if (state.pairing == null) StatusTone.NEUTRAL else StatusTone.SUCCESS)
-        // While something is left, no screen opens: see LockedActivity.
-        val removed = state.pairing == null && SecurityWipe.accountRemoved(this)
-        accountRemovedText.visibility = if (removed) View.VISIBLE else View.GONE
         serverUrlText.text = getString(R.string.push_pairing_server, state.pairing?.serverUrl ?: none)
         // Krotri builds never show a server address before pairing; the footer is first-run only.
         serverUrlText.visibility = if (state.pairing == null && BuildConfig.HOSTED_SERVER.isNotEmpty()) View.GONE else View.VISIBLE

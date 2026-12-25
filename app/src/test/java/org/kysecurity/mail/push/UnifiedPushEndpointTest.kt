@@ -43,7 +43,6 @@ class UnifiedPushEndpointTest {
         store: FakePushStore,
         events: CoroutineScope = CoroutineScope(ManualDispatcher()),
         wipeOwed: () -> Boolean = { false },
-        isLive: () -> Boolean = { true },
         cutOwed: suspend () -> Unit = {},
     ) =
         PushSyncCoordinator(
@@ -51,7 +50,6 @@ class UnifiedPushEndpointTest {
             registrationClient = NativeRegistrationClient(callFactory = calls),
             wipeOnIncompletePurge = {},
             wipeOwed = wipeOwed,
-            isLive = isLive,
             cutOwed = cutOwed,
             fetchRegistrationCredential = { fcmFetches++; PushRegistrationCredential(token = "fcm-token") },
             eventScope = events,
@@ -95,25 +93,6 @@ class UnifiedPushEndpointTest {
         assertRegisteredUnifiedPush()
     }
 
-    /** A pairing that waited behind a wipe holds a graph whose files and key are gone. */
-    @Test
-    fun aPairingThatWaitedBehindAWipeStartsOver() = runBlocking {
-        val store = FakePushStore()
-        var live = true
-        val coordinator = coordinator(store, isLive = { live })
-        val wiped = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val wipe = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { coordinator.withRegistrationsHeld { wiped.await() } }
-        val pairs = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { coordinator.attemptPairing(pairing) }
-        live = false
-        wiped.complete(Unit)
-
-        assertEquals(PushSyncCoordinator.PHONE_WAS_RESET, (pairs.await() as NativeRegistrationResult.Error).message)
-        wipe.join()
-        assertTrue("the server was asked", calls.bodies.isEmpty())
-        assertEquals(false, coordinator.mayRegister())
-        assertEquals(null, store.currentPairing())
-    }
-
     /** A wipe for wrong PINs can begin while the server answers. */
     @Test
     fun aPairingWhoseAnswerComesDuringAWipeIsNotSaved() = runBlocking {
@@ -127,6 +106,22 @@ class UnifiedPushEndpointTest {
             assertEquals("$existing", PushSyncCoordinator.PHONE_WAS_RESET, (result as NativeRegistrationResult.Error).message)
             assertEquals(existing, store.currentPairing())
             assertTrue("${store.events}", store.events.none { it.startsWith("persist") || it.startsWith("savePin") })
+        }
+    }
+
+    /** The same for a phone that is paired already and only renews its registration. */
+    @Test
+    fun aRenewalWhoseAnswerComesDuringAWipeSavesNothing() = runBlocking {
+        for (wiped in listOf(false, true)) {
+            val store = FakePushStore(pairing = pairing.copy(deviceId = "dev-1", deviceSecret = "s-0"))
+            val before = calls.bodies.size
+            val state = store.state.first()
+            val coordinator = coordinator(store, wipeOwed = { wiped && calls.bodies.size > before })
+
+            coordinator.registerPairedAccount()
+
+            assertTrue("the server was not asked", calls.bodies.size > before)
+            assertEquals(wiped, state == store.state.first())
         }
     }
 

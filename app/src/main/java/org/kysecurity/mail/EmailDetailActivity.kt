@@ -232,7 +232,6 @@ class EmailDetailActivity : LockedActivity() {
         fromView = findViewById(R.id.emailFrom)
         recipientsView = findViewById(R.id.emailRecipients)
         webView = findViewById(R.id.emailWebView)
-        org.kysecurity.mail.security.LiveWebViews.add(webView)
         plainTextScroll = findViewById(R.id.emailPlainTextScroll)
         plainTextView = findViewById(R.id.emailPlainText)
         lockedPlaceholder = findViewById(R.id.emailLockedPlaceholder)

@@ -27,6 +27,7 @@ import org.kysecurity.mail.security.EncryptedStoreUnavailableException
 import org.kysecurity.mail.security.consumePin
 import org.kysecurity.mail.security.usePin
 import org.kysecurity.mail.security.SecurityRuntime
+import org.kysecurity.mail.security.RemovedAccountCover
 import org.kysecurity.mail.security.SecurityWipe
 import org.kysecurity.mail.security.resolvePinAttempt
 import org.kysecurity.mail.security.showSecurely
@@ -96,9 +97,11 @@ class MfaApprovalActivity : AppCompatActivity() {
             finish()
             return
         }
+        RemovedAccountCover.finishWhenClosed(this)
 
         // And its own startup-wipe gate, for the same reason. A wipe that the tripwire starts is not
-        // marked yet, so without this a notification tap could open this screen mid-wipe: it reads the pairing store the wipe is deleting, and its PIN prompt feeds the
+        // marked yet, so without this a notification tap could open this screen mid-wipe: it reads
+        // the pairing store the wipe is deleting, and its PIN prompt feeds the
         // failed-attempt counter that triggers a SECOND wipe. LockedActivity blocks on exactly this
         // and this screen is deliberately outside it.
         if (!SecurityWipe.startupVerdict.isCompleted) {

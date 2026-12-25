@@ -60,7 +60,6 @@ class RevokedAccountTest {
     fun clear() = runBlocking {
         // No screen opens while a wipe is owed, in later classes either.
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE).edit().clear().commit()
-        RemovedAccountCover.lift() // A stop the test only plays leaves the process running.
         graph.securePairingStore.clearPairing()
         PushRuntime.invalidate()
         contacts.clearAll()
@@ -73,27 +72,6 @@ class RevokedAccountTest {
         assertNull(graph.securePairingStore.pairing.value)
         assertEquals(emptyList<String>(), contacts.allUids())
         assertEquals("nothing is left to pause", AccessState(), graph.access.state.value)
-    }
-
-    /** The sign-in screen says it until an account is here again. */
-    @Test
-    fun theSignInScreenSaysThatTheAccountsDataIsGone() = runBlocking {
-        fun shown(): Int {
-            var seen = -1
-            ActivityScenario.launch(PushPairingActivity::class.java).use { scenario ->
-                scenario.onActivity { seen = it.findViewById<View>(org.kysecurity.mail.R.id.pushPairingAccountRemoved).visibility }
-            }
-            return seen
-        }
-        // For 700 ms after an earlier test's screen the app counts as in use and would open its start screen on top.
-        val app = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle
-        withTimeout(10_000) { while (app.currentState.isAtLeast(Lifecycle.State.STARTED)) kotlinx.coroutines.delay(50) }
-        graph.endRevokedAccount(pairing)
-        assertEquals(View.VISIBLE, shown())
-
-        graph.repository.savePairing(pairing.copy(subscriberId = "sub-2", deviceId = "device-2"))
-        assertFalse(SecurityWipe.accountRemoved(context))
-        assertEquals(View.GONE, shown())
     }
 
     /** The phone may be lost, so what an ordinary unpair leaves goes too. */
@@ -122,32 +100,6 @@ class RevokedAccountTest {
         assertTrue("$pulls", pulls.all { it.state.isFinished })
     }
 
-    /** An attachment that can't be deleted is named, and keeps nobody from pairing. */
-    @Test
-    fun theNoticeNamesAttachmentsThatAreLeft() = runBlocking {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            InstrumentationRegistry.getInstrumentation().uiAutomation
-                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
-        }
-        org.kysecurity.mail.security.DownloadedAttachmentLedger.record(context, Uri.parse("content://org.kysecurity.mail.no.such.provider/1"))
-        val expected = context.resources.getQuantityString(org.kysecurity.mail.R.plurals.account_removed_text_files_left, 1, 1)
-        val notices = context.getSystemService(android.app.NotificationManager::class.java)
-        try {
-            graph.endRevokedAccount(pairing)
-
-            fun shown() = notices.activeNotifications.firstOrNull { it.id == PushNotificationDispatcher.ACCOUNT_REMOVED_ID }
-                ?.notification?.extras?.getCharSequence("android.text")?.toString()
-            val by = System.currentTimeMillis() + 10_000
-            while (shown() == null && System.currentTimeMillis() < by) Thread.sleep(50)
-            assertEquals(expected, shown())
-            assertANewPairingIsOpen(graph)
-        } finally {
-            SecurityWipe.acknowledgeStrandedDownloads(context)
-            context.deleteSharedPreferences("org.kysecurity.mail.downloaded_attachments")
-            PushNotificationDispatcher.dismissAccountRemoved(context)
-        }
-    }
-
     /** The server removed this phone itself and sends it nothing: the next account can come at once. */
     @Test
     fun aRevokedAccountKeepsNoOtherAccountOut() = runBlocking {
@@ -172,38 +124,13 @@ class RevokedAccountTest {
         assertEquals(listOf("u"), contacts.allUids())
     }
 
-    private inline fun whileNothingCanBeSaved(name: String = "push_pairing_secure", body: () -> Unit) {
-        val file = java.io.File(context.dataDir, "shared_prefs/$name.xml")
-        val backup = java.io.File(file.path + ".bak")
-        // No commit can replace a directory with something in it.
-        val held = file.readBytes()
-        backup.writeText("")
-        file.delete()
-        file.mkdirs()
-        java.io.File(file, "held").writeText("x")
-        try {
-            body()
-        } finally {
-            file.deleteRecursively()
-            backup.delete()
-            file.writeBytes(held)
-        }
-    }
+    private inline fun whileNothingCanBeSaved(name: String = "push_pairing_secure", body: () -> Unit) =
+        whileNothingCanBeSaved(context, name, body)
 
     /** Pairing and hosted sign-in both save through here. */
     @Test
     fun aPairingThatIsNotOnDiskLeavesTheAccountPausedAsItWas() = runBlocking {
         val fresh = pairing.copy(deviceSecret = "secret-2", pairingToken = "token-2")
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            InstrumentationRegistry.getInstrumentation().uiAutomation
-                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
-        }
-        val notices = context.getSystemService(android.app.NotificationManager::class.java)
-        fun noticeIsThere() = notices.activeNotifications.any { it.id == PushNotificationDispatcher.ACCOUNT_REMOVED_ID }
-        PushNotificationDispatcher.showAccountRemoved(context, allDeleted = true)
-        val shownBy = System.currentTimeMillis() + 10_000
-        while (!noticeIsThere() && System.currentTimeMillis() < shownBy) Thread.sleep(50)
-        assertTrue("never shown, so this proves nothing", noticeIsThere())
         for (credentials in listOf(
             PushRepository.PairingCredentialState.NotGated,
             PushRepository.PairingCredentialState.Unavailable,
@@ -218,8 +145,6 @@ class RevokedAccountTest {
             }
             assertEquals(pairing, graph.securePairingStore.pairing.value)
             assertTrue(graph.access.isPaused)
-            Thread.sleep(500) // a notice is withdrawn a moment after it is asked for
-            assertTrue("no other account came, so the notice stays: $credentials", noticeIsThere())
 
             // A later write must not bring the refused one along.
             graph.securePairingStore.saveAccess(AccessState(pause = PauseReason.SIGN_IN))
@@ -228,7 +153,6 @@ class RevokedAccountTest {
             assertEquals(PauseReason.SIGN_IN, next.access.state.value.pause)
             assertEquals(listOf("u"), contacts.allUids())
         }
-        PushNotificationDispatcher.dismissAccountRemoved(context)
     }
 
     /** The phone is full when the server pauses the account, and the app is stopped before it can write that down. */
@@ -336,51 +260,6 @@ class RevokedAccountTest {
 
     private fun settled() = InstrumentationRegistry.getInstrumentation().waitForIdleSync()
 
-    /** An open screen is covered before anything goes, still covered when the pairing and its pause
-     *  are gone, also after the graph was replaced as a wipe does, and then closed. */
-    @Test
-    fun aScreenStaysCoveredUntilItIsClosed() = runBlocking {
-        graph.securePairingStore.saveAccess(AccessState())
-        ActivityScenario.launch(ComposeActivity::class.java).use { scenario ->
-            lateinit var screen: ComposeActivity
-            scenario.onActivity { screen = it }
-            graph.securePairingStore.saveAccess(AccessState(pause = PauseReason.REVOKED))
-            settled()
-            val seen = mutableListOf<String>()
-            graph.repository.purgeStepObserverForTest = { step ->
-                if (step == "pairingGone") PushRuntime.invalidate()
-                if (step == "leaving" || step == "pairingGone") {
-                    // Long enough for a screen that wrongly comes back.
-                    Thread.sleep(1_000)
-                    settled()
-                    onMain {
-                        seen += "$step covered=${screen.window.decorView.visibility != View.VISIBLE} " +
-                            "closed=${screen.isFinishing} paused=${RemovedAccountCover.state.value.covering}"
-                    }
-                }
-            }
-            val ending = graph
-            try {
-                ending.endRevokedAccount(pairing)
-            } finally {
-                ending.repository.purgeStepObserverForTest = null
-            }
-            settled()
-
-            // The purge records that it is leaving a second time.
-            assertEquals(
-                listOf("leaving", "pairingGone").map { "$it covered=true closed=false paused=true" },
-                seen.distinct(),
-            )
-            assertNull(ending.securePairingStore.pairing.value)
-            onMain {
-                assertTrue("still open", screen.isFinishing || screen.isDestroyed)
-                assertTrue("shown again", screen.window.decorView.visibility != View.VISIBLE)
-            }
-            assertFalse("a new account would be covered", RemovedAccountCover.state.value.covering)
-        }
-    }
-
     /** Stopped after the account was removed: Android rebuilds the draft, and it must not be shown. */
     @Test
     fun aScreenRestoredAfterTheRemovalIsClosed() = runBlocking {
@@ -433,7 +312,6 @@ class RevokedAccountTest {
             whileNothingCanBeSaved("org.kysecurity.mail.wipe_state") {
                 graph.endRevokedAccount(pairing)
                 assertFalse("a wipe is owed for an account that stays", SecurityWipe.wipeOwed(context))
-                assertFalse(SecurityWipe.accountRemoved(context))
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
 
                 assertEquals("sub-1", graph.securePairingStore.pairing.value?.subscriberId)
@@ -441,7 +319,6 @@ class RevokedAccountTest {
                 assertTrue("the account is open again", graph.access.isPaused)
                 assertEquals(PauseReason.REVOKED, graph.access.state.value.pause)
                 assertEquals("the screen was closed as if removed", Lifecycle.State.RESUMED, screen.state)
-                assertFalse(RemovedAccountCover.state.value.covering)
             }
         }
 
@@ -451,8 +328,6 @@ class RevokedAccountTest {
         assertEquals(emptyList<String>(), contacts.allUids())
         assertEquals(AccessState(), graph.access.state.value)
     }
-
-    private class Stopped : Error()
 
     /** What the next start of the process does, before any screen opens. */
     private fun restarted() = PushGraph(context)
@@ -484,32 +359,22 @@ class RevokedAccountTest {
         next.endRevokedAccount(pairing)
         assertANewPairingIsOpen(graph) // The wipe took the files the old ones write to.
     }
+}
 
-    /** Stopped once the unpair was written down: hidden at the start, then wiped without the server. */
-    @Test
-    fun aStopDuringTheRemovalHidesFirstAndFinishesIt() = runBlocking {
-        for (step in listOf("deregister", "pairing")) {
-            pair()
-            graph.repository.purgeStepObserverForTest = { if (it == step) throw Stopped() }
-            try {
-                graph.endRevokedAccount(pairing)
-                fail("the removal was not stopped")
-            } catch (_: Stopped) {
-            } finally {
-                graph.repository.purgeStepObserverForTest = null
-            }
-            val waiting = mailWaitsForAViewer()
-
-            val next = restarted()
-            assertNull("$step: not hidden", context.contentResolver.getType(waiting))
-            assertTrue(step, next.access.isPaused)
-            assertNull("$step: the old pairing is usable", next.securePairingStore.pairing.value)
-            assertTrue("$step: a new account could be paired", next.repository.eraseUnfinished())
-
-            // The next start sees this first and wipes before any screen.
-            assertTrue(step, SecurityWipe.wipeInterrupted(context))
-            SecurityWipe.wipeAndResetApp(context)
-            assertANewPairingIsOpen(graph)
-        }
+internal inline fun whileNothingCanBeSaved(context: android.content.Context, name: String, body: () -> Unit) {
+    val file = java.io.File(context.dataDir, "shared_prefs/$name.xml")
+    val backup = java.io.File(file.path + ".bak")
+    // No commit can replace a directory with something in it.
+    val held = file.readBytes()
+    backup.writeText("")
+    file.delete()
+    file.mkdirs()
+    java.io.File(file, "held").writeText("x")
+    try {
+        body()
+    } finally {
+        file.deleteRecursively()
+        backup.delete()
+        file.writeBytes(held)
     }
 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val TAG = "DeviceContactAccount"
+private const val KEY_REMOVAL_OWED = "removal_owed"
 
 object DeviceContactAccount {
     val ACCOUNT_TYPE = "${org.kysecurity.mail.BuildConfig.APPLICATION_ID}.contacts"
@@ -59,11 +60,13 @@ class DeviceContactAccountManager(private val context: Context) {
     }.onFailure { Log.e(TAG, "Could not enumerate this app's sync accounts", it) }
         .getOrDefault(false)
 
-    /** Blocking AccountManager IPC — `suspend` alone would not move it off the caller's thread. */
-    suspend fun ensureAccount(): Boolean = withContext(Dispatchers.IO) {
-        if (accountExists()) return@withContext true
+    /** Blocking AccountManager IPC — `suspend` alone would not move it off the caller's thread.
+     *  [session] is from when the user asked: an account that has left meanwhile gets none. */
+    suspend fun ensureAccount(session: Long): Boolean = withContext(Dispatchers.IO) {
         try {
-            PhoneBook.write(context, org.kysecurity.mail.ProcessState.generation()) {
+            // One that is still owed its removal would take the new account's contacts along at the next start.
+            if (accountExists()) return@withContext finishRemoval() || ensureAccount(session)
+            PhoneBook.write(context, session) {
                 accountManager.addAccountExplicitly(DeviceContactAccount.account(), null, null)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -74,6 +77,18 @@ class DeviceContactAccountManager(private val context: Context) {
             Log.e(TAG, "Could not create the contacts sync account", e)
             false
         }
+    }
+
+    /** Marks the account itself, which Android's reset of this app leaves alone, so that the next start can finish
+     *  a removal that did not get through ([finishRemoval]). */
+    fun oweRemoval() = accountManager.setUserData(DeviceContactAccount.account(), KEY_REMOVAL_OWED, "1")
+
+    /** Only a wipe marks an account, never the user's choice to keep the contacts. True when one is here to stay. */
+    fun finishRemoval(): Boolean {
+        if (!accountExists()) return false
+        if (accountManager.getUserData(DeviceContactAccount.account(), KEY_REMOVAL_OWED) == null) return true
+        check(removeAccountBlocking()) { "the contacts account of an erased account is still there" }
+        return false
     }
 
     suspend fun removeAccount(): Boolean =

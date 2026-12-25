@@ -558,6 +558,10 @@ jobs:
             . scripts/ci-adb.sh; adb shell dumpsys window displays 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp|mFocusedWindow" || true
             . scripts/ci-adb.sh; adb shell dumpsys input 2>/dev/null | grep -A1 -E "^ *Focus(edApplications|edWindows|Requests):" || true
 
+            # The erase of a removed phone, for real: it ends the process, so it is watched from outside.
+            bash scripts/ci-erase.sh ${{ matrix.flavor }} || echo failed > /tmp/testfail.txt
+            bash scripts/ci-repeat.sh alive
+
             # A coarse regression tripwire, not a benchmark leaderboard. API 34 Play is the one
             # stable representative: running this on all four legs would buy noise, not coverage.
             # `am start -W` measures the real launcher path, including lock/pairing routing; the

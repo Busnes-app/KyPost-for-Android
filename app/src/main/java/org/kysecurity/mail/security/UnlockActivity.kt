@@ -45,7 +45,16 @@ class UnlockActivity : AppCompatActivity() {
         window.applySecureFlag()
         window.applyOverlayProtection()
 
-        // Outside LockedActivity, which is what normally holds a screen back until the startup
+        // Outside LockedActivity, so it carries its own block, and closes by itself when a wipe begins.
+        if (SecurityWipe.wipeOwed(this)) {
+            awaitingStartupVerdict = true
+            startActivity(Intent(this, MainActivity::class.java))
+            finish()
+            return
+        }
+        RemovedAccountCover.finishWhenClosed(this)
+
+        // LockedActivity is also what normally holds a screen back until the startup
         // wipe has ruled. A PIN attempt taken before then feeds the failed-attempt counter that
         // triggers a wipe, while one may already be running.
         if (!SecurityWipe.startupVerdict.isCompleted) {

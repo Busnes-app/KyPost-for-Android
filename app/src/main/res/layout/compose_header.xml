@@ -47,6 +47,7 @@
 
         <org.kysecurity.mail.RecipientInputView
             android:id="@+id/composeToInput"
+            android:importantForAutofill="noExcludeDescendants"
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />
 
@@ -57,6 +58,7 @@
 
         <org.kysecurity.mail.RecipientInputView
             android:id="@+id/composeCcInput"
+            android:importantForAutofill="noExcludeDescendants"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone" />
@@ -69,6 +71,7 @@
 
         <org.kysecurity.mail.RecipientInputView
             android:id="@+id/composeBccInput"
+            android:importantForAutofill="noExcludeDescendants"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone" />

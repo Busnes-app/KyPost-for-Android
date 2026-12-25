@@ -65,7 +65,7 @@ class DeviceContactRepository(
 
     // Shares syncRepository.syncMutex with ContactSyncRepository.sync(); both write the same table.
     /** [asked] is the session this pass belongs to; an erase ends it, also while the pass waits for its turn. */
-    suspend fun syncAll(asked: Long = org.kysecurity.mail.ProcessState.generation()): List<String> = syncRepository.syncMutex.withLock {
+    suspend fun syncAll(asked: Long): List<String> = syncRepository.syncMutex.withLock {
         if (!PhoneBook.isOpen(context, asked) || syncRepository.requiresEncryptedBook()) return@withLock emptyList()
         session = asked
         listOfNotNull(

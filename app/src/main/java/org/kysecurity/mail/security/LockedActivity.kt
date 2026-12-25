@@ -9,7 +9,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.kysecurity.mail.BuildConfig
@@ -44,7 +43,7 @@ abstract class LockedActivity : AppCompatActivity() {
     /** This screen's place in [RemovedAccountCover]. */
     private var number = 0
 
-    private fun isPaused(): Boolean = !openWhilePaused && (RemovedAccountCover.state.value.covering || accountPaused())
+    private fun isPaused(): Boolean = !openWhilePaused && accountPaused()
 
     private fun accountPaused(): Boolean = !org.kysecurity.mail.demo.DemoMode.isActive() &&
         org.kysecurity.mail.push.PushRuntime.graph(this).access.isPaused
@@ -170,9 +169,10 @@ abstract class LockedActivity : AppCompatActivity() {
     }
 
     /** Blocks until [SecurityWipe.enforceTripwire] has ruled; false means do nothing at all. */
-    // getCompleted() below is guarded by the isCompleted check that opens this function.
-    @OptIn(ExperimentalCoroutinesApi::class)
     private fun passesStartupTripwire(): Boolean {
+        // First: a wipe that this start goes on with is under way before the verdict.
+        if (blocksOnUnfinishedWipe()) return false
+
         if (!SecurityWipe.startupVerdict.isCompleted) {
             redirectedToUnlock = true
             window.decorView.visibility = View.INVISIBLE
@@ -182,9 +182,6 @@ abstract class LockedActivity : AppCompatActivity() {
             }
             return false
         }
-
-        // First screen to observe a startup wipe relaunches; the CAS keeps it to exactly one.
-        val verdict = SecurityWipe.startupVerdict.getCompleted()
 
         // Unreadable Keystore: neither answer is safe, so show nothing. Transient, not terminal.
         // Both durable halves count. The encrypted half used to be missing from this check, so a
@@ -204,41 +201,21 @@ abstract class LockedActivity : AppCompatActivity() {
             return false
         }
 
-        // Checked before the one-shot below because this state is not one-shot.
-        if (blocksOnUnfinishedWipe()) return false
-
-        if (verdict != null && startupWipeHandled.compareAndSet(false, true)) {
-            redirectedToUnlock = true
-            // Not only wrong PINs: a deletion of a removed account that did not finish ends here too.
-            val message = when (verdict) {
-                is WipeResult.Complete -> org.kysecurity.mail.R.string.security_start_wiped_notice
-                is WipeResult.Incomplete -> {
-                    android.util.Log.e("LockedActivity", "Startup wipe incomplete: ${verdict.failedSteps}")
-                    if (verdict.willRetry) org.kysecurity.mail.R.string.security_start_wipe_incomplete_notice
-                    else org.kysecurity.mail.R.string.security_wipe_incomplete_final_notice
-                }
-            }
-            android.widget.Toast.makeText(
-                applicationContext,
-                message,
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
-            // Suspending: the graph teardown it runs quiesces a thread pool, which must not happen
-            // on the main thread. See [AppRestart.relaunch].
-            lifecycleScope.launch { AppRestart.relaunch(this@LockedActivity) }
-            return false
-        }
-
         window.decorView.visibility = View.VISIBLE
         return true
     }
 
-    /** What is on disk now, not the verdict of the start: a wipe that ran later may have stopped or given up too. */
+    /** What is on disk now, not the verdict of the start: a wipe may have begun, stopped or given up later. */
     private fun blocksOnUnfinishedWipe(): Boolean {
-        val abandoned = SecurityWipe.abandonedWipe(this)
-        if (abandoned == null && !SecurityWipe.needsRestart(this)) return false
+        if (!SecurityWipe.wipeOwed(this)) return false
         redirectedToUnlock = true
-        if (abandoned != null) blockOnAbandonedWipe(abandoned.failedSteps) else blockUntilRestart()
+        val abandoned = SecurityWipe.abandonedWipe(this)
+        if (abandoned != null) {
+            blockOnAbandonedWipe(abandoned.failedSteps)
+        } else {
+            EraseScreen.open(this)
+            finish()
+        }
         return true
     }
 
@@ -299,27 +276,6 @@ abstract class LockedActivity : AppCompatActivity() {
                 .setMessage(org.kysecurity.mail.R.string.security_tripwire_unreadable_message)
                 .setPositiveButton(org.kysecurity.mail.R.string.security_wipe_blocked_close) { _, _ ->
                     finishAffinity()
-                }
-                .create()
-                .showSecurely()
-        }
-    }
-
-    /** The next start of the process finishes the wipe before any screen. */
-    private fun blockUntilRestart() {
-        android.util.Log.e("LockedActivity", "A wipe is not finished; blocking until the app is started again")
-        window.decorView.visibility = View.INVISIBLE
-        window.decorView.post {
-            if (isFinishing || isDestroyed) return@post
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setCancelable(false)
-                .setTitle(org.kysecurity.mail.R.string.security_wipe_restart_title)
-                .setMessage(org.kysecurity.mail.R.string.security_wipe_restart_message)
-                .setPositiveButton(org.kysecurity.mail.R.string.security_wipe_restart_close) { _, _ ->
-                    finishAffinity()
-                    // After the task is closed, or Android would open this screen again.
-                    android.os.Handler(android.os.Looper.getMainLooper())
-                        .postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, CLOSE_MS)
                 }
                 .create()
                 .showSecurely()
@@ -394,14 +350,8 @@ abstract class LockedActivity : AppCompatActivity() {
 
     private companion object {
         const val TIME_STEP_MS = 30_000L
-        const val CLOSE_MS = 500L
 
-        /** One-shot: later screens must not bounce the task again on the same verdict. NOT reset
-         *  by [NoticeLatches] — [AppRestart.relaunch] keeps the process, so the verdict this
-         *  latched on is still there, and clearing it would relaunch the task again forever. */
-        val startupWipeHandled = java.util.concurrent.atomic.AtomicBoolean(false)
-
-        /** Likewise for the credential-reset notice — one dialog per process, not one per screen. */
+        /** For the credential-reset notice — one dialog per process, not one per screen. */
         val credentialResetReported = java.util.concurrent.atomic.AtomicBoolean(false)
 
         /** And for the stranded-downloads notice, for the same reason. */

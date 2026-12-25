@@ -676,18 +676,19 @@ class OldAccountPushTest {
         assertEquals("new", SecurePairingStore(context).pairing.value?.subscriberId)
     }
 
-    /** The pairing screen's own graph is from before the wipe, so the screen has to go. */
     @Test
-    fun theScreenIsToldWhenAnUnpairEndsInAWipe(): Unit = runBlocking {
+    fun anUnpairThatLeavesSomethingEndsInAWipe(): Unit = runBlocking {
         firebaseReachable = true
         val stuck = File(context.filesDir, EnrollmentVault.RECORD_FILE).apply { deleteRecursively(); mkdirs() }
         File(stuck, "held").writeText("x")
         try {
-            val screen = PushHomeViewModel(context as android.app.Application)
-            screen.unpairDevice()
-            assertTrue(withTimeout(60_000) { screen.wiped.first() }.contains("erasing"))
+            val wiped = kotlinx.coroutines.CompletableDeferred<Unit>()
+            SecurityWipe.stepObserverForTest = { wiped.complete(Unit) }
+            PushHomeViewModel(context as android.app.Application).unpairDevice()
+            withTimeout(60_000) { wiped.await() }
             assertNull(repo.pairingForAuthenticatedCall())
         } finally {
+            SecurityWipe.stepObserverForTest = null
             stuck.deleteRecursively()
         }
     }
