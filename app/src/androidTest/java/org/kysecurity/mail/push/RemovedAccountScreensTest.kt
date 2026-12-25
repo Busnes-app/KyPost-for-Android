@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -56,6 +56,8 @@ class RemovedAccountScreensTest {
     /** Until then the app's own questions at the start get no clear answer. */
     @Volatile private var removed = false
     private val graph get() = PushRuntime.graph(context)
+    /** Of the account that is removed. An erase drops the graph, but what was asked before still runs on this one. */
+    private lateinit var access: AccountAccess
 
     private val pairing = PairingData(
         subscriberId = "sub", serverUrl = "https://127.0.0.1:1", registrationUrl = "https://127.0.0.1:1/register",
@@ -77,16 +79,25 @@ class RemovedAccountScreensTest {
         }.build()
         AppRestart.invalidateGraphs() // the pull starts over too
         graph.repository.savePairing(pairing)
+        access = graph.access
     }
+
+    /** Waits for whoever holds the private lock [name], and for all who came before. */
+    private suspend fun Any.idle(name: String) =
+        (javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this) as Mutex).withLock { }
 
     @After
     fun clean(): Unit = runBlocking {
+        removed = false
         instrumentation.runOnMainSync { live().forEach { it.finish() } }
         SecurityWipe.stepObserverForTest = null
         EraseScreen.reset()
-        // In the app the process ends with the erase. Here the rest of it would delete the next test's data.
-        val gate = SecurityWipe::class.java.getDeclaredField("wipeGate").apply { isAccessible = true }.get(SecurityWipe) as Mutex
-        withTimeoutOrNull(30_000) { gate.withLock { } }
+        // In the app the process ends with the erase. Here checks that waited behind it go on, and could start another
+        // that deletes the next test's data. So all of them end first, and then an erase that a screen went on with.
+        withTimeout(90_000) {
+            if (::access.isInitialized) access.idle("rechecks")
+            SecurityWipe.idle("wipeGate")
+        }
         graph.repository.clearPairing(routesDealtWith = true)
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
         notifications.cancelAll()
@@ -173,6 +184,7 @@ class RemovedAccountScreensTest {
             }
             Thread.sleep(6_000) // longer than it stands without a file
             assertFalse("nobody has confirmed it", ended.get())
+            removed = false // A check that waits behind this one would erase again.
             instrumentation.runOnMainSync { live().filterIsInstance<EraseActivity>().first().findViewById<Button>(R.id.btnEraseOk).performClick() }
             waitUntil("the app ends") { ended.get() }
             erasing.join(30_000)
