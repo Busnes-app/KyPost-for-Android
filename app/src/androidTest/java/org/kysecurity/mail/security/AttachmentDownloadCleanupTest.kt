@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.kysecurity.mail.ProcessState
 import java.io.IOException
 
 /**
@@ -37,7 +38,7 @@ class AttachmentDownloadCleanupTest {
 
     @Test
     fun aFailedWriteLeavesNothingInDownloads() {
-        val saved = saveAttachmentToDownloads(context, name, "text/plain", "secret".toByteArray()) { _, _ ->
+        val saved = saveAttachmentToDownloads(context, name, "text/plain", "secret".toByteArray(), ProcessState.generation()) { _, _ ->
             throw IOException("No space left on device")
         }
 
@@ -49,7 +50,7 @@ class AttachmentDownloadCleanupTest {
      *  outside the sandbox, and a wipe that finds it already deleted has lost nothing. */
     @Test
     fun aFailedWriteStaysInTheLedgerForTheWipeToSweep() {
-        saveAttachmentToDownloads(context, name, "text/plain", "secret".toByteArray()) { _, _ ->
+        saveAttachmentToDownloads(context, name, "text/plain", "secret".toByteArray(), ProcessState.generation()) { _, _ ->
             throw IOException("No space left on device")
         }
 
@@ -60,7 +61,7 @@ class AttachmentDownloadCleanupTest {
     fun aSuccessfulSavePublishesTheWholePayload() {
         val bytes = "the whole attachment".toByteArray()
 
-        assertTrue(saveAttachmentToDownloads(context, name, "text/plain", bytes))
+        assertTrue(saveAttachmentToDownloads(context, name, "text/plain", bytes, ProcessState.generation()))
 
         val saved = rows()
         assertEquals(1, saved.size)
@@ -68,6 +69,46 @@ class AttachmentDownloadCleanupTest {
         assertEquals("a published row must not still be pending", 0, pending)
         val uri = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
         assertArrayEquals(bytes, context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+    }
+
+    /** The wipe swept while the file was being written. */
+    @Test
+    fun aSaveThatIsStillWritingWhenTheSessionEndsLeavesNothing() {
+        val saved = saveAttachmentToDownloads(context, name, "text/plain", "secret".toByteArray(), ProcessState.generation()) { stream, bytes ->
+            stream.write(bytes)
+            ProcessState.advanceGeneration()
+            assertEquals(emptyList<String>(), DownloadedAttachmentLedger.deleteAll(context))
+        }
+
+        assertFalse(saved)
+        assertEquals(0, rows().size)
+        assertEquals(0, DownloadedAttachmentLedger.recordedCount(context))
+    }
+
+    /** The session ended, and the sweep comes only after the save. */
+    @Test
+    fun aSaveIsNotPublishedOnceItsSessionHasEnded() {
+        val saved = saveAttachmentToDownloads(context, name, "text/plain", "secret".toByteArray(), ProcessState.generation()) { stream, bytes ->
+            stream.write(bytes)
+            ProcessState.advanceGeneration()
+        }
+
+        assertFalse(saved)
+        assertEquals(0, rows().size)
+    }
+
+    /** The download ended after the wipe had swept: nothing would ever find the file again. */
+    @Test
+    fun aSaveThatBeginsAfterItsSessionLeavesNothing() {
+        val session = ProcessState.generation()
+        ProcessState.advanceGeneration()
+        var written = false
+
+        assertFalse(saveAttachmentToDownloads(context, name, "text/plain", "secret".toByteArray(), session) { _, _ -> written = true })
+
+        assertFalse("not even written", written)
+        assertEquals(0, rows().size)
+        assertEquals(0, DownloadedAttachmentLedger.recordedCount(context))
     }
 
     /** Id and IS_PENDING for every row this test could have created. The owning app sees its own

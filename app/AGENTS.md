@@ -83,7 +83,9 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   through `ComposeSend` (process-scoped). Its session reset, run by `ProcessState.resetAll` at the
   start of a wipe or account purge, cancels every running send and its OkHttp `Call` (handed over
   through `MailSource.sendMail`'s `onCall`), waits up to 2 s for it to stop and zeroes its
-  attachments; a send queued before the reset never runs. The composer captures
+  attachments; a send queued before the reset never runs. Saving an attachment is tied to the
+  session its screen opened in: `saveAttachmentToDownloads` records and publishes a file in turn with
+  `DownloadedAttachmentLedger.deleteAll`, so a wipe sweeps it or it is never published. The composer captures
   `ProcessState.generation()` before the editor's asynchronous export; `ComposeSend.start` refuses
   a submission whose generation has ended, or that arrives while a reset is still tearing down,
   without calling the transport, and zeroes its attachments. A Compose that restores the

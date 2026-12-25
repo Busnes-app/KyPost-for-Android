@@ -103,7 +103,7 @@ class RevokedAccountTest {
             android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf("_id"),
             "${android.provider.MediaStore.Downloads.DISPLAY_NAME} = ?", arrayOf(name), null,
         )!!.use { it.count }
-        assertTrue(org.kysecurity.mail.security.saveAttachmentToDownloads(context, name, "text/plain", "x".toByteArray()))
+        assertTrue(org.kysecurity.mail.security.saveAttachmentToDownloads(context, name, "text/plain", "x".toByteArray(), org.kysecurity.mail.ProcessState.generation()))
         assertEquals(1, saved())
         contacts.allUids() // opens the database, as a running app has
         val database = context.getDatabasePath(org.kysecurity.mail.data.DATABASE_NAME)
