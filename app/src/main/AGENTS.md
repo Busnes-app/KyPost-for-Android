@@ -1038,7 +1038,9 @@ Owns production Android app code and resources.
     says so by the device that was last registered, never by the time of the last sync, which a pull
     writes too. `PushSyncCoordinator.registerIfOwed` settles it after the sign-in, at the start and on
     every return to the app, also when the key for the next certificate is missing. Until then every
-    pull goes out. Self-hosted pairings owe nothing: they register while pairing.
+    pull goes out. Self-hosted pairings owe nothing: they register while pairing. A new Firebase address is
+    owed from before the server is asked, and both push services work in `KyPostApp.appScope`: Android ends
+    the service itself as soon as its callback returns.
   - An answer that finds the app locked waits in `PendingSignIn` (memory only, gone with the sign-in, after
     18 minutes by `elapsedRealtime` and at `ProcessState.resetAll`); `UnlockActivity` goes on to it alone and
     opens nothing else. It leaves a one-time note in memory (`handOver`): the callback screen is exported, and

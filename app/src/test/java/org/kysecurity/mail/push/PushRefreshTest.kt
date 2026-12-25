@@ -108,6 +108,21 @@ class PushRefreshTest {
         assertTrue(store.owed())
     }
 
+    /** Firebase says a new address once; the process can end before the server has it. */
+    @Test
+    fun aRotatedAddressIsOwedBeforeTheServerIsAsked() = runBlocking {
+        val store = signedInInTheBrowser()
+        store.markRegistered("dev-1")
+        val during = mutableListOf<Boolean>()
+        val calls = BodyRecordingCallFactory { req ->
+            during += runBlocking { store.owed() }
+            response(req, """{"ok":true,"deviceId":"dev-1","transport":"fcm"}""", 200)
+        }
+        coordinator(store, calls).syncProvidedToken("fcm-token-3")
+        assertEquals(listOf(true), during)
+        assertFalse("still owed after it arrived", store.owed())
+    }
+
     @Test
     fun aMissingCertificateKeyIsAskedForToo() = runBlocking {
         val store = signedInInTheBrowser()

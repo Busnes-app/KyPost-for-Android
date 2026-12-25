@@ -1,11 +1,7 @@
 package org.kysecurity.mail.push
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import org.kysecurity.mail.KyPostApp
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.UnifiedPush
@@ -14,7 +10,6 @@ import org.unifiedpush.android.connector.data.PushMessage
 
 /** UnifiedPush events. PushService is the current API; MessagingReceiver is deprecated. */
 class KyPostUnifiedPushService : PushService() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun onCreate() {
@@ -120,16 +115,11 @@ class KyPostUnifiedPushService : PushService() {
 
         // After the decryption check on purpose: a key mismatch means nothing will ever be readable
         // on this channel, and the heartbeat polling for it is the recovery.
-        PushReceiver.receive(applicationContext, UNIFIED_PUSH_TRANSPORT, serviceScope) {
+        PushReceiver.receive(applicationContext, UNIFIED_PUSH_TRANSPORT, (applicationContext as KyPostApp).appScope) {
             val text = String(message.content, Charsets.UTF_8)
             runCatching { json.decodeFromString<Map<String, String>>(text) }
                 .onFailure { android.util.Log.w(TAG, "Dropping UnifiedPush message: not a valid JSON string map") }
                 .getOrDefault(emptyMap())
         }
-    }
-
-    override fun onDestroy() {
-        serviceScope.cancel()
-        super.onDestroy()
     }
 }

@@ -110,6 +110,8 @@
 
 ### Fixed
 
+- A new notification address from Firebase is no longer lost when the app isn't open: the app finishes telling the
+  server, and tries again at the next start or return if it could not.
 - Before sending an encrypted message or saving an encrypted draft, the app checks that the PGP key
   on this device is your account's current one, and again after you unlock the key. If it cannot
   check, or the key is a different one, nothing is sent or saved and it says why. No migration.

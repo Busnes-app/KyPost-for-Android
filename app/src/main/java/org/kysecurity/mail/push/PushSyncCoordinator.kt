@@ -395,7 +395,11 @@ class PushSyncCoordinator(
         transport: PushTransport? = null,
         p256dh: String? = null,
         auth: String? = null,
-    ): NativeRegistrationResult = syncAndPersist(token = token, transport = transport, p256dh = p256dh, auth = auth)
+    ): NativeRegistrationResult = registrationGate.withLock {
+        // Owed from here on: the process may end, or the app be locked, before the server has it.
+        repository.markRegistered(null)
+        syncLocked(token, transport, p256dh, auth)
+    }
 
     /** Resyncs on the active transport; to force FCM call [syncCurrentPairingToken] directly. */
     suspend fun resyncActiveTransport(): NativeRegistrationResult {
