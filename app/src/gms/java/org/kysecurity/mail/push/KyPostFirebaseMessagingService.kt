@@ -2,17 +2,15 @@ package org.kysecurity.mail.push
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.kysecurity.mail.KyPostApp
 import org.kysecurity.mail.security.SecurityWipe
 
 private const val TAG = "KyPostFcm"
 
 class KyPostFirebaseMessagingService : FirebaseMessagingService() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** The app's, because Firebase ends this service as soon as a callback returns, and a new token comes once. */
+    private val scope get() = (applicationContext as KyPostApp).appScope
 
     override fun onCreate() {
         super.onCreate()
@@ -27,7 +25,7 @@ class KyPostFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
         val graph = PushRuntime.graph(applicationContext)
-        serviceScope.launch {
+        scope.launch {
             graph.syncCoordinator.syncProvidedToken(token)
         }
     }
@@ -39,12 +37,7 @@ class KyPostFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
-        PushReceiver.receive(applicationContext, CHANNEL_TRANSPORT, serviceScope) { message.data }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        serviceScope.cancel()
+        PushReceiver.receive(applicationContext, CHANNEL_TRANSPORT, scope) { message.data }
     }
 }
 
