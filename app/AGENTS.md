@@ -62,9 +62,10 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   wipe resumes at the next launch (`enforceTripwire` checks it first), and ends in Android's reset of
   the app: in production it never returns. The order and its reasons are in `app/src/main/AGENTS.md`.
   Only when that reset did not happen does `runWipe` erase by hand; it returns `WipeResult`, and a
-  wipe is never reported as complete without checking it. A resume at startup runs before any screen,
-  so no WebView is loaded yet: its `webViewState` step must delete `app_webview` directly and not call
-  the WebView statics, which load Chromium and recreate the directory under the delete. With nothing
+  wipe is never reported as complete without checking it. Its `webViewState` step
+  must delete `app_webview` directly and not call the WebView statics, which load Chromium and recreate
+  the directory under the delete. A check at the
+  start that throws sets `lockStoreUnreadable`, so no screen opens. With nothing
   paired, or when the server removed the phone itself, the wipe sends no deregister.
 - The reader shows an encryption badge on every encrypted message ("PGP: encrypted", or "PGP:
   could not decrypt"), the same labels as iOS and the web reader, beside the signature notice.

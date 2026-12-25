@@ -755,11 +755,6 @@
     <string name="security_change_pin_button">Change PIN</string>
     <string name="security_pin_incorrect">Incorrect PIN</string>
 
-    <!-- Shown when a PIN check anywhere in the app reaches the wrong-attempt threshold and the
-         destructive reset runs. Every PIN entry point can trigger it, not just the unlock screen,
-         so the user must be told what happened rather than seeing "Incorrect PIN". -->
-    <string name="security_wiped_notice">Too many wrong PIN attempts. Local data on this device has been erased.</string>
-    <string name="security_wipe_incomplete_notice">Too many wrong PIN attempts. Erasing local data did not finish; it will be retried when the app next starts.</string>
     <string name="security_wipe_incomplete_final_notice">Erasing local data did not finish and will not be retried automatically. Some data may still be on this device.</string>
     <string name="security_wipe_threshold_button">Erase after: %1$s</string>
     <string name="security_wipe_threshold_never">Never erase</string>
@@ -944,6 +939,11 @@
     <string name="erase_account_removed">This account was removed from this phone. Its mail, contacts, keys, drafts and saved attachments are being deleted, with the settings and the app lock. A message whose sending you delayed is still sent. The app closes when it is done.</string>
     <string name="erase_wrong_pins">Too many wrong PINs. All data of this app is being deleted from this phone, with the settings and the app lock. The app closes when it is done. Set it up again to use it.</string>
     <string name="erase_other">All data of this app is being deleted from this phone. The app closes when it is done. Set it up again to use it.</string>
+    <string name="erase_incomplete">Deleting did not finish. It goes on when the app is next opened. Until then some data may still be on this phone.</string>
+    <plurals name="erase_files_left">
+        <item quantity="one">%1$d attachment you saved hasn\'t been removed. If it is still in the Downloads folder, delete it yourself.</item>
+        <item quantity="other">%1$d attachments you saved haven\'t been removed. If they are still in the Downloads folder, delete them yourself.</item>
+    </plurals>
     <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
     <string name="book_conflict">Choose which version to keep</string>
     <string name="book_deleted_groups">Keeping the phone version will leave out groups deleted in webmail.</string>

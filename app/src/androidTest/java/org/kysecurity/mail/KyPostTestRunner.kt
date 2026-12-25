@@ -11,7 +11,8 @@ class KyPostTestRunner : AndroidJUnitRunner() {
     override fun onCreate(arguments: Bundle) {
         if (arguments.getString(OUTSIDE) == null) {
             PhoneReset.clear = { false }
-            PhoneReset.endProcess = {}
+            // The next process would have mail work again.
+            PhoneReset.endProcess = { MailBackgroundExecutor.resume() }
         }
         super.onCreate(arguments)
     }

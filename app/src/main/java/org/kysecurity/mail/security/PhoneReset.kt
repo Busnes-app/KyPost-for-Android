@@ -20,9 +20,11 @@ internal object PhoneReset {
     /** After a wipe by hand: what this process still holds is of the erased account. */
     @Volatile
     var endProcess: suspend (Context) -> Unit = { context ->
-        withContext(Dispatchers.Main) {
-            context.getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() }
-        }
+        runCatching {
+            withContext(Dispatchers.Main) {
+                context.getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() }
+            }
+        }.onFailure { android.util.Log.e("PhoneReset", "Could not close the screens", it) }
         // After the tasks are closed, or Android would open the screen again.
         delay(CLOSE_MS)
         android.os.Process.killProcess(android.os.Process.myPid())

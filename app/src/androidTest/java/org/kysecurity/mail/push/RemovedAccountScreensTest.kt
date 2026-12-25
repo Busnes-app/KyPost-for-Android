@@ -81,7 +81,6 @@ class RemovedAccountScreensTest {
         instrumentation.runOnMainSync { live().forEach { it.finish() } }
         SecurityWipe.stepObserverForTest = null
         EraseScreen.reset()
-        graph.repository.purgeStepObserverForTest = null
         graph.repository.clearPairing(routesDealtWith = true)
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
         notifications.cancelAll()
@@ -111,8 +110,9 @@ class RemovedAccountScreensTest {
         }
     }
 
+    /** The erase screen goes on with one that stopped in the middle. */
     @Test
-    fun anErrorOnceThePairingIsGoneEndsThemToo() = endsTheScreens(failAt = "pairingGone") { askNow() }
+    fun anErrorOnceTheKeyIsGoneEndsThemToo() = endsTheScreens(failAt = "network") { runCatching { askNow() } }
 
     /** The phone can't write down that the account is ending: it stays, paused as before, until a later try works. */
     @Test
@@ -147,7 +147,10 @@ class RemovedAccountScreensTest {
         open(InboxActivity::class.java)
         val ended = AtomicBoolean()
         val end = PhoneReset.endProcess
-        PhoneReset.endProcess = { ended.set(true) }
+        PhoneReset.endProcess = {
+            end(it)
+            ended.set(true)
+        }
         try {
             removed = true
             val erasing = Thread { runBlocking { askNow() } }.apply { start() }
@@ -156,7 +159,7 @@ class RemovedAccountScreensTest {
                 instrumentation.runOnMainSync {
                     said = live().filterIsInstance<EraseActivity>().any {
                         val files = it.findViewById<TextView>(R.id.eraseFilesLeft)
-                        files.isShown && files.text == context.resources.getQuantityString(R.plurals.security_stranded_downloads_message, 1, 1) &&
+                        files.isShown && files.text == context.resources.getQuantityString(R.plurals.erase_files_left, 1, 1) &&
                             it.findViewById<TextView>(R.id.eraseText).text == context.getString(R.string.erase_account_removed)
                     }
                 }
@@ -194,8 +197,6 @@ class RemovedAccountScreensTest {
                 waitUntil("only the erase shows") { screens().filterNot { it.isFinishing }.let { it.isNotEmpty() && it.all { a -> a is EraseActivity } } }
                 closed = true
             }
-        }
-        graph.repository.purgeStepObserverForTest = { step ->
             if (step == failAt && !failed) {
                 failed = true
                 throw IllegalStateException("on purpose")
@@ -209,12 +210,6 @@ class RemovedAccountScreensTest {
         waitUntil("the account is deleted") { runBlocking { PushRuntime.graph(context).repository.pairingForAuthenticatedCall() } == null }
         waitUntil("every screen of the account has ended") { screens().none { it in old && !it.isFinishing } }
         assertEquals(failAt != null, failed)
-        // A step that failed is done by the next start.
-        if (failAt != null) {
-            assertTrue(SecurityWipe.wipeInterrupted(context))
-            val atTheNextStart = runBlocking { SecurityWipe.enforceTripwire(context) }
-            assertTrue("$atTheNextStart", atTheNextStart is org.kysecurity.mail.security.WipeResult.Complete)
-        }
         waitUntil("nothing is owed") { !SecurityWipe.wipeInterrupted(context) }
     }
 

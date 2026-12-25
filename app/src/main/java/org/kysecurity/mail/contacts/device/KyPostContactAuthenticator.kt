@@ -25,7 +25,7 @@ class KyPostContactAuthenticator(private val context: Context) : AbstractAccount
         requiredFeatures: Array<out String>?,
         options: Bundle?,
     ): Bundle? {
-        if (DeviceContactAccountManager(context).accountExists()) return accountResult(DeviceContactAccount.ACCOUNT_NAME)
+        if (DeviceContactAccountManager(context).finishRemoval()) return accountResult(DeviceContactAccount.ACCOUNT_NAME)
         val token = response?.let {
             PendingAccountSetup.hold(
                 onAdded = { name -> it.onResult(accountResult(name)) },

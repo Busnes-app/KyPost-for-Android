@@ -52,20 +52,22 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
                 runCatching { PushRuntime.graph(this@KyPostApp).repository.finishLeaving() }
                     .onFailure { android.util.Log.e("KyPostApp", "Could not finish an unpair", it) }
             }
+            // Again: an unpair that couldn't be finished owes a wipe, and no store may be opened then.
+            val open = verdict == null && !SecurityWipe.wipeOwed(this@KyPostApp)
             // Here, or the first screen builds it on the main thread: its key takes a Keystore round trip. Not
             // before the unpair above, which deletes the file as long as nobody has it open.
-            if (verdict == null) {
+            if (open) {
                 runCatching { org.kysecurity.mail.data.DataRuntime.graph(this@KyPostApp) }
                     .onFailure { android.util.Log.e("KyPostApp", "Could not prepare the database", it) }
             }
             // Android rebuilds screens from what they saved before the process ended, a draft included.
-            if (verdict != null ||
+            if (!open ||
                 runCatching { PushRuntime.graph(this@KyPostApp).repository.keepsNoAccount() }.getOrDefault(false)
             ) {
                 org.kysecurity.mail.security.RemovedAccountCover.closeRestored()
             }
             SecurityWipe.startupVerdict.complete(verdict)
-            if (verdict != null) return@launch
+            if (!open) return@launch
 
             // Also the first look at the start: [onStart] came before the verdict then.
             launch { SecurityRuntime.graph(this@KyPostApp).appLockManager.locked.collect {

@@ -125,6 +125,21 @@ class UnifiedPushEndpointTest {
         }
     }
 
+    /** What Firebase or a distributor hands over while the app is being erased would create the stores again. */
+    @Test
+    fun aNewAddressDuringAWipeSavesNothing() = runBlocking {
+        val store = FakePushStore(pairing = pairing.copy(deviceId = "dev-1", deviceSecret = "s-0"))
+        val state = store.state.first()
+        val coordinator = coordinator(store, wipeOwed = { true })
+
+        coordinator.syncProvidedToken("new-token")
+        coordinator.syncCurrentPairingToken()
+
+        assertEquals(state, store.state.first())
+        assertTrue("${store.events}", store.events.isEmpty())
+        assertTrue("the server was asked", calls.bodies.isEmpty())
+    }
+
     /** The replacement branch purges the old account after registering; the endpoint it just
      *  registered must survive that purge, or the next resync falls back to FCM. */
     @Test

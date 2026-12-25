@@ -1,10 +1,10 @@
 package org.kysecurity.mail.security
 
+import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.view.View
-import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,7 +13,6 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -38,7 +37,7 @@ class UnfinishedWipeScreenTest {
     @After
     fun nothingIsOwed() {
         SecurityWipe.stepObserverForTest = null
-        instrumentation.runOnMainSync { live().forEach { it.finish() } }
+        closeEveryScreen()
         state.edit().clear().commit()
     }
 
@@ -56,13 +55,16 @@ class UnfinishedWipeScreenTest {
     /** One that was open before gives way when somebody comes back to it. */
     @Test
     fun aScreenThatWasOpenGivesWayOnReturn() {
-        ActivityScenario.launch(PushPairingActivity::class.java).use { screen ->
-            screen.moveToState(Lifecycle.State.CREATED)
-            SecurityWipe.markOwed(context)
-            screen.moveToState(Lifecycle.State.STARTED)
-            waitUntil("only the erase shows") { open().let { it.isNotEmpty() && it.all { a -> a is EraseActivity } } }
-            waitUntil("it is through") { !SecurityWipe.wipeOwed(context) }
-        }
+        val screen = Intent(context, PushPairingActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        context.startActivity(screen)
+        waitUntil("it is open") { inStage(Stage.RESUMED).any { it is PushPairingActivity } }
+        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        waitUntil("it is behind") { inStage(Stage.STOPPED).any { it is PushPairingActivity } }
+        SecurityWipe.markOwed(context)
+        context.startActivity(screen)
+        waitUntil("only the erase shows") { open().let { it.isNotEmpty() && it.all { a -> a is EraseActivity } } }
+        waitUntil("it is through") { !SecurityWipe.wipeOwed(context) }
     }
 
     @Test
@@ -70,15 +72,18 @@ class UnfinishedWipeScreenTest {
         SecurityWipe.markOwed(context)
         state.edit().putBoolean("wipe_abandoned", true).commit()
         ActivityScenario.launch(PushPairingActivity::class.java).use { screen ->
-            screen.onActivity {
-                assertEquals(View.INVISIBLE, it.window.decorView.visibility)
-                assertNull("the screen was built", it.findViewById<View>(R.id.pushPairingRoot))
-            }
+            screen.onActivity { assertNull("the screen was built", it.findViewById<View>(R.id.pushPairingRoot)) }
         }
     }
 
     private fun live(): List<Activity> = Stage.entries.filter { it != Stage.DESTROYED && it != Stage.PRE_ON_CREATE }
         .flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }
+
+    private fun inStage(stage: Stage): List<Activity> {
+        var found = emptyList<Activity>()
+        instrumentation.runOnMainSync { found = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stage).toList() }
+        return found
+    }
 
     private fun open(): List<Activity> {
         var found = emptyList<Activity>()

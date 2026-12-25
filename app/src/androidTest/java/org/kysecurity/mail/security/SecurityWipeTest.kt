@@ -29,6 +29,7 @@ class SecurityWipeTest {
     @org.junit.Before
     @org.junit.After
     fun resetWipeState() {
+        closeEveryScreen()
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE)
             .edit().clear().commit()
     }
@@ -87,12 +88,7 @@ class SecurityWipeTest {
         )
     }
 
-    /**
-     * The step has to run AFTER the network phase, and this is the case that proves it: the
-     * deregister ends in clearPairing(), which WRITES to an encrypted store and so recreates both
-     * the file and the alias. A master-key deletion placed next to `credentialPeppers` is silently
-     * undone on every wipe that reaches the relay — which is every wipe on a connected device.
-     */
+    /** The key goes after every step that opens an encrypted store: opening one creates the file and the key again. */
     @Test
     fun wipeAndResetApp_leavesNoEncryptedPrefsFileBehindEither() = runBlocking {
         PushRuntime.graph(context).securePairingStore.savePairing(pairing, gateEnabled = false)
@@ -107,14 +103,11 @@ class SecurityWipeTest {
 
         // Asserted as a SUBSET, not as "the directory is empty". Emptiness is not the contract and
         // asserting it deleted the downloaded-attachment ledger, which is the only record of
-        // plaintext that escaped the sandbox — see PREFS_NAMES_RETAINED_FINAL. What must hold is
-        // that destruction still owed, or the posture the wipe deliberately re-asserts, may stay,
-        // and nothing else. The hostile-location file is one boolean plus its MAC, no secret, and
-        // the wipe rewrites it on purpose so protection survives its own destruction.
+        // plaintext that escaped the sandbox — see PREFS_NAMES_RETAINED. What must hold is
+        // that destruction still owed may stay, and nothing else.
         val mayOutliveAWipe = setOf(
             "org.kysecurity.mail.wipe_state",
             "org.kysecurity.mail.downloaded_attachments",
-            HostileLocationSettings.PREFS_NAME,
             CryptoPolicySettings.PREFS_NAME,
         )
         assertTrue(

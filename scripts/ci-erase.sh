@@ -26,7 +26,7 @@ failed=0
 for step in outside key network reset screen refused; do
   echo "== the erase, stopped at: $step"
   adb shell pm clear "$pkg" > /dev/null
-  adb logcat -c || true
+  since=$(adb shell date "'+%m-%d %H:%M:%S.000'" | tr -d '\r')
   problem=
   text=$(run "$step" erase)
   case $text in *'Process crashed'*) ;; *) problem="the process did not end: $text" ;; esac
@@ -53,7 +53,7 @@ for step in outside key network reset screen refused; do
   if [ -n "$problem" ]; then
     failed=1
     echo "FAILED: $problem"
-    adb logcat -d | grep -E 'SecurityWipe|AndroidRuntime|TestRunner|clearApplicationUserData|clear data' | tail -40
+    adb logcat -d -T "$since" | grep -E 'SecurityWipe|AndroidRuntime|TestRunner|clearApplicationUserData|clear data' | tail -40
   else
     echo "ok"
   fi

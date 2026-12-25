@@ -12,7 +12,7 @@ import java.security.MessageDigest
 private const val ENCRYPTED_PREFS_FILE_NAME = "app_lock_secure"
 
 /** Unencrypted companion file to [ENCRYPTED_PREFS_FILE_NAME]; see [AppLockStore.tripwire]. */
-private const val TRIPWIRE_PREFS_FILE_NAME = "app_lock_tripwire"
+internal const val TRIPWIRE_PREFS_FILE_NAME = "app_lock_tripwire"
 private const val KEY_TRIPWIRE_LOCK_WAS_ENABLED = "lock_was_enabled"
 
 /** HMAC over [KEY_TRIPWIRE_LOCK_WAS_ENABLED] under [KeystoreTripwireKey]; see [AppLockStore.tripwire]. */
@@ -259,21 +259,17 @@ class AppLockStore(context: Context) : AppLockState {
 
     override fun reset() {
         // Tripwire FIRST: clearing the store first leaves a window that reads as a broken tripwire.
-        synchronized(TRIPWIRE_LOCK) {
-            cachedTripwire = null
-            tripwire.edit().clear().commit()
-            // Left behind, the durable half would arm a wipe on the next launch.
-            KeystoreTripwireKey.destroy()
-        }
+        destroyTripwire()
         prefs.edit().clear().commit()
     }
 
-    /** [reset] plus the step names it could not clear, so [SecurityWipe] can report an incomplete
-     *  wipe rather than a clean one when a Keystore alias outlives it. */
-    fun resetReportingLeftovers(): List<String> {
-        reset()
-        val leftBehind = runCatching { KeystoreTripwireKey.exists() }.getOrDefault(true)
-        return if (leftBehind) listOf("deleteTripwireKey") else emptyList()
+    /** False when its key is still there. Opens nothing: a wipe has deleted the encrypted half by then. */
+    fun destroyTripwire(): Boolean = synchronized(TRIPWIRE_LOCK) {
+        cachedTripwire = null
+        tripwire.edit().clear().commit()
+        // Left behind, the durable half would arm a wipe on the next launch.
+        KeystoreTripwireKey.destroy()
+        !runCatching { KeystoreTripwireKey.exists() }.getOrDefault(true)
     }
 
     /** A reset here does NOT mean no lock was set; the tripwire above still says one was. */

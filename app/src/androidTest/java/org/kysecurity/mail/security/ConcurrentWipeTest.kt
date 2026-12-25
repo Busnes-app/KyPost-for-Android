@@ -40,11 +40,12 @@ class ConcurrentWipeTest {
      * emulator's state instead of the mutex's behaviour.
      */
     private val raceSensitiveSteps =
-        setOf("sharedPrefs", "datastores", "unifiedPushPrefs", "androidxMasterKey", "database")
+        setOf("sharedPrefs", "datastores", "androidxMasterKey", "database")
 
     @Before
     @After
     fun resetWipeState() {
+        closeEveryScreen()
         context.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     }
 

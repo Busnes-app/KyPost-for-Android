@@ -185,7 +185,10 @@ class PushSyncCoordinator(
         // that order: a pin with no pairing is inert, but a pairing with no pin reads as
         // NeverPaired, and every credentialed call then goes out through the unpinned TOFU
         // window until some later resync happens to repair it.
-        result.tlsPin?.let { repository.saveTlsPin(capturePinBaseline(it, pairing.serverUrl)) }
+        val pin = result.tlsPin?.let { capturePinBaseline(it, pairing.serverUrl) }
+        // Again: the lines above ask the network.
+        erasedMeanwhile()?.let { return it }
+        pin?.let { repository.saveTlsPin(it) }
         persistSuccess(pairing, result, asked, credentialState)?.let { return it }
         // After the replacement purge above, which clears the endpoint along with the pairing.
         recordUnifiedPush(credential.transport, credential.token, credential.p256dh, credential.auth)
@@ -372,6 +375,7 @@ class PushSyncCoordinator(
     }
 
     private suspend fun notRegistered(error: String?) {
+        if (wipeOwed()) return // It would create the stores again.
         repository.markRegistered(null)
         repository.updateSyncState(lastSyncAtEpochMs = null, syncError = error)
     }
@@ -403,6 +407,7 @@ class PushSyncCoordinator(
         p256dh: String? = null,
         auth: String? = null,
     ): NativeRegistrationResult = registrationGate.withLock {
+        erasedMeanwhile()?.let { return@withLock it }
         // Owed from here on: the process may end, or the app be locked, before the server has it.
         repository.markRegistered(null)
         syncLocked(token, transport, p256dh, auth)
@@ -464,6 +469,7 @@ class PushSyncCoordinator(
         p256dh: String?,
         auth: String?,
     ): NativeRegistrationResult {
+        erasedMeanwhile()?.let { return it }
         // Read INSIDE the gate, not by the caller before it: a registration that completed while
         // this one queued replaced the deviceSecret, and re-registering with the stale one is the
         // request the server rejects.
@@ -581,7 +587,7 @@ class PushSyncCoordinator(
         val floor = if (key == stored?.relayIdentityKey) stored?.statementIssuedAt ?: 0 else 0
         val baseline = next.copy(statementIssuedAt = floor)
         val ready = if (key != null && floor <= 0) capturePinBaseline(baseline, serverUrl) else baseline
-        if (ready != stored) repository.saveTlsPin(ready)
+        if (ready != stored && !wipeOwed()) repository.saveTlsPin(ready)
     }
 
     private suspend fun persistDelivery(pairing: PairingData, result: NativeRegistrationResult.Success) {

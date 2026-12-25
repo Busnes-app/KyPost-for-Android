@@ -28,7 +28,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.pgp.EnrollmentVault
+import org.kysecurity.mail.security.PhoneReset
 import org.kysecurity.mail.security.SecurityWipe
+import org.kysecurity.mail.security.closeEveryScreen
 import org.kysecurity.mail.security.WipeResult
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -56,6 +58,7 @@ class OldAccountPushTest {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) InstrumentationRegistry.getInstrumentation().uiAutomation
             .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         SecurityWipe.startupVerdict.await()
+        closeEveryScreen()
         PushRuntime.invalidate()
         clean()
         ChannelTeardown.forTest = { firebaseReachable }
@@ -180,7 +183,7 @@ class OldAccountPushTest {
 
     @Test
     fun aWipeThatReachedNobodyIsKeptFromTheNextAccount(): Unit = runBlocking {
-        val result = SecurityWipe.wipeAndResetApp(context, webViewMayBeLoaded = false)
+        val result = SecurityWipe.wipeAndResetApp(context, screensMayBeOpen = false)
         assertTrue("$result", result is WipeResult.Complete)
         assertKeptFromTheNextAccount()
     }
@@ -412,7 +415,7 @@ class OldAccountPushTest {
         context.getSharedPreferences(signature, Context.MODE_PRIVATE).edit().putString("x", "y").commit()
         PushRuntime.invalidate()
         assertTrue("the graph opens, so this proves nothing", runCatching { PushRuntime.graph(broken) }.isFailure)
-        SecurityWipe.wipeAndResetApp(broken, webViewMayBeLoaded = false)
+        SecurityWipe.wipeAndResetApp(broken, screensMayBeOpen = false)
         assertFalse(File(context.dataDir, "shared_prefs/$signature.xml").exists())
         assertTrue("forgets that an account was here", SecurityWipe.accountLeft(context))
     }
@@ -434,7 +437,7 @@ class OldAccountPushTest {
                     assertTrue(repo.cutReplacedTransport())
                     assertEquals(emptyList<String>(), repo.clearPairing(routesDealtWith = true))
                 }
-                "wiped" -> assertTrue(SecurityWipe.wipeAndResetApp(context, webViewMayBeLoaded = false) is WipeResult.Complete)
+                "wiped" -> assertTrue(SecurityWipe.wipeAndResetApp(context, screensMayBeOpen = false) is WipeResult.Complete)
                 else -> {
                     SecurePairingStore(context).markLeaving(keepContacts = true)
                     repo.finishLeaving()
@@ -480,7 +483,7 @@ class OldAccountPushTest {
             "another account" to { leaveOld(firebase = true, serverTold = true); repo.savePairing(pairing("new")) },
             "another account after a wipe" to {
                 firebaseReachable = true
-                assertTrue(SecurityWipe.wipeAndResetApp(context, webViewMayBeLoaded = false) is WipeResult.Complete)
+                assertTrue(SecurityWipe.wipeAndResetApp(context, screensMayBeOpen = false) is WipeResult.Complete)
                 repo.savePairing(pairing("new"))
             },
             "another account, and the route owed" to { leaveOld(firebase = false, serverTold = true); repo.savePairing(pairing("new")) },
@@ -668,7 +671,7 @@ class OldAccountPushTest {
     @Test
     fun anAccountPairedRightAfterAWipeStays(): Unit = runBlocking {
         firebaseReachable = true
-        val result = SecurityWipe.wipeAndResetApp(context, webViewMayBeLoaded = false)
+        val result = SecurityWipe.wipeAndResetApp(context, screensMayBeOpen = false)
         assertTrue("$result", result is WipeResult.Complete)
 
         repo.savePairing(pairing("new"))
@@ -681,14 +684,19 @@ class OldAccountPushTest {
         firebaseReachable = true
         val stuck = File(context.filesDir, EnrollmentVault.RECORD_FILE).apply { deleteRecursively(); mkdirs() }
         File(stuck, "held").writeText("x")
+        val end = PhoneReset.endProcess
         try {
+            // Its end, not its start: the rest would run into the next test.
             val wiped = kotlinx.coroutines.CompletableDeferred<Unit>()
-            SecurityWipe.stepObserverForTest = { wiped.complete(Unit) }
+            PhoneReset.endProcess = {
+                end(it)
+                wiped.complete(Unit)
+            }
             PushHomeViewModel(context as android.app.Application).unpairDevice()
             withTimeout(60_000) { wiped.await() }
             assertNull(repo.pairingForAuthenticatedCall())
         } finally {
-            SecurityWipe.stepObserverForTest = null
+            PhoneReset.endProcess = end
             stuck.deleteRecursively()
         }
     }
