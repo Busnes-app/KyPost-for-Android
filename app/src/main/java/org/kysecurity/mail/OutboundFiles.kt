@@ -35,7 +35,7 @@ private val MIXED = setOf("style", "srcset", "imagesrcset", "srcdoc")
 /** How many files are inside the text itself: `data:` addresses, as a pasted picture is one. Same rule as the
  *  web app's `filesInText` and the server's own check. */
 fun filesInText(html: String): Int {
-    if (!html.contains("data", ignoreCase = true) && '&' !in html) return 0
+    if ('<' !in html) return 0
     return Jsoup.parse(html).allElements.count { element ->
         (element.normalName() == "style" && isFile("style", element.data())) ||
             element.attributes().any { isFile(it.key.lowercase(), it.value.orEmpty()) }
