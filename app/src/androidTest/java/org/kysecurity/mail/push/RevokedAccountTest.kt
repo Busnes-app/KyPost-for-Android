@@ -58,7 +58,8 @@ class RevokedAccountTest {
 
     @After
     fun clear() = runBlocking {
-        SecurityWipe.setAccountRemoved(context, false)
+        // No screen opens while a wipe is owed, in later classes either.
+        context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE).edit().clear().commit()
         RemovedAccountCover.lift() // A stop the test only plays leaves the process running.
         graph.securePairingStore.clearPairing()
         PushRuntime.invalidate()

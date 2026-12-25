@@ -9,6 +9,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +43,7 @@ class ConcurrentWipeTest {
         setOf("sharedPrefs", "datastores", "unifiedPushPrefs", "androidxMasterKey", "database")
 
     @Before
+    @After
     fun resetWipeState() {
         context.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     }

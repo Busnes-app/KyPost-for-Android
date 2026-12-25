@@ -88,6 +88,8 @@ class WipeResurrectionTest {
      *  wipe restores and retains the file. */
     @After
     fun disableProtection() {
+        // No screen opens while a wipe is owed, in later classes either.
+        context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE).edit().clear().commit()
         HostileLocationSettings(context).setEnabled(false)
     }
 

@@ -27,6 +27,7 @@ class SecurityWipeTest {
 
     /** The resume counter is deliberately sticky in production, so reset it between tests. */
     @org.junit.Before
+    @org.junit.After
     fun resetWipeState() {
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", android.content.Context.MODE_PRIVATE)
             .edit().clear().commit()
