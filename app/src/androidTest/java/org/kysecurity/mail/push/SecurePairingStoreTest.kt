@@ -85,6 +85,19 @@ class SecurePairingStoreTest {
         assertNull(SecurePairingStore(context).currentTlsPin())
     }
 
+    /** The browser sign-in stores the leaf it saw and no key. */
+    @Test
+    fun aPinWithoutAKeyLeavesTheLearnedOneOnDisk() = runBlocking {
+        val store = SecurePairingStore(context)
+        store.saveTlsPin(TlsPin("server.example.com", setOf("sha256/AAAA"), "key", 50))
+
+        store.saveTlsPin(TlsPin("server.example.com", setOf("sha256/BBBB")))
+
+        val expected = TlsPin("server.example.com", setOf("sha256/BBBB"), "key", 50)
+        assertEquals(expected, store.currentTlsPin())
+        assertEquals(expected, SecurePairingStore(context).currentTlsPin())
+    }
+
     /** Installs written before chain pinning hold one leaf pin under the old single-String key.
      *  Dropping it on upgrade would read as "pin lost" and refuse every call; carrying it forward
      *  keeps the device connected until the next successful call captures the full chain. */

@@ -464,6 +464,11 @@ jobs:
             echo "com.google.android.gms packages: $(grep -c com.google.android.gms /tmp/pkgs.txt)"
             if [ "${{ matrix.flavor }}" = KyFdroid ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "The KyFdroid leg has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
 
+            # The boot is reported complete while the first start still goes on. Wait for its end, so that
+            # the PIN below meets a device with nothing else to do: 10 PIN entries were once used up
+            # while the user was still being unlocked (run 51530639433).
+            sh scripts/emulator-ready.sh settle
+
             # EnrollmentVault.ensureKey() returns false on a device with no secure lock
             # screen, BY DESIGN — the envelope's protection IS the lock screen. On a bare
             # emulator that makes EnrollmentVaultTest, EnrollmentStateTest and the enrollment
@@ -552,6 +557,10 @@ jobs:
             echo "===== window and input focus after the suite ====="
             . scripts/ci-adb.sh; adb shell dumpsys window displays 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp|mFocusedWindow" || true
             . scripts/ci-adb.sh; adb shell dumpsys input 2>/dev/null | grep -A1 -E "^ *Focus(edApplications|edWindows|Requests):" || true
+
+            # The erase of a removed phone, for real: it ends the process, so it is watched from outside.
+            bash scripts/ci-erase.sh ${{ matrix.flavor }} || echo failed > /tmp/testfail.txt
+            bash scripts/ci-repeat.sh alive
 
             # A coarse regression tripwire, not a benchmark leaderboard. API 34 Play is the one
             # stable representative: running this on all four legs would buy noise, not coverage.

@@ -2,7 +2,9 @@ package org.kysecurity.mail.push
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -89,6 +91,53 @@ class UnifiedPushEndpointTest {
         coordinator.resyncActiveTransport()
         assertEquals(2, calls.bodies.size)
         assertRegisteredUnifiedPush()
+    }
+
+    /** A wipe for wrong PINs can begin while the server answers. */
+    @Test
+    fun aPairingWhoseAnswerComesDuringAWipeIsNotSaved() = runBlocking {
+        for (existing in listOf(null, pairing.copy(subscriberId = "sub-old", deviceSecret = "old"), pairing.copy(deviceId = "dev-1", deviceSecret = "s-0"))) {
+            val store = FakePushStore(pairing = existing)
+            val before = calls.bodies.size
+            val coordinator = coordinator(store, wipeOwed = { calls.bodies.size > before })
+
+            val result = coordinator.attemptPairing(pairing)
+
+            assertEquals("$existing", PushSyncCoordinator.PHONE_WAS_RESET, (result as NativeRegistrationResult.Error).message)
+            assertEquals(existing, store.currentPairing())
+            assertTrue("${store.events}", store.events.none { it.startsWith("persist") || it.startsWith("savePin") })
+        }
+    }
+
+    /** The same for a phone that is paired already and only renews its registration. */
+    @Test
+    fun aRenewalWhoseAnswerComesDuringAWipeSavesNothing() = runBlocking {
+        for (wiped in listOf(false, true)) {
+            val store = FakePushStore(pairing = pairing.copy(deviceId = "dev-1", deviceSecret = "s-0"))
+            val before = calls.bodies.size
+            val state = store.state.first()
+            val coordinator = coordinator(store, wipeOwed = { wiped && calls.bodies.size > before })
+
+            coordinator.registerPairedAccount()
+
+            assertTrue("the server was not asked", calls.bodies.size > before)
+            assertEquals(wiped, state == store.state.first())
+        }
+    }
+
+    /** What Firebase or a distributor hands over while the app is being erased would create the stores again. */
+    @Test
+    fun aNewAddressDuringAWipeSavesNothing() = runBlocking {
+        val store = FakePushStore(pairing = pairing.copy(deviceId = "dev-1", deviceSecret = "s-0"))
+        val state = store.state.first()
+        val coordinator = coordinator(store, wipeOwed = { true })
+
+        coordinator.syncProvidedToken("new-token")
+        coordinator.syncCurrentPairingToken()
+
+        assertEquals(state, store.state.first())
+        assertTrue("${store.events}", store.events.isEmpty())
+        assertTrue("the server was asked", calls.bodies.isEmpty())
     }
 
     /** The replacement branch purges the old account after registering; the endpoint it just

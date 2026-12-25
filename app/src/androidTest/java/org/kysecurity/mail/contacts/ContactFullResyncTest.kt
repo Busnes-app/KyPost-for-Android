@@ -68,6 +68,7 @@ class ContactFullResyncTest {
         val store = object : ContactsOwnerStore {
             override fun contactsOwner() = owner
             override fun setContactsOwner(owner: ReconnectExpectation?) = error("Owner must not change")
+            override fun storedAccount() = owner
         }
         val repo = ContactSyncRepository(db, ContactSyncClient(callFactory = server), cursorStore, store, { origin }) { pair }
         val initial = """{"rows":[{"uid":"one","fn":"Web","rev":1,"future":{"flag":true},"groupIDs":["g"],"emails":[{"value":"a@example.invalid","extra":42}]}],"groups":[{"id":"g","name":"Group","rev":1}]}"""
@@ -119,6 +120,7 @@ class ContactFullResyncTest {
         val owner = object : ContactsOwnerStore {
             override fun contactsOwner() = ReconnectExpectation("previous", TEST_PAIRING.serverUrl)
             override fun setContactsOwner(owner: ReconnectExpectation?) = error("Unexpected adoption")
+            override fun storedAccount() = account
         }
         val repo = ContactSyncRepository(db, ContactSyncClient(callFactory = server), cursorStore, owner) { hosted }
         val groups = GroupSyncRepository(db, GroupsSyncClient(callFactory = server)) { hosted }

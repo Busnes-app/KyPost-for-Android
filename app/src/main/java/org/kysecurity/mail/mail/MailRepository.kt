@@ -632,6 +632,7 @@ private fun MailOutcome<*>.failureOrNull(): MailOutcome<Nothing>? = when (this) 
     is MailOutcome.PickupFallbackNeeded -> this
     is MailOutcome.ActionRejected -> this
     is MailOutcome.ReplyThreadingRefused -> this
+    is MailOutcome.SendUnanswered -> this
     is MailOutcome.RateLimited -> this
     is MailOutcome.EncryptionSetupRequired -> this
 }

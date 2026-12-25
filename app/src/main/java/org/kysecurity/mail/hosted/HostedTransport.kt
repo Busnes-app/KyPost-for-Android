@@ -9,6 +9,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.kysecurity.mail.BodyLimit
+import org.kysecurity.mail.LinkPin
 import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.TlsPin
@@ -23,7 +24,11 @@ internal class HostedTransport(private val calls: Call.Factory, val origin: Stri
 
     suspend fun post(path: String, body: JsonObject, setup: String? = null): JsonObject {
         val request = Request.Builder().url(origin + path)
-        if (setup != null) request.header("Authorization", "Bearer $setup")
+        if (setup != null) {
+            request.header("Authorization", "Bearer $setup")
+            // Over the certificate the calls before it saw, also while none is stored.
+            observed?.let { request.tag(LinkPin::class.java, LinkPin(it.host, it.spkiSha256.first())) }
+        }
         return send(request.post(body.toString().toRequestBody(jsonType)).build(), 128 * 1024)
     }
 

@@ -16,11 +16,13 @@ object DeviceContactPurge {
             .build()
         val appContext = context.applicationContext
         return try {
-            appContext.contentResolver.delete(
-                uri,
-                "${ContactsContract.RawContacts.ACCOUNT_TYPE} = ?",
-                arrayOf(DeviceContactAccount.ACCOUNT_TYPE),
-            )
+            PhoneBook.clear {
+                appContext.contentResolver.delete(
+                    uri,
+                    "${ContactsContract.RawContacts.ACCOUNT_TYPE} = ?",
+                    arrayOf(DeviceContactAccount.ACCOUNT_TYPE),
+                )
+            }
         } catch (e: SecurityException) {
             // A missing WRITE_CONTACTS does not mean no rows exist; the account tells them apart.
             val accountExists = DeviceContactAccountManager(appContext).accountExists()

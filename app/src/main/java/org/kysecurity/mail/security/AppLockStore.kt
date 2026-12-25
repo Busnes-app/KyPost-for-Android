@@ -12,7 +12,7 @@ import java.security.MessageDigest
 private const val ENCRYPTED_PREFS_FILE_NAME = "app_lock_secure"
 
 /** Unencrypted companion file to [ENCRYPTED_PREFS_FILE_NAME]; see [AppLockStore.tripwire]. */
-private const val TRIPWIRE_PREFS_FILE_NAME = "app_lock_tripwire"
+internal const val TRIPWIRE_PREFS_FILE_NAME = "app_lock_tripwire"
 private const val KEY_TRIPWIRE_LOCK_WAS_ENABLED = "lock_was_enabled"
 
 /** HMAC over [KEY_TRIPWIRE_LOCK_WAS_ENABLED] under [KeystoreTripwireKey]; see [AppLockStore.tripwire]. */
@@ -102,7 +102,11 @@ class AppLockStore(context: Context) : AppLockState {
         appContext.getSharedPreferences(TRIPWIRE_PREFS_FILE_NAME, Context.MODE_PRIVATE)
 
     /** Fails towards CONFIGURED on tampering, and towards UNREADABLE when the Keystore is mute. */
-    fun tripwireState(): TripwireState {
+    fun tripwireState(): TripwireState = synchronized(TRIPWIRE_LOCK) {
+        cachedTripwire ?: readTripwire().also { if (it != TripwireState.UNREADABLE) cachedTripwire = it }
+    }
+
+    private fun readTripwire(): TripwireState {
         val claimed = tripwire.getBoolean(KEY_TRIPWIRE_LOCK_WAS_ENABLED, false)
         val storedMac = tripwire.getString(KEY_TRIPWIRE_MAC, null)
 
@@ -137,9 +141,10 @@ class AppLockStore(context: Context) : AppLockState {
     /** One byte, so the MAC covers the value and not just the fact that a marker exists. */
     private fun tripwirePayload(enabled: Boolean): ByteArray = byteArrayOf(if (enabled) 1 else 0)
 
-    private fun writeTripwire(enabled: Boolean): Boolean {
+    private fun writeTripwire(enabled: Boolean): Boolean = synchronized(TRIPWIRE_LOCK) {
+        cachedTripwire = null
         val mac = KeystoreTripwireKey.mix(tripwirePayload(enabled))
-        return tripwire.commitOrUndo(
+        tripwire.commitOrUndo(
             listOf(KEY_TRIPWIRE_LOCK_WAS_ENABLED, KEY_TRIPWIRE_MAC),
             tripwire.edit()
                 .putBoolean(KEY_TRIPWIRE_LOCK_WAS_ENABLED, enabled)
@@ -155,6 +160,8 @@ class AppLockStore(context: Context) : AppLockState {
      *  far more often than it is tampering, and this return value destroys the mailbox. Callers
      *  block instead — see [LockedActivity.passesStartupTripwire]. */
     fun tripwireBroken(): Boolean? {
+        // From the disk: this decides about a wipe, at the start and once.
+        synchronized(TRIPWIRE_LOCK) { cachedTripwire = null }
         if (!wasLockEnabled()) return false
         val store = try {
             prefs
@@ -170,19 +177,22 @@ class AppLockStore(context: Context) : AppLockState {
     fun encryptedStoreReadable(): Boolean = runCatching { prefs }.isSuccess
 
     override fun isLockEnabled(): Boolean = prefs.getBoolean(KEY_LOCK_ENABLED, false)
-    override fun enableLock(): Boolean {
+
+    /** Under the tripwire's lock: a reader in between would keep "a lock was set" from a key that goes again. */
+    override fun enableLock(): Boolean = synchronized(TRIPWIRE_LOCK) {
+        cachedTripwire = null
         val wasEnabled = isLockEnabled()
         // Tripwire key FIRST: writing the marker before the key it is authenticated with exists
         // would leave an unverifiable marker, which tripwireState() reads as tampering.
         val hadKey = KeystoreTripwireKey.exists()
         KeystoreTripwireKey.ensureExists()
         if (saveFlag(KEY_LOCK_ENABLED, true)) {
-            if (writeTripwire(true)) return true
+            if (writeTripwire(true)) return@synchronized true
             saveFlag(KEY_LOCK_ENABLED, wasEnabled)
         }
         // Left behind without its marker, the key reads as tampering.
         if (!hadKey) KeystoreTripwireKey.destroy()
-        return false
+        false
     }
 
     private fun saveFlag(key: String, value: Boolean): Boolean =
@@ -268,18 +278,17 @@ class AppLockStore(context: Context) : AppLockState {
 
     override fun reset() {
         // Tripwire FIRST: clearing the store first leaves a window that reads as a broken tripwire.
-        tripwire.edit().clear().commit()
-        // Left behind, the durable half would arm a wipe on the next launch.
-        KeystoreTripwireKey.destroy()
+        destroyTripwire()
         prefs.edit().clear().commitInTurn()
     }
 
-    /** [reset] plus the step names it could not clear, so [SecurityWipe] can report an incomplete
-     *  wipe rather than a clean one when a Keystore alias outlives it. */
-    fun resetReportingLeftovers(): List<String> {
-        reset()
-        val leftBehind = runCatching { KeystoreTripwireKey.exists() }.getOrDefault(true)
-        return if (leftBehind) listOf("deleteTripwireKey") else emptyList()
+    /** False when its key is still there. Opens nothing: a wipe has deleted the encrypted half by then. */
+    fun destroyTripwire(): Boolean = synchronized(TRIPWIRE_LOCK) {
+        cachedTripwire = null
+        tripwire.edit().clear().commitInTurn()
+        // Left behind, the durable half would arm a wipe on the next launch.
+        KeystoreTripwireKey.destroy()
+        !runCatching { KeystoreTripwireKey.exists() }.getOrDefault(true)
     }
 
     /** A reset here does NOT mean no lock was set; the tripwire above still says one was. */
@@ -291,5 +300,12 @@ class AppLockStore(context: Context) : AppLockState {
     private companion object {
         /** Shared across instances: [SecurityWipe] builds its own store; a field lock is none. */
         val counterLock = Any()
+
+        /** Guards [cachedTripwire] and every write of the marker or its key. */
+        val TRIPWIRE_LOCK = Any()
+
+        /** Every screen asks as it opens, on the main thread, and an answer takes the Keystore twice.
+         *  Process-wide: one shared file. UNREADABLE is transient and never cached. */
+        var cachedTripwire: TripwireState? = null
     }
 }

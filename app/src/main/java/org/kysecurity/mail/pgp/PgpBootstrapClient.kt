@@ -1,5 +1,6 @@
 package org.kysecurity.mail.pgp
 
+import org.kysecurity.mail.OutboundFiles
 import org.kysecurity.mail.executeSync
 import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.push.pairingEndpoint
@@ -20,6 +21,8 @@ sealed class PgpBootstrapResult {
         val accountAddress: String = "",
         /** Every address this account sends as, primary first: what Reply All leaves out. */
         val addresses: List<String> = emptyList(),
+        /** The rule for files in outgoing mail; null where the server has none. */
+        val outboundFiles: OutboundFiles? = null,
     ) : PgpBootstrapResult()
 
     data class Failed(val message: String) : PgpBootstrapResult()
@@ -36,6 +39,7 @@ private data class PgpBootstrapDto(
     /** The real sending address first, then every verified alias. Absent on relays before
      *  KyPost-Server#453; an empty array is that relay's real answer, not a reason to fall back. */
     val accountAddresses: List<String>? = null,
+    val outboundFiles: OutboundFiles? = null,
 )
 
 class PgpBootstrapClient(
@@ -66,6 +70,7 @@ class PgpBootstrapClient(
             publicKey = parsed.publicKey,
             accountAddress = parsed.suggestedUserIDs.firstOrNull().orEmpty(),
             addresses = parsed.accountAddresses ?: parsed.suggestedUserIDs,
+            outboundFiles = parsed.outboundFiles,
         )
     }
 }

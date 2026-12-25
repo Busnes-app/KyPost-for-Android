@@ -14,6 +14,10 @@ object DownloadedAttachmentLedger {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /** Runs [step] while no [deleteAll] or [record] does. */
+    @Synchronized
+    fun <T> inTurn(step: () -> T): T = step()
+
     /** Call BEFORE writing the file: this row is the only thing that makes an out-of-sandbox copy
      *  reachable by a wipe, so it must be durable before the copy exists, not after.
      *  Synchronized with [deleteAll]: two saves on the reader's two threads each read the set and

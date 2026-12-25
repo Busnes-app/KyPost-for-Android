@@ -59,6 +59,30 @@ class UnpairEnrollmentTeardownTest {
         assertFalse("sealed envelope survived the unpair", EnrollmentVault(context).hasBlob())
     }
 
+    /** Queued for the account that is left: it must not run with the next one's pairing. */
+    @Test
+    fun anUnpairCancelsAQueuedKeyReport(): Unit = runBlocking {
+        val repo = PushRuntime.graph(context).repository
+        repo.savePairing(pairing)
+        val work = androidx.work.WorkManager.getInstance(context)
+        val name = org.kysecurity.mail.pgp.EnrollmentStateWorker.UNIQUE_NAME
+        fun queue() = work.enqueueUniqueWork(
+            name,
+            androidx.work.ExistingWorkPolicy.REPLACE,
+            androidx.work.OneTimeWorkRequestBuilder<org.kysecurity.mail.pgp.EnrollmentStateWorker>()
+                .setInitialDelay(1, java.util.concurrent.TimeUnit.HOURS).build(),
+        ).result.get()
+        // As the purge itself can queue one, right before the pairing goes.
+        repo.purgeStepObserverForTest = { if (it == "pairing") queue() }
+        try {
+            repo.unpairDevice(PushRuntime.graph(context).deregisterClient, pairing = null)
+        } finally {
+            repo.purgeStepObserverForTest = null
+        }
+        val reports = work.getWorkInfosForUniqueWork(name).get()
+        assertTrue("$reports", reports.isNotEmpty() && reports.all { it.state == androidx.work.WorkInfo.State.CANCELLED })
+    }
+
     /** The outgoing pairing is readable until the purge is over; an enrollment begun behind it writes nothing. */
     @Test
     fun anEnrollmentBegunBehindThePurgeLeavesNothing(): Unit = runBlocking {

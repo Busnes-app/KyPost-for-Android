@@ -133,6 +133,7 @@ class DeviceContactSyncEnabler(
             Toast.makeText(activity, R.string.contacts_device_sync_blocked_hostile_location, Toast.LENGTH_LONG).show()
             return
         }
+        val session = org.kysecurity.mail.ProcessState.generation()
         activity.lifecycleScope.launch {
             try {
                 // Under the lock a revoke removes the account in, so one still running finishes
@@ -140,17 +141,21 @@ class DeviceContactSyncEnabler(
                 // against an account that does not exist, and left teardown with no account to
                 // purge rows under.
                 val refused: (() -> Unit)? = graph.settings.withPurgeLock {
+                    val agreed = graph.settings.consentedDestination()
+                    val notPaired = {
+                        Toast.makeText(activity.applicationContext, R.string.contacts_device_sync_not_paired, Toast.LENGTH_LONG).show()
+                    }
                     when {
-                        !graph.accountManager.ensureAccount() -> {
+                        // Before the account is created: without a pairing nothing would ever remove it.
+                        agreed == null || agreed != ContactsRuntime.graph(activity).repository.destination() -> notPaired
+                        !graph.accountManager.ensureAccount(session) -> {
                             { Toast.makeText(activity, R.string.contacts_device_sync_account_failed, Toast.LENGTH_LONG).show() }
                         }
                         // Rechecked after the suspensions above: the request may have been displaced since.
                         displaced() -> activity::finish
                         // The pairing may have changed while the disclosure was open: the user agreed to
                         // send contacts to the server it named, not to whichever is paired now.
-                        graph.settings.consentedDestination() != ContactsRuntime.graph(activity).repository.destination() -> {
-                            { Toast.makeText(activity.applicationContext, R.string.contacts_device_sync_not_paired, Toast.LENGTH_LONG).show() }
-                        }
+                        agreed != ContactsRuntime.graph(activity).repository.destination() -> notPaired
                         else -> {
                             graph.settings.setEnabled(true)
                             null

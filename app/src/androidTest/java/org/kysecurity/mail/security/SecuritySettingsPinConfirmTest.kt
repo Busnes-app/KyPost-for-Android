@@ -61,7 +61,7 @@ class SecuritySettingsPinConfirmTest {
         appLockStore.enableLock()
         appLockStore.setWipeAfterAttempts(30)
         graph.appLockSettings.setGraceMillis(30_000L)
-        assertEquals(UnlockAttemptResult.Success, graph.appLockManager.attemptPin(TEST_PIN.toCharArray()))
+        assertEquals(UnlockAttemptResult.Success, graph.appLockManager.unlockForTest(TEST_PIN))
         graph.appLockManager.cancelScheduledLock()
     }
 

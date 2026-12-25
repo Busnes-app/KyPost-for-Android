@@ -100,7 +100,7 @@ class Run4MfaCredentialGateTest {
 
         val result = m.attemptPin("48291374".toCharArray())
         assertTrue(result is UnlockAttemptResult.Success)
-        assertNotNull("attemptPin unlocks first, so the key is readable", m.cachedCredentialKeys())
+        assertNotNull("attemptPin derives it, so the key is readable", m.cachedCredentialKeys())
     }
 
     @Test
@@ -112,6 +112,7 @@ class Run4MfaCredentialGateTest {
             BiometricProof.issue(
                 CredentialCipher.deriveKeys("48291374".toCharArray(), state.credentialSalt()!!, GatePepper),
             ),
+            m.beginUnlock(),
         )
 
         assertNotNull("the sealed keys are the gate's key", m.cachedCredentialKeys())

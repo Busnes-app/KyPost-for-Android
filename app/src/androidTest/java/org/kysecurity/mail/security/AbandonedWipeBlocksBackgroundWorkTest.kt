@@ -6,6 +6,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,24 +52,22 @@ class AbandonedWipeBlocksBackgroundWorkTest {
     }
 
     @Test
-    fun theGuardIsOffUntilAWipeIsActuallyAbandoned() {
+    fun theGuardIsOffUntilAWipeIsOwed() {
         assertFalse(
             "a clean install must not be treated as blocked",
-            SecurityWipe.blockedByAbandonedWipe(context),
+            SecurityWipe.wipeOwed(context),
         )
 
         // An interrupted-but-still-resumable wipe is NOT the terminal state. Conflating them would
-        // brick the app on the ordinary case the resume exists to handle.
+        // brick the app on the ordinary case the resume exists to handle. Background work waits for both.
         wipeStatePrefs().edit().putBoolean("wipe_in_progress", true).commit()
-        assertFalse(
-            "a resumable wipe must not trip the terminal block",
-            SecurityWipe.blockedByAbandonedWipe(context),
-        )
+        assertTrue("work must not run beside an unfinished wipe", SecurityWipe.wipeOwed(context))
+        assertEquals("a resumable wipe must not trip the terminal block", null, SecurityWipe.abandonedWipe(context))
 
         markAbandoned()
         assertTrue(
             "an abandoned wipe must trip the terminal block",
-            SecurityWipe.blockedByAbandonedWipe(context),
+            SecurityWipe.wipeOwed(context),
         )
     }
 
@@ -78,7 +80,7 @@ class AbandonedWipeBlocksBackgroundWorkTest {
             uniqueWorkIsLive("kypost_pull_periodic"),
         )
         markAbandoned()
-        assertTrue("precondition: the guard is armed", SecurityWipe.blockedByAbandonedWipe(context))
+        assertTrue("precondition: the guard is armed", SecurityWipe.wipeOwed(context))
 
         val result = TestListenableWorkerBuilder<org.kysecurity.mail.push.PullWorker>(context)
             .build()
@@ -95,7 +97,7 @@ class AbandonedWipeBlocksBackgroundWorkTest {
     @Test
     fun deviceContactSyncWorker_cancelsItselfInsteadOfWritingContacts(): Unit = runBlocking {
         markAbandoned()
-        assertTrue("precondition: the guard is armed", SecurityWipe.blockedByAbandonedWipe(context))
+        assertTrue("precondition: the guard is armed", SecurityWipe.wipeOwed(context))
 
         val result =
             TestListenableWorkerBuilder<org.kysecurity.mail.contacts.device.DeviceContactSyncWorker>(context)
@@ -114,7 +116,7 @@ class AbandonedWipeBlocksBackgroundWorkTest {
     @Test
     fun enrollmentStateWorker_reportsNothing(): Unit = runBlocking {
         markAbandoned()
-        assertTrue("precondition: the guard is armed", SecurityWipe.blockedByAbandonedWipe(context))
+        assertTrue("precondition: the guard is armed", SecurityWipe.wipeOwed(context))
 
         val result =
             TestListenableWorkerBuilder<org.kysecurity.mail.pgp.EnrollmentStateWorker>(context)
@@ -122,6 +124,32 @@ class AbandonedWipeBlocksBackgroundWorkTest {
                 .doWork()
 
         assertEquals(androidx.work.ListenableWorker.Result.success(), result)
+    }
+
+    /** At a cold start the erase may still be running. No worker may open the database, or make its key, beside it. */
+    @Test
+    fun workWaitsForTheStartAndThenLeavesAnUnfinishedEraseAlone(): Unit = runBlocking {
+        SecurityWipe.startupVerdict.await()
+        SecurityWipe.reopenStartupVerdictForTest()
+        try {
+            AppRestart.invalidateGraphs()
+            context.deleteDatabase(org.kysecurity.mail.data.DATABASE_NAME)
+            val workers = listOf(
+                TestListenableWorkerBuilder<org.kysecurity.mail.push.PullWorker>(context).build(),
+                TestListenableWorkerBuilder<org.kysecurity.mail.contacts.device.DeviceContactSyncWorker>(context).build(),
+                TestListenableWorkerBuilder<org.kysecurity.mail.pgp.EnrollmentStateWorker>(context).build(),
+            ).map { worker -> async(Dispatchers.IO) { worker.doWork() } }
+            delay(500)
+            assertTrue("did not wait", workers.none { it.isCompleted })
+
+            assertTrue(SecurityWipe.markOwed(context))
+            SecurityWipe.startupVerdict.complete(null)
+
+            assertEquals(List(3) { androidx.work.ListenableWorker.Result.success() }, workers.awaitAll())
+            assertFalse(context.getDatabasePath(org.kysecurity.mail.data.DATABASE_NAME).exists())
+        } finally {
+            SecurityWipe.startupVerdict.complete(null)
+        }
     }
 
     private fun uniqueWorkIsLive(name: String): Boolean =

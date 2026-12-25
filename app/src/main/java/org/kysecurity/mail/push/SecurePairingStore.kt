@@ -112,6 +112,15 @@ data class TlsPin(
     }
 }
 
+/** What to keep when [fresh] replaces [stored]. A pin for the same host that brings no key says nothing
+ *  about the key: losing it would leave the phone without a way to follow the next certificate. */
+internal fun pinToStore(stored: TlsPin?, fresh: TlsPin): TlsPin {
+    if (stored == null || stored.host != fresh.host) return fresh
+    val kept = fresh.copy(relayIdentityKey = fresh.relayIdentityKey ?: stored.relayIdentityKey)
+    if (kept.relayIdentityKey != stored.relayIdentityKey) return kept
+    return kept.copy(statementIssuedAt = maxOf(stored.statementIssuedAt, fresh.statementIssuedAt))
+}
+
 /** Why a request is or is not pinned: "never paired" must not be answered like "pin is gone". */
 sealed interface TlsPinState {
     /** No pairing has ever completed, so there is nothing to pin against yet. */
@@ -323,8 +332,9 @@ class SecurePairingStore(context: Context) {
             }
             if (!prefs.commitOrUndo(PAIRING_KEYS, editor)) throw PairingNotSavedException()
             markEverPaired()
+            // In here: a cancelled caller gets no result back from [withContext], and nothing after it runs.
+            _pairing.value = readPairing(credentialKeys = null)
         }
-        _pairing.value = readPairing(credentialKeys = null)
     }
 
     /** Writes the pairing's own secret under the STATED gate posture.
@@ -412,10 +422,7 @@ class SecurePairingStore(context: Context) {
 
     /** Persists the TOFU pin with its host. */
     suspend fun saveTlsPin(pin: TlsPin) = pinWrites.withLock {
-        val previous = cachedTlsPin
-        val floor = if (previous != null && previous.host == pin.host && previous.relayIdentityKey == pin.relayIdentityKey)
-            maxOf(previous.statementIssuedAt, pin.statementIssuedAt) else pin.statementIssuedAt
-        writeTlsPin(pin.copy(statementIssuedAt = floor))
+        writeTlsPin(pinToStore(cachedTlsPin, pin))
     }
 
     /** Writes [pin] only if [expected] is still the stored pin; false otherwise. A rollover fetched
