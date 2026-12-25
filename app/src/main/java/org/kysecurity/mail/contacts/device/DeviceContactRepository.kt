@@ -37,17 +37,24 @@ class DeviceContactRepository(
 ) {
     private val contentResolver = context.contentResolver
     private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-    private val groupLinker = DeviceGroupLinker(context, db)
+
+    /** The session of the pass that is running; an erase ends it. */
+    @Volatile
+    private var session = org.kysecurity.mail.ProcessState.generation()
+
+    private val groupLinker = DeviceGroupLinker(context, db) { session }
+
+    private fun <T> write(block: () -> T): T = PhoneBook.write(context, session, block)
     private val hostileLocationSettings = org.kysecurity.mail.security.HostileLocationSettings(context)
 
     /** Re-read rather than captured, so a long-running sync notices protection being switched on
      *  mid-flight. The coordinator and the worker both gate on entry; this is the in-loop check. */
-    private fun syncPermitted(): Boolean = !hostileLocationSettings.isEnabled()
+    private fun syncPermitted(): Boolean = !hostileLocationSettings.isEnabled() && PhoneBook.isOpen(context, session)
 
     // CancellationException is an Exception, so it is rethrown: a cancelled sync must not run on.
     private suspend fun stage(name: String, body: suspend () -> Unit): String? =
         try {
-            body()
+            if (PhoneBook.isOpen(context, session)) body()
             null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -57,10 +64,10 @@ class DeviceContactRepository(
         }
 
     // Shares syncRepository.syncMutex with ContactSyncRepository.sync(); both write the same table.
-    suspend fun syncAll(): List<String> = syncRepository.syncMutex.withLock {
-        if (syncRepository.requiresEncryptedBook()) return@withLock emptyList()
-        // The session this pass belongs to; an account purge ends it.
-        val session = org.kysecurity.mail.ProcessState.generation()
+    /** [asked] is the session this pass belongs to; an erase ends it, also while the pass waits for its turn. */
+    suspend fun syncAll(asked: Long = org.kysecurity.mail.ProcessState.generation()): List<String> = syncRepository.syncMutex.withLock {
+        if (!PhoneBook.isOpen(context, asked) || syncRepository.requiresEncryptedBook()) return@withLock emptyList()
+        session = asked
         listOfNotNull(
             stage("ensureAccountVisible") { ensureAccountContactsVisible() },
             stage("pruneForeignLinks") { pruneForeignLinks() },
@@ -78,7 +85,8 @@ class DeviceContactRepository(
             stage("removeDeletedContacts") { removeRowsOfDeletedContacts() },
             stage("importNewDeviceContacts") { importNewDeviceContacts() },
             stage("pushRoomChanges") { pushRoomChangesToDevice() },
-        )
+            // What the end of the account stopped is not to be tried again.
+        ).takeIf { PhoneBook.isOpen(context, asked) }.orEmpty()
     }
 
     /** Once per install, before the first merge: links created before `organizationRowOf` recorded
@@ -99,7 +107,7 @@ class DeviceContactRepository(
 
     /** Runs every sync, not just at enable time, so installs that predate the fix repair themselves. */
     private suspend fun ensureAccountContactsVisible() = withContext(Dispatchers.IO) {
-        DeviceContactAccount.makeContactsVisible(context)
+        write { DeviceContactAccount.makeContactsVisible(context) }
         Unit
     }
 
@@ -274,7 +282,7 @@ class DeviceContactRepository(
                 )
                 .build(),
         )
-        runCatching { contentResolver.applyBatch(ContactsContract.AUTHORITY, ops) }
+        runCatching { write { contentResolver.applyBatch(ContactsContract.AUTHORITY, ops) } }
             .onFailure {
                 android.util.Log.e("DeviceContactSync", "Could not restore raw contact $rawContactId", it)
             }
@@ -297,7 +305,7 @@ class DeviceContactRepository(
                 .build(),
         )
         runCatching {
-            contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+            write { contentResolver.applyBatch(ContactsContract.AUTHORITY, ops) }
         }
     }
 
@@ -602,7 +610,7 @@ class DeviceContactRepository(
         }
 
         val results = runCatching {
-            contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+            write { contentResolver.applyBatch(ContactsContract.AUTHORITY, ops) }
         }.getOrNull() ?: return@withContext
 
         if (results.isNotEmpty() && results[0] != null) {
@@ -848,7 +856,7 @@ class DeviceContactRepository(
         }
 
         val applied = runCatching {
-            contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+            write { contentResolver.applyBatch(ContactsContract.AUTHORITY, ops) }
         }.onFailure {
             android.util.Log.e("DeviceContactSync", "Could not update raw contact ${link.rawContactId}", it)
         }.isSuccess
@@ -982,7 +990,7 @@ class DeviceContactRepository(
         )
 
         // On failure the link stays, so removeRowsOfDeletedContacts retries next sync.
-        runCatching { contentResolver.applyBatch(ContactsContract.AUTHORITY, deleteOps) }
+        runCatching { PhoneBook.clear { contentResolver.applyBatch(ContactsContract.AUTHORITY, deleteOps) } }
             .onSuccess { db.deviceContactLinkDao().deleteByUid(uid) }
             .onFailure { android.util.Log.e("DeviceContactSync", "Could not delete raw contact ${link.rawContactId}", it) }
         Unit
@@ -1013,11 +1021,13 @@ class DeviceContactRepository(
             .appendQueryParameter(ContactsContract.RawContacts.ACCOUNT_TYPE, DeviceContactAccount.ACCOUNT_TYPE)
             .build()
         runCatching {
-            contentResolver.delete(
-                uri,
-                "${ContactsContract.RawContacts.ACCOUNT_TYPE} = ?",
-                arrayOf(DeviceContactAccount.ACCOUNT_TYPE),
-            )
+            PhoneBook.clear {
+                contentResolver.delete(
+                    uri,
+                    "${ContactsContract.RawContacts.ACCOUNT_TYPE} = ?",
+                    arrayOf(DeviceContactAccount.ACCOUNT_TYPE),
+                )
+            }
         }.onFailure { android.util.Log.e("DeviceContactSync", "Failed to delete synced raw contacts", it) }
 
         runCatching { db.deviceContactLinkDao().deleteAll() }
@@ -1074,7 +1084,7 @@ class DeviceContactRepository(
                 .build()
         }
         if (backfill.isNotEmpty()) {
-            runCatching { contentResolver.applyBatch(ContactsContract.AUTHORITY, ArrayList(backfill)) }
+            runCatching { write { contentResolver.applyBatch(ContactsContract.AUTHORITY, ArrayList(backfill)) } }
                 .onFailure { android.util.Log.e("DeviceContactSync", "Could not backfill SOURCE_ID", it) }
         }
         bySourceId

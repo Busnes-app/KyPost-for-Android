@@ -63,7 +63,9 @@ class DeviceContactAccountManager(private val context: Context) {
     suspend fun ensureAccount(): Boolean = withContext(Dispatchers.IO) {
         if (accountExists()) return@withContext true
         try {
-            accountManager.addAccountExplicitly(DeviceContactAccount.account(), null, null)
+            PhoneBook.write(context, org.kysecurity.mail.ProcessState.generation()) {
+                accountManager.addAccountExplicitly(DeviceContactAccount.account(), null, null)
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -80,7 +82,7 @@ class DeviceContactAccountManager(private val context: Context) {
     /** Removing the account is what makes CP2 hard-delete its raw contacts; false must reach callers. */
     fun removeAccountBlocking(): Boolean {
         return try {
-            accountManager.removeAccountExplicitly(DeviceContactAccount.account())
+            PhoneBook.clear { accountManager.removeAccountExplicitly(DeviceContactAccount.account()) }
         } catch (e: Exception) {
             Log.e(TAG, "Could not remove the contacts sync account", e)
             false

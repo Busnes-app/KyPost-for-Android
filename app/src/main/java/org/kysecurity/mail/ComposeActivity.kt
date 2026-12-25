@@ -341,6 +341,7 @@ class ComposeActivity : LockedActivity() {
 
         subjectField = findViewById(R.id.composeSubjectField)
         bodyEditor = findViewById(R.id.composeBodyEditor)
+        org.kysecurity.mail.security.LiveWebViews.add(bodyEditor)
         // blockNetworkLoads: without it, pressing Reply fetched every remote image the sender embedded.
         bodyEditor.settings.apply {
             blockNetworkLoads = true
@@ -1172,7 +1173,7 @@ class ComposeActivity : LockedActivity() {
 
     /** Mail without a subject is legal and sometimes meant; ask rather than refuse. */
     private fun confirmEmptySubject(sendAt: Instant?, sendAgain: Boolean) {
-        AlertDialog.Builder(this)
+        activeDialog = AlertDialog.Builder(this)
             .setTitle(R.string.compose_empty_subject_title)
             .setNegativeButton(R.string.compose_empty_subject_add) { _, _ -> subjectField.requestFocus() }
             .setPositiveButton(R.string.compose_empty_subject_send) { _, _ -> sendEmail(allowEmptySubject = true, sendAt = sendAt, sendAgain = sendAgain) }

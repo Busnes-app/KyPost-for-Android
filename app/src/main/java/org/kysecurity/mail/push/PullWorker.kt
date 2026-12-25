@@ -26,9 +26,9 @@ class PullWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        // Cancel, not skip: an abandoned wipe leaves credentials this worker turns into metadata.
-        if (SecurityWipe.blockedByAbandonedWipe(applicationContext)) {
-            android.util.Log.e("PullWorker", "Cancelling pull: a previous wipe was abandoned")
+        // Cancel, not skip: an unfinished wipe leaves credentials this worker turns into metadata.
+        if (!SecurityWipe.awaitOpen(applicationContext)) {
+            android.util.Log.e("PullWorker", "Cancelling pull: a wipe is not finished")
             PullScheduler.cancelPeriodic(applicationContext)
             return Result.success()
         }

@@ -315,8 +315,8 @@ class PushPairingActivity : LockedActivity() {
             getString(R.string.push_pairing_status_with_mode, baseStatus, modeLabel)
         }
         applyStatusText(this, statusText, if (state.pairing == null) StatusTone.NEUTRAL else StatusTone.SUCCESS)
-        // While something is left, the notification says that instead.
-        val removed = state.pairing == null && SecurityWipe.accountRemoved(this) && !SecurityWipe.wipeInterrupted(this)
+        // While something is left, no screen opens: see LockedActivity.
+        val removed = state.pairing == null && SecurityWipe.accountRemoved(this)
         accountRemovedText.visibility = if (removed) View.VISIBLE else View.GONE
         serverUrlText.text = getString(R.string.push_pairing_server, state.pairing?.serverUrl ?: none)
         // Krotri builds never show a server address before pairing; the footer is first-run only.

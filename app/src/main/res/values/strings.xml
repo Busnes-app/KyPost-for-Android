@@ -771,6 +771,9 @@
     <string name="security_stranded_downloads_title">Some saved files remain</string>
     <string name="security_stranded_downloads_toast">Some attachments you saved to Downloads could not be removed. Delete them from the Downloads folder yourself.</string>
     <string name="security_tripwire_unreadable_title">Secure storage is unavailable</string>
+    <string name="security_wipe_restart_title">Erasing is not finished</string>
+    <string name="security_wipe_restart_message">Some data could not be deleted while the app is running. Close the app and open it again: it finishes erasing before anything opens.</string>
+    <string name="security_wipe_restart_close">Close app</string>
     <string name="security_wipe_blocked_title">Manual recovery required</string>
     <string name="security_wipe_blocked_close">Close</string>
     <string name="security_wipe_blocked_open_settings">App info</string>
@@ -944,12 +947,12 @@
     <string name="hosted_signin_contacts_removed">Contacts removed. Sign in again.</string>
     <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
     <string name="account_removed_title">This phone was removed from your account</string>
-    <string name="account_removed_text_incomplete">Not everything of this account could be deleted from this phone yet. Restart the phone and open the app: it then tries again. Until that is done, no account can be added.</string>
-    <string name="account_removed_text">Mail, contacts, keys and settings of this app were deleted from this phone, and so were the attachments saved from it. To use it again, pair it or sign in again.</string>
-    <string name="account_removed_sign_in">The data of your account was removed from this phone, and the app lock has to be set up again.</string>
+    <string name="account_removed_text_incomplete">Not everything of this account could be deleted from this phone yet. Close the app and open it again: it then tries again. Until that is done, no account can be added. A message whose sending you delayed is still sent.</string>
+    <string name="account_removed_text">Mail, contacts, keys, drafts, settings and the app lock of this app were deleted from this phone, and so were the attachments saved from it. A message whose sending you delayed is still sent. To use the app again, pair it or sign in again.</string>
+    <string name="account_removed_sign_in">The data of your account was removed from this phone: mail, contacts, keys, unsaved drafts, saved attachments and settings. A message whose sending you delayed is still sent. The app lock has to be set up again.</string>
     <plurals name="account_removed_text_files_left">
-        <item quantity="one">Mail, contacts, keys and settings of this app were deleted from this phone. %1$d attachment saved from it could not be deleted: delete it in Downloads. To use the app again, pair it or sign in again.</item>
-        <item quantity="other">Mail, contacts, keys and settings of this app were deleted from this phone. %1$d attachments saved from it could not be deleted: delete them in Downloads. To use the app again, pair it or sign in again.</item>
+        <item quantity="one">Mail, contacts, keys, drafts, settings and the app lock of this app were deleted from this phone. %1$d attachment saved from it could not be deleted: delete it in Downloads. A message whose sending you delayed is still sent. To use the app again, pair it or sign in again.</item>
+        <item quantity="other">Mail, contacts, keys, drafts, settings and the app lock of this app were deleted from this phone. %1$d attachments saved from it could not be deleted: delete them in Downloads. A message whose sending you delayed is still sent. To use the app again, pair it or sign in again.</item>
     </plurals>
     <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
     <string name="book_conflict">Choose which version to keep</string>
@@ -964,11 +967,11 @@
     <string name="access_paused_outage">Connect to the internet to open your mail. The server has to confirm this phone after a restart, and at least once every 24 hours. Nothing was deleted, and your mail comes back by itself.</string>
     <string name="access_paused_org_inactive">Your organization isn\'t active right now, so mail and contacts are hidden on this phone. Nothing was deleted. They come back when your organization is active again.</string>
     <string name="access_paused_sign_in">Your sign-in has expired, so mail and contacts are hidden on this phone. Nothing was deleted. Sign in again to see them.</string>
-    <string name="access_paused_revoked">The server says this phone was removed from your account. Mail and contacts are hidden while this is checked. If a second check agrees, they are erased from this phone, with the attachments saved from the app and its settings.</string>
+    <string name="access_paused_revoked">The server says this phone was removed from your account. Mail and contacts are hidden while this is checked. If a second check agrees, they are erased from this phone, with unsaved drafts, the attachments saved from the app, its settings and the app lock.</string>
     <string name="access_paused_checking">Checking…</string>
     <string name="access_paused_unchanged">Access is still paused.</string>
     <string name="access_paused_retry">Try again</string>
     <string name="access_paused_sign_in_action">Sign in again</string>
     <string name="access_paused_pairing">Pairing options</string>
-    <string name="access_removed">This phone was removed from your account. Its mail and contacts were erased from this phone.</string>
+    <string name="access_removed">This phone was removed from your account. Its mail, contacts, drafts and saved attachments were erased from this phone, with the settings and the app lock.</string>
 </resources>

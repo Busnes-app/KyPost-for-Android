@@ -1,5 +1,7 @@
 package org.kysecurity.mail.security
 
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,20 +38,34 @@ class WipeWebViewProfileTest {
         assertFalse(profile.exists())
     }
 
-    /** Files the running WebView can't stop writing are swept at the next start; what was there before may not stay. */
+    /** What a running WebView writes once more goes too. */
     @Test
-    fun onlyFilesWrittenAfterTheClearMayStay() = runBlocking {
+    fun aFileWrittenAfterTheClearIsDeletedAsWell() = runBlocking {
+        val profile = plantedProfile()
+        val late = launch(kotlinx.coroutines.Dispatchers.IO) {
+            repeat(5) {
+                File(profile, "Default").mkdirs()
+                runCatching { File(profile, "Default/late").writeText("again") }
+                kotlinx.coroutines.delay(100)
+            }
+        }
+        while (!File(profile, "Default/late").exists()) kotlinx.coroutines.delay(5)
+        SecurityWipe.clearWebViewProfile(profile) {}
+        late.cancelAndJoin()
+    }
+
+    /** Whatever its age: a file that stays leaves the wipe unfinished. */
+    @Test
+    fun aFileThatStaysFailsTheStep() = runBlocking {
         val profile = plantedProfile()
         val locked = File(profile, "Default")
-        // A directory that can't be written keeps its files, as one a running WebView writes to again does.
         assertTrue(locked.setWritable(false))
         org.junit.Assume.assumeFalse("root deletes it anyway", File(locked, "probe").runCatching { createNewFile() }.getOrDefault(false))
         try {
-            assertThrows(java.io.IOException::class.java) { runBlocking { SecurityWipe.clearWebViewProfile(profile, null) } }
-            File(locked, "Cookies").setLastModified(System.currentTimeMillis() - 60_000)
-            assertThrows(java.io.IOException::class.java) { runBlocking { SecurityWipe.clearWebViewProfile(profile) {} } }
             File(locked, "Cookies").setLastModified(System.currentTimeMillis() + 60_000)
-            assertFalse(SecurityWipe.clearWebViewProfile(profile) {})
+            for (live in listOf<(suspend () -> Unit)?>(null, {})) {
+                assertThrows(java.io.IOException::class.java) { runBlocking { SecurityWipe.clearWebViewProfile(profile, live) } }
+            }
         } finally {
             locked.setWritable(true)
         }

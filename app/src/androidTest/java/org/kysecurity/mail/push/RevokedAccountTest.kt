@@ -171,8 +171,8 @@ class RevokedAccountTest {
         assertEquals(listOf("u"), contacts.allUids())
     }
 
-    private inline fun whileNothingCanBeSaved(body: () -> Unit) {
-        val file = java.io.File(context.dataDir, "shared_prefs/push_pairing_secure.xml")
+    private inline fun whileNothingCanBeSaved(name: String = "push_pairing_secure", body: () -> Unit) {
+        val file = java.io.File(context.dataDir, "shared_prefs/$name.xml")
         val backup = java.io.File(file.path + ".bak")
         // No commit can replace a directory with something in it.
         val held = file.readBytes()
@@ -428,8 +428,11 @@ class RevokedAccountTest {
     @Test
     fun anAccountThatCannotBeRemovedYetStaysPausedAndGoesLater() = runBlocking {
         ActivityScenario.launch(PausedActivity::class.java).use { screen ->
-            whileNothingCanBeSaved {
+            SecurityWipe.markAccountLeft(context) // The file exists.
+            whileNothingCanBeSaved("org.kysecurity.mail.wipe_state") {
                 graph.endRevokedAccount(pairing)
+                assertFalse("a wipe is owed for an account that stays", SecurityWipe.wipeOwed(context))
+                assertFalse(SecurityWipe.accountRemoved(context))
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
 
                 assertEquals("sub-1", graph.securePairingStore.pairing.value?.subscriberId)

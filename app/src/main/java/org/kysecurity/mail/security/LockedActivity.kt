@@ -204,12 +204,8 @@ abstract class LockedActivity : AppCompatActivity() {
             return false
         }
 
-        // Terminal, and checked before the one-shot below because this state is not one-shot.
-        if (verdict is WipeResult.Incomplete && !verdict.willRetry) {
-            redirectedToUnlock = true
-            blockOnAbandonedWipe(verdict.failedSteps)
-            return false
-        }
+        // Checked before the one-shot below because this state is not one-shot.
+        if (blocksOnUnfinishedWipe()) return false
 
         if (verdict != null && startupWipeHandled.compareAndSet(false, true)) {
             redirectedToUnlock = true
@@ -234,6 +230,15 @@ abstract class LockedActivity : AppCompatActivity() {
         }
 
         window.decorView.visibility = View.VISIBLE
+        return true
+    }
+
+    /** What is on disk now, not the verdict of the start: a wipe that ran later may have stopped or given up too. */
+    private fun blocksOnUnfinishedWipe(): Boolean {
+        val abandoned = SecurityWipe.abandonedWipe(this)
+        if (abandoned == null && !SecurityWipe.needsRestart(this)) return false
+        redirectedToUnlock = true
+        if (abandoned != null) blockOnAbandonedWipe(abandoned.failedSteps) else blockUntilRestart()
         return true
     }
 
@@ -300,6 +305,27 @@ abstract class LockedActivity : AppCompatActivity() {
         }
     }
 
+    /** The next start of the process finishes the wipe before any screen. */
+    private fun blockUntilRestart() {
+        android.util.Log.e("LockedActivity", "A wipe is not finished; blocking until the app is started again")
+        window.decorView.visibility = View.INVISIBLE
+        window.decorView.post {
+            if (isFinishing || isDestroyed) return@post
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setCancelable(false)
+                .setTitle(org.kysecurity.mail.R.string.security_wipe_restart_title)
+                .setMessage(org.kysecurity.mail.R.string.security_wipe_restart_message)
+                .setPositiveButton(org.kysecurity.mail.R.string.security_wipe_restart_close) { _, _ ->
+                    finishAffinity()
+                    // After the task is closed, or Android would open this screen again.
+                    android.os.Handler(android.os.Looper.getMainLooper())
+                        .postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, CLOSE_MS)
+                }
+                .create()
+                .showSecurely()
+        }
+    }
+
     /** Posted because this runs from onCreate, before the window has a token for a dialog. */
     private fun blockOnAbandonedWipe(failedSteps: List<String>) {
         android.util.Log.e("LockedActivity", "Wipe abandoned; blocking the app. Failed steps: $failedSteps")
@@ -347,6 +373,7 @@ abstract class LockedActivity : AppCompatActivity() {
         // Nothing to gate while we are standing down for the tripwire — this instance is about to
         // be recreated or the task is about to be relaunched.
         if (redirectedToUnlock) return
+        if (blocksOnUnfinishedWipe()) return
         redirectToUnlockIfLocked()
         if (redirectedToUnlock || isFinishing) return
         startOwed = isPaused()
@@ -367,6 +394,7 @@ abstract class LockedActivity : AppCompatActivity() {
 
     private companion object {
         const val TIME_STEP_MS = 30_000L
+        const val CLOSE_MS = 500L
 
         /** One-shot: later screens must not bounce the task again on the same verdict. NOT reset
          *  by [NoticeLatches] — [AppRestart.relaunch] keeps the process, so the verdict this

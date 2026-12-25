@@ -9,13 +9,16 @@ import org.kysecurity.mail.data.DataRuntime
 import org.kysecurity.mail.push.PushRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.kysecurity.mail.contacts.contactsDataStore
 import org.kysecurity.mail.mail.mailSyncDataStore
 import org.kysecurity.mail.push.pushDataStore
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.resume
 
 /** Every preferences DataStore, by file name. Each is cleared through DataStore before its file
  *  goes: see [org.kysecurity.mail.clearAndDelete]. */
@@ -96,11 +99,15 @@ private const val KEY_STRANDED_DOWNLOADS = "stranded_downloads"
 /** Captured at wipe start: the sweep deletes the flag's own file, so a resume reads it here. */
 private const val KEY_HOSTILE_LOCATION_WAS_ENABLED = "hostile_location_was_enabled"
 
-/** See [SecurityWipe.clearWebViewProfile]: a running WebView wrote new files, which the next start deletes. */
-private const val KEY_WEBVIEW_OWED = "webview_owed"
-
 /** See [SecurityWipe.accountRemoved]. */
 private const val KEY_ACCOUNT_REMOVED = "account_removed"
+
+/** What [SecurityWipe.beginRemoval] writes at once. */
+private val REMOVAL_KEYS = listOf(KEY_WIPE_IN_PROGRESS, KEY_ACCOUNT_REMOVED, KEY_ACCOUNT_LEFT)
+
+private const val WEBVIEW_CLEAR_TIMEOUT_MS = 5_000L
+private const val WEBVIEW_DELETE_TRIES = 15
+private const val WEBVIEW_DELETE_PAUSE_MS = 200L
 
 /** Enough to ride out a transient failure, few enough that a permanent one gets reported. */
 private const val MAX_WIPE_RESUMES = 3
@@ -122,6 +129,11 @@ sealed class WipeResult {
 /** Must never report [WipeResult.Complete] unless every step really ran. */
 object SecurityWipe {
     private const val TAG = "SecurityWipe"
+
+    /** Called before each step. What it throws stops the wipe there, as the end of the process would. */
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    internal var stepObserverForTest: ((String) -> Unit)? = null
 
     /** Two entry points reach a wipe — [enforceTripwire] at startup and the failed-attempt
      *  threshold in [AppLockManager] — and the screens that raise the second (UnlockActivity,
@@ -168,6 +180,7 @@ object SecurityWipe {
 
         /** Records the failure in [failed]; no step below may catch its own exceptions. */
         suspend fun step(name: String, body: suspend () -> Unit) {
+            stepObserverForTest?.invoke(name)
             runCatching { body() }.onFailure {
                 failed += name
                 android.util.Log.e(TAG, "Wipe step failed: $name", it)
@@ -400,8 +413,9 @@ object SecurityWipe {
             }
         }
 
+        stepObserverForTest?.invoke("wipeMarker")
+        if (failed.isEmpty() && !clearWipeMarker(appContext)) failed += "wipeMarker"
         return if (failed.isEmpty()) {
-            clearWipeMarker(appContext)
             WipeResult.Complete
         } else {
             android.util.Log.e(TAG, "WIPE INCOMPLETE — failed steps: $failed")
@@ -462,6 +476,21 @@ object SecurityWipe {
         return editor.commit()
     }
 
+    /** The server removed this phone: owes the wipe, and says why, in ONE write, before anything else is written
+     *  or deleted. So a stop at any point after it leaves a wipe that the next start runs. False when that is not
+     *  on disk; then nothing has begun, and what was there before still counts. */
+    fun beginRemoval(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
+        val before = REMOVAL_KEYS.associateWith { prefs.getBoolean(it, false) }
+        val editor = prefs.edit()
+        REMOVAL_KEYS.forEach { editor.putBoolean(it, true) }
+        if (before[KEY_WIPE_IN_PROGRESS] != true) editor.putInt(KEY_WIPE_ATTEMPTS, 0)
+        if (editor.commit()) return true
+        // A failed commit stays in memory and would be written with the next one.
+        prefs.edit().apply { before.forEach { (key, was) -> if (was) putBoolean(key, true) else remove(key) } }.commit()
+        return false
+    }
+
     /** The routes by which an account that is gone may still be delivered to this phone. Nobody is kept from
      *  pairing for them, since some phones never reach Google again; but nothing that comes by one is used
      *  ([org.kysecurity.mail.push.pushVerdict]), and cutting it is tried at each start and before each pairing.
@@ -520,8 +549,22 @@ object SecurityWipe {
         return WipeResult.Incomplete(steps, willRetry = false)
     }
 
-    /** Refuse-everything check for non-Activity entry points; one boolean, no graph or Keystore. */
-    fun blockedByAbandonedWipe(context: Context): Boolean = abandonedWipe(context) != null
+    /** Refuse-everything check for non-Activity entry points; two booleans, no graph or Keystore. True from the
+     *  first write of a wipe until every step of it is done, also after it gave up. */
+    fun wipeOwed(context: Context): Boolean = wipeInterrupted(context) || abandonedWipe(context) != null
+
+    /** For work that starts without a screen. Waits until the start has settled, which may first finish an erase,
+     *  and is false while one is still owed. Ask before building any graph: that alone creates the stores and
+     *  keys again that the erase deletes. */
+    suspend fun awaitOpen(context: Context): Boolean {
+        startupVerdict.await()
+        return !wipeOwed(context)
+    }
+
+    /** A wipe is owed and none is running: only a new process can finish it, because this one may still hold open
+     *  what could not be deleted. */
+    fun needsRestart(context: Context): Boolean =
+        wipeOwed(context) && !wipeGate.isLocked && !RemovedAccountCover.state.value.covering
 
     /** How many saved attachments the last wipe could not remove from shared Downloads; zero when
      *  there is nothing to report. Survives the wipe's own sweep — see [PREFS_NAMES_RETAINED]. */
@@ -577,9 +620,10 @@ object SecurityWipe {
     }
 
     /** Keeps [KEY_WIPE_ATTEMPTS]: clear() would reset the budget and unbound the ceiling. */
-    private fun clearWipeMarker(appContext: Context) {
-        appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
-            .edit()
+    private fun clearWipeMarker(appContext: Context): Boolean {
+        val prefs = appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
+        val posture = prefs.getBoolean(KEY_HOSTILE_LOCATION_WAS_ENABLED, false)
+        val cleared = prefs.edit()
             .remove(KEY_WIPE_IN_PROGRESS)
             .remove(KEY_HOSTILE_LOCATION_WAS_ENABLED)
             // Only ever reached from the clean-run branch, which is the one place these may go:
@@ -587,6 +631,11 @@ object SecurityWipe {
             .remove(KEY_WIPE_ABANDONED)
             .remove(KEY_WIPE_FAILED_STEPS)
             .commit()
+        // Still on disk, so the next start wipes. In memory too, or an account paired until then would go with it.
+        if (!cleared) {
+            prefs.edit().putBoolean(KEY_WIPE_IN_PROGRESS, true).putBoolean(KEY_HOSTILE_LOCATION_WAS_ENABLED, posture).commit()
+        }
+        return cleared
     }
 
     /** Drops [DataRuntime] too; shared with the Hostile Location Protection enable path. */
@@ -647,23 +696,26 @@ object SecurityWipe {
 
     /** Nothing is caught: failures must reach `failed`. WebView statics must run on Main. */
     private suspend fun clearWebViewState(appContext: Context, webViewMayBeLoaded: Boolean) {
-        val clearLiveWebView: (suspend () -> Unit)? = if (webViewMayBeLoaded) {
+        // Not when no screen has loaded it: asking would, and that writes the folder anew.
+        val clearLiveWebView: (suspend () -> Unit)? = if (webViewMayBeLoaded && LiveWebViews.used) {
             {
                 withContext(Dispatchers.Main) {
+                    LiveWebViews.endAll()
                     android.webkit.WebStorage.getInstance().deleteAllData()
-                    android.webkit.CookieManager.getInstance().removeAllCookies(null)
-                    android.webkit.CookieManager.getInstance().flush()
+                    val cookies = android.webkit.CookieManager.getInstance()
+                    val answered = withTimeoutOrNull(WEBVIEW_CLEAR_TIMEOUT_MS) {
+                        kotlinx.coroutines.suspendCancellableCoroutine { waiting ->
+                            cookies.removeAllCookies { if (waiting.isActive) waiting.resume(Unit) }
+                        }
+                    }
+                    if (answered == null) throw IOException("WebView did not say that its cookies are gone")
+                    cookies.flush()
                 }
             }
         } else {
             null
         }
-        if (!clearWebViewProfile(webViewProfile(appContext), clearLiveWebView)) {
-            check(
-                appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE).edit()
-                    .putBoolean(KEY_WEBVIEW_OWED, true).commit(),
-            ) { "could not save that WebView wrote again" }
-        }
+        clearWebViewProfile(File(appContext.dataDir, "app_webview"), clearLiveWebView)
 
         // Logged rather than thrown: files are still being created underneath in a live process.
         listOf(appContext.cacheDir, appContext.codeCacheDir).forEach { dir ->
@@ -683,27 +735,17 @@ object SecurityWipe {
      *  wipe and erased whatever pairing had been made since. With nothing loaded, the directory
      *  is all of WebView's state. Its delete reports false, not throws.
      *
-     *  True when nothing is left. False when only files are left that a WebView still running wrote after it
-     *  was cleared: they are no reason to keep the next account out, and the next start deletes them. */
-    internal suspend fun clearWebViewProfile(profile: File, clearLiveWebView: (suspend () -> Unit)?): Boolean {
+     *  A running WebView may write once more after it was cleared, so the delete is repeated for a moment. Empty
+     *  folders are nobody's data. A file that stays fails the step: the wipe is owed until the next start, where
+     *  nothing has loaded WebView yet, and no account comes in before that. */
+    internal suspend fun clearWebViewProfile(profile: File, clearLiveWebView: (suspend () -> Unit)?) {
         clearLiveWebView?.invoke()
-        val clearedAt = System.currentTimeMillis()
-        // Again when it fails: a WebView that is still open may have written a file in between.
-        if (!profile.exists() || (1..3).any { profile.deleteRecursively() }) return true
-        if (clearLiveWebView == null || profile.walk().any { it.isFile && it.lastModified() < clearedAt }) {
-            throw IOException("Failed to delete the WebView profile directory")
+        for (attempt in 1..WEBVIEW_DELETE_TRIES) {
+            profile.deleteRecursively()
+            if (profile.walk().none { it.isFile }) return
+            if (attempt < WEBVIEW_DELETE_TRIES) delay(WEBVIEW_DELETE_PAUSE_MS)
         }
-        return false
-    }
-
-    private fun webViewProfile(appContext: Context) = File(appContext.dataDir, "app_webview")
-
-    /** Before any screen, so nothing has loaded WebView yet. */
-    private fun deleteOwedWebViewFiles(appContext: Context) {
-        val prefs = appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(KEY_WEBVIEW_OWED, false)) return
-        if (webViewProfile(appContext).deleteRecursively()) prefs.edit().remove(KEY_WEBVIEW_OWED).commit()
-        else android.util.Log.e(TAG, "WebView's files are still there; the next start tries again")
+        throw IOException("Failed to delete the WebView profile directory")
     }
 
     /** CALLER_IS_SYNCADAPTER makes the delete immediate; these rows live outside the sandbox. */
@@ -719,8 +761,6 @@ object SecurityWipe {
     /** Fires when the encrypted app-lock file is empty while the marker says a lock was set. */
     suspend fun enforceTripwire(context: Context): WipeResult? {
         val appContext = context.applicationContext
-
-        deleteOwedWebViewFiles(appContext)
 
         // Resume first: the interrupted run may have deleted the state tripwireBroken() reads.
         abandonedWipe(appContext)?.let {

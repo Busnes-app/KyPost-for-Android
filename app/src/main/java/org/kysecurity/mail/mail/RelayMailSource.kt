@@ -993,6 +993,8 @@ internal class SendBody(body: okhttp3.RequestBody) : okhttp3.RequestBody() {
     override fun isOneShot() = true
     override fun writeTo(sink: okio.BufferedSink) {
         body.writeTo(sink)
+        // Until then the last part may still wait in this app.
+        sink.flush()
         written = true
     }
 }

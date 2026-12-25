@@ -15,10 +15,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -872,6 +875,58 @@ class RelayMailSourceTest {
         for (code in listOf(400, 429, 502, 503)) {
             assertTrue(sends(writesTheBody = true) { jsonResponse(it, "no", code) }.none { it is MailOutcome.SendUnanswered })
         }
+        assertTrue(sends(writesTheBody = true) { jsonResponse(it, setupRequired, 403) }.all { it is MailOutcome.EncryptionSetupRequired })
+    }
+
+    /** What still waits in this app has not gone out. */
+    @Test
+    fun aMessageCountsAsWrittenOnlyOnceItLeftTheApp() {
+        val stuck = object : okio.Sink {
+            override fun write(source: okio.Buffer, byteCount: Long): Unit = throw java.io.IOException("broken pipe")
+            override fun flush() = Unit
+            override fun timeout() = okio.Timeout.NONE
+            override fun close() = Unit
+        }
+        val body = SendBody("short".toRequestBody(null))
+        assertThrows(java.io.IOException::class.java) { body.writeTo(stuck.buffer()) }
+        assertFalse(body.written)
+
+        body.writeTo(okio.Buffer())
+        assertTrue(body.written)
+    }
+
+    /** These wait for mail servers behind the relay, longer than an ordinary answer may take. */
+    @Test
+    fun callsThatWaitForAnotherServerMayTakeLonger() {
+        val slow = mutableListOf<String>()
+        val quick = mutableListOf<String>()
+        val source = RelayMailSource(
+            pairingProvider = { testPairing() },
+            cursorProvider = FakeMailCursorProvider(),
+            callFactory = FakeCallFactory { request ->
+                (if (request.tag(org.kysecurity.mail.SlowReply::class.java) != null) slow else quick) += request.url.encodedPath
+                jsonResponse(request, "{}")
+            },
+        )
+        val draft = MailDraft(to = "a@example.com", subject = "s", body = "b")
+        source.sendMail(draft)
+        source.sendClientEncrypted(
+            ClientEncryptedMessage(
+                from = "me@example.com", to = listOf("a@example.com"), cc = emptyList(), bcc = emptyList(),
+                deliveries = emptyList(), sentCopy = "x",
+            ),
+        )
+        source.saveDraft(draft)
+        source.saveClientEncryptedDraft(ClientEncryptedDraft("a@example.com", "x"))
+        source.downloadAttachment("1", "INBOX", 0)
+        source.answerInvite("1", "INBOX", 0, Rsvp.entries.first(), testPairing().mailAccount())
+        source.fetchInbox("INBOX", 50)
+
+        assertEquals(
+            listOf("/api/mail/send", "/api/mail/send-pgp", "/api/mail/draft", "/api/mail/draft", "/api/mail/attachment", "/api/calendar/rsvp"),
+            slow,
+        )
+        assertEquals(listOf("/api/inbox"), quick)
     }
 
     /** OkHttp re-sends an ordinary POST whose connection failed after the request went out. */

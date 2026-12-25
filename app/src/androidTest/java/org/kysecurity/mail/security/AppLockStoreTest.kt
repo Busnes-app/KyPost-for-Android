@@ -180,6 +180,35 @@ class AppLockStoreTest {
         assertEquals(false, recovered.tripwireBroken())
     }
 
+    /** The answer is kept in memory for the whole process, so every change must drop it. */
+    @Test
+    fun theKeptAnswerFollowsALockThatIsTurnedOnAndOff() {
+        val store = AppLockStore(context)
+        assertEquals(TripwireState.NEVER_CONFIGURED, store.tripwireState())
+
+        store.setPin("482913".toCharArray())
+        store.enableLock()
+        assertEquals(TripwireState.CONFIGURED, AppLockStore(context).tripwireState())
+
+        store.reset()
+        assertEquals(TripwireState.NEVER_CONFIGURED, AppLockStore(context).tripwireState())
+    }
+
+    /** What decides about a wipe never comes from memory. */
+    @Test
+    fun theCheckAtTheStartReadsFromThePhone() {
+        val store = AppLockStore(context)
+        assertEquals(TripwireState.NEVER_CONFIGURED, store.tripwireState())
+        // Behind the store's back: a key without its marker is what a deleted marker leaves.
+        KeystoreTripwireKey.ensureExists()
+        try {
+            assertEquals("screens ask the kept answer", TripwireState.NEVER_CONFIGURED, store.tripwireState())
+            assertEquals(true, store.tripwireBroken())
+        } finally {
+            store.reset()
+        }
+    }
+
     /** A silent salt overwrite left the device secret wrapped under a key nothing reproduces.
      *
      *  The loser of a race gets the winner's salt back rather than an exception: throwing here

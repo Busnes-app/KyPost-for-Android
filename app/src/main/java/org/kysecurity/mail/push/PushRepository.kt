@@ -562,12 +562,9 @@ class PushRepository(
         keepContacts: Boolean = false,
         /** The server removed this device itself, so there is nobody to tell and nothing it still sends. */
         serverRemovedIt: Boolean = false,
-        /** Once this unpair is written down, before anything is deleted. */
-        begun: suspend () -> Unit = {},
     ): UnpairOutcome {
         // Before the server is told: if this phone can't save anything, all of it stays usable.
         if (!leavingRecorded(keepContacts)) return UnpairOutcome.NotStarted
-        begun()
         purgeStepObserverForTest?.invoke("deregister")
         val networkResult = if (serverRemovedIt) {
             DeregisterResult.Success

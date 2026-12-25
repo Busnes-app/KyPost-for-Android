@@ -87,7 +87,7 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
         applyLockGrace()
 
         // Nothing below runs while locked, mid-wipe, or before the verdict: these are credentialed syncs.
-        if (SecurityWipe.blockedByAbandonedWipe(this)) return
+        if (SecurityWipe.wipeOwed(this)) return
         // enforceTripwire may be mid-wipe right now, and a sync would write rows behind the deletion.
         if (!SecurityWipe.startupVerdict.isCompleted) return
 
@@ -119,7 +119,7 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
     private fun whileOpen(failure: String, ask: suspend () -> Unit) {
         appScope.launch {
             if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
-            if (SecurityWipe.blockedByAbandonedWipe(this@KyPostApp) || SecurityRuntime.graph(this@KyPostApp).appLockManager.isLockedNow()) return@launch
+            if (SecurityWipe.wipeOwed(this@KyPostApp) || SecurityRuntime.graph(this@KyPostApp).appLockManager.isLockedNow()) return@launch
             runCatching { ask() }.onFailure { android.util.Log.e("KyPostApp", failure, it) }
         }
     }

@@ -21,24 +21,17 @@ class KyPostFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     override fun onNewToken(token: String) {
-        // Registration MINTS A NEW DEVICE SECRET — never re-arm a device whose wipe failed.
-        if (SecurityWipe.blockedByAbandonedWipe(applicationContext)) {
-            android.util.Log.e(TAG, "Refusing to re-register: a previous wipe was abandoned")
-            return
-        }
-        val graph = PushRuntime.graph(applicationContext)
         serviceScope.launch {
-            graph.syncCoordinator.syncProvidedToken(token)
+            // Registration MINTS A NEW DEVICE SECRET — never re-arm a device whose wipe is unfinished.
+            if (!SecurityWipe.awaitOpen(applicationContext)) {
+                android.util.Log.e(TAG, "Refusing to re-register: a wipe is not finished")
+                return@launch
+            }
+            PushRuntime.graph(applicationContext).syncCoordinator.syncProvidedToken(token)
         }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        // Before parsing: an abandoned wipe usually leaves the pairing credential on disk.
-        if (SecurityWipe.blockedByAbandonedWipe(applicationContext)) {
-            android.util.Log.e(TAG, "Dropping push: a previous wipe was abandoned with data still on this device")
-            return
-        }
-
         PushReceiver.receive(applicationContext, CHANNEL_TRANSPORT, serviceScope) { message.data }
     }
 

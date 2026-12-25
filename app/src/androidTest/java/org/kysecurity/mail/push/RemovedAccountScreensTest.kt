@@ -116,7 +116,7 @@ class RemovedAccountScreensTest {
         var failures = 0
         var broken = true
         graph.repository.purgeStepObserverForTest = { step ->
-            if (step == "leaving" && broken) {
+            if (step == "begin" && broken) {
                 failures++
                 throw IllegalStateException("the disk is away")
             }

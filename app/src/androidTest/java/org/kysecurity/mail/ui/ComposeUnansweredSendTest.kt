@@ -43,23 +43,30 @@ class ComposeUnansweredSendTest {
     }
 
     @Test
-    fun theNextSendAsksFirstAlsoAfterTheScreenWasRebuilt() {
+    fun theNextSendAsksFirstAlsoAfterTheScreenWasRebuilt() = asksOnceBeforeSendingAgain(subject = "Numbers", held = false)
+
+    /** Two questions follow each other then, and the answer to the first one must not be asked for again. */
+    @Test
+    fun aHeldMessageWithoutASubjectAsksBothQuestionsOnce() = asksOnceBeforeSendingAgain(subject = "", held = true)
+
+    private fun asksOnceBeforeSendingAgain(subject: String, held: Boolean) {
+        val question = context.getString(if (held) R.string.compose_unanswered_held_body else R.string.compose_unanswered_body)
         val intent = ComposeActivity.internalIntent(context)
             .putExtra(ComposeActivity.EXTRA_TO, "alice@example.com")
-            .putExtra(ComposeActivity.EXTRA_SUBJECT, "Numbers")
+            .putExtra(ComposeActivity.EXTRA_SUBJECT, subject)
             .putExtra(ComposeActivity.EXTRA_BODY, "hello")
         val release = CountDownLatch(1)
         ActivityScenario.launch<ComposeActivity>(intent).afterSplash().use { scenario ->
             ComposeSend.start<MailSendOutcome>(
-                CoroutineScope(Dispatchers.IO), MailDraft(to = "alice@example.com", subject = "Numbers", body = "hello"), ProcessState.generation(),
+                CoroutineScope(Dispatchers.IO), MailDraft(to = "alice@example.com", subject = subject, body = "hello"), ProcessState.generation(),
             ) { _, _ ->
                 release.await(10, TimeUnit.SECONDS)
-                MailOutcome.SendUnanswered(held = false)
+                MailOutcome.SendUnanswered(held)
             }
             scenario.recreate() // The new screen takes over the send and its answer.
             release.countDown()
             val told = scenario.dialogOtherThan(null)
-            assertEquals(context.getString(R.string.compose_unanswered_body), told.text())
+            assertEquals(question, told.text())
 
             scenario.recreate()
             val sends = AtomicInteger()
@@ -70,10 +77,15 @@ class ComposeUnansweredSendTest {
                 it.sendForTest()
             }
             val asked = scenario.dialogOtherThan(told)
-            assertEquals(context.getString(R.string.compose_unanswered_body), asked.text())
+            assertEquals(question, asked.text())
             assertEquals("sent without asking", 0, sends.get())
 
             scenario.onActivity { asked.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+            if (subject.isEmpty()) {
+                val empty = scenario.dialogOtherThan(asked)
+                assertEquals("sent without a subject", 0, sends.get())
+                scenario.onActivity { empty.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+            }
             waitUntil { sends.get() == 1 }
         }
     }

@@ -27,6 +27,9 @@ class PushSyncCoordinator(
      *  attemptPairing refuses while it is true. A lambda, not a Context, so this class stays
      *  Context-free and the refusal is testable (mirrors wipeOnIncompletePurge). */
     private val wipeOwed: () -> Boolean,
+    /** False once a wipe or a restart has replaced the graph this belongs to. What the old one saves goes to
+     *  files, and under a key, that no longer exist. */
+    private val isLive: () -> Boolean = { true },
     /** This build's push credential, or null when it cannot be obtained.
      *
      *  No default: it used to fall back to `FirebaseMessaging.getInstance()`, which named a
@@ -153,6 +156,8 @@ class PushSyncCoordinator(
         /** The replaced account's pairing with its secret, read when [credentialState] was. */
         replaced: PairingData?,
     ): NativeRegistrationResult {
+        // An erase that began during the request deletes what would be saved from here on.
+        erasedMeanwhile()?.let { return it }
         // NOTHING is destroyed until the replacement is proven. Purging first meant a
         // replacement that failed at the FCM token fetch — offline, say — had already deleted
         // the mail, contacts, keys and pairing of the account that was working a moment ago.
@@ -213,9 +218,14 @@ class PushSyncCoordinator(
             "A security wipe must finish before this device can pair again.",
             wipeOwed = true,
         )
+        if (!isLive()) return NativeRegistrationResult.Error(PHONE_WAS_RESET)
         cutOwed()
         return null
     }
+
+    /** A wipe for wrong PINs doesn't wait for the registrations, so one can begin while the server answers. */
+    private fun erasedMeanwhile(): NativeRegistrationResult.Error? =
+        if (wipeOwed() || !isLive()) NativeRegistrationResult.Error(PHONE_WAS_RESET) else null
 
     /** [registrationRefusal] for the hosted sign-in, before its code is spent. In turn with registrations, or it
      *  could delete the token of a pairing made meanwhile. For an account that is paired already, call
@@ -344,6 +354,7 @@ class PushSyncCoordinator(
         asked: PhoneTime,
         credentialState: PushRepository.PairingCredentialState,
     ): NativeRegistrationResult.Error? {
+        erasedMeanwhile()?.let { return it }
         try {
             repository.saveConfirmedPairing(
                 pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
@@ -580,6 +591,9 @@ class PushSyncCoordinator(
     companion object {
         /** The stored sync error of a registration deferred because the app was locked. */
         const val CREDENTIAL_GATE_DEFERRAL = "Unlock with your PIN to sync push registration"
+
+        /** What this phone knew went away while the pairing waited or ran. */
+        const val PHONE_WAS_RESET = "This phone was reset meanwhile. Close the app, open it again and start over."
 
         /** Nothing was changed for the account that was to be replaced. */
         const val CANNOT_SAVE = "This phone could not save the change of account. Free some storage and try again."
