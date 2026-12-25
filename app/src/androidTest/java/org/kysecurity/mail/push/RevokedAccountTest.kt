@@ -84,6 +84,9 @@ class RevokedAccountTest {
             }
             return seen
         }
+        // For 700 ms after an earlier test's screen the app counts as in use and would open its start screen on top.
+        val app = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle
+        withTimeout(10_000) { while (app.currentState.isAtLeast(Lifecycle.State.STARTED)) kotlinx.coroutines.delay(50) }
         graph.endRevokedAccount(pairing)
         assertEquals(View.VISIBLE, shown())
 
