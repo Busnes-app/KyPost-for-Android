@@ -263,6 +263,9 @@ class ComposeActivity : LockedActivity() {
     /** The draft as sent, so the post-409 re-send reuses it byte-for-byte with one flag flipped. */
     private var sentDraft: MailDraft? = null
 
+    /** Set when a send of this message got no answer: it may have gone, so the next Send asks first. */
+    private var unanswered: MailOutcome.SendUnanswered? = null
+
     /** The message this composition answers; null for a new message or once the user chose to
      *  send it unthreaded. */
     private var replyTo: ReplyRef? = null
@@ -424,6 +427,7 @@ class ComposeActivity : LockedActivity() {
         restored?.let {
             composeFrom = it.from
             fromRequired = it.fromRequired
+            unanswered = it.unanswered
         }
         if (restored != null) {
             subjectField.setText(restored.subject)
@@ -1095,10 +1099,11 @@ class ComposeActivity : LockedActivity() {
     private fun commitTypedRecipients(): Boolean =
         listOf(toInput, ccInput, bccInput).map { it.commitTypedEmail() }.all { it }
 
-    private fun sendEmail(allowEmptySubject: Boolean = false, sendAt: Instant? = null) {
+    private fun sendEmail(allowEmptySubject: Boolean = false, sendAt: Instant? = null, sendAgain: Boolean = false) {
         if (handoffBusy || sending != null || sendJob?.isActive == true) return
         if (!custodyPermitsSend()) return
         if (!fromChosen()) return
+        unanswered?.let { if (!sendAgain) return tellUnanswered(it) { sendEmail(allowEmptySubject, sendAt, sendAgain = true) } }
         if (!commitTypedRecipients()) return
         if (sendAt != null) {
             // Server-held keys get no scheduling: the copy for Drafts must be encrypted here.
@@ -1121,7 +1126,7 @@ class ComposeActivity : LockedActivity() {
                 return
             }
             SendReadiness.CONFIRM_EMPTY_SUBJECT -> {
-                confirmEmptySubject(sendAt)
+                confirmEmptySubject(sendAt, sendAgain)
                 return
             }
         }
@@ -1166,11 +1171,11 @@ class ComposeActivity : LockedActivity() {
     }
 
     /** Mail without a subject is legal and sometimes meant; ask rather than refuse. */
-    private fun confirmEmptySubject(sendAt: Instant?) {
+    private fun confirmEmptySubject(sendAt: Instant?, sendAgain: Boolean) {
         AlertDialog.Builder(this)
             .setTitle(R.string.compose_empty_subject_title)
             .setNegativeButton(R.string.compose_empty_subject_add) { _, _ -> subjectField.requestFocus() }
-            .setPositiveButton(R.string.compose_empty_subject_send) { _, _ -> sendEmail(allowEmptySubject = true, sendAt = sendAt) }
+            .setPositiveButton(R.string.compose_empty_subject_send) { _, _ -> sendEmail(allowEmptySubject = true, sendAt = sendAt, sendAgain = sendAgain) }
             .showThemed()
     }
 
@@ -1211,6 +1216,24 @@ class ComposeActivity : LockedActivity() {
         }
     }
 
+    /** After a send without an answer, and with [sendAgain] before the next one. */
+    private fun tellUnanswered(outcome: MailOutcome.SendUnanswered, sendAgain: (() -> Unit)? = null) {
+        unanswered = outcome
+        activeDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.compose_unanswered_title)
+            .setMessage(if (outcome.held) R.string.compose_unanswered_held_body else R.string.compose_unanswered_body)
+            .apply {
+                if (sendAgain == null) {
+                    setPositiveButton(android.R.string.ok, null)
+                } else {
+                    setNegativeButton(android.R.string.cancel, null)
+                    setPositiveButton(R.string.compose_unanswered_again) { _, _ -> sendAgain() }
+                }
+            }
+            .create()
+            .showSecurely()
+    }
+
     /** One branch per [ClientSendOutcome]; the rule itself is unit-tested in ClientEncryptedSenderTest. */
     private fun renderClientSendOutcome(outcome: ClientSendOutcome) {
         when (outcome) {
@@ -1235,6 +1258,10 @@ class ComposeActivity : LockedActivity() {
             is ClientSendOutcome.KeysMissing -> {
                 sendMenuItem?.isEnabled = true
                 explainMissingKeys(outcome.addresses)
+            }
+            is ClientSendOutcome.SendFailed if outcome.outcome is MailOutcome.SendUnanswered -> {
+                sendMenuItem?.isEnabled = true
+                tellUnanswered(outcome.outcome)
             }
             is ClientSendOutcome.SendFailed if outcome.outcome is MailOutcome.ReplyThreadingRefused -> {
                 sendMenuItem?.isEnabled = true
@@ -1602,6 +1629,10 @@ class ComposeActivity : LockedActivity() {
                 ComposeDraftCache.clear(System.identityHashCode(this))
                 finish()
             }
+            is MailOutcome.SendUnanswered -> {
+                sendMenuItem?.isEnabled = true
+                tellUnanswered(outcome)
+            }
             is MailOutcome.PickupFallbackNeeded -> {
                 sendMenuItem?.isEnabled = true
                 confirmPickupFallback(outcome.keylessRecipients)
@@ -1818,6 +1849,7 @@ class ComposeActivity : LockedActivity() {
         sourceDraft = sourceDraft,
         from = composeFrom,
         fromRequired = fromRequired && composeFrom.isBlank(),
+        unanswered = unanswered,
     ).withBody(bodyHtml)
 
     /** An untouched blank composition is no draft, however much signature it carries. */

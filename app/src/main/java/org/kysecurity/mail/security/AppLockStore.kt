@@ -97,7 +97,11 @@ class AppLockStore(context: Context) : AppLockState {
         appContext.getSharedPreferences(TRIPWIRE_PREFS_FILE_NAME, Context.MODE_PRIVATE)
 
     /** Fails towards CONFIGURED on tampering, and towards UNREADABLE when the Keystore is mute. */
-    fun tripwireState(): TripwireState {
+    fun tripwireState(): TripwireState = synchronized(TRIPWIRE_LOCK) {
+        cachedTripwire ?: readTripwire().also { if (it != TripwireState.UNREADABLE) cachedTripwire = it }
+    }
+
+    private fun readTripwire(): TripwireState {
         val claimed = tripwire.getBoolean(KEY_TRIPWIRE_LOCK_WAS_ENABLED, false)
         val storedMac = tripwire.getString(KEY_TRIPWIRE_MAC, null)
 
@@ -132,7 +136,8 @@ class AppLockStore(context: Context) : AppLockState {
     /** One byte, so the MAC covers the value and not just the fact that a marker exists. */
     private fun tripwirePayload(enabled: Boolean): ByteArray = byteArrayOf(if (enabled) 1 else 0)
 
-    private fun writeTripwire(enabled: Boolean) {
+    private fun writeTripwire(enabled: Boolean) = synchronized(TRIPWIRE_LOCK) {
+        cachedTripwire = null
         val mac = KeystoreTripwireKey.mix(tripwirePayload(enabled))
         tripwire.edit()
             .putBoolean(KEY_TRIPWIRE_LOCK_WAS_ENABLED, enabled)
@@ -148,6 +153,8 @@ class AppLockStore(context: Context) : AppLockState {
      *  far more often than it is tampering, and this return value destroys the mailbox. Callers
      *  block instead — see [LockedActivity.passesStartupTripwire]. */
     fun tripwireBroken(): Boolean? {
+        // From the disk: this decides about a wipe, at the start and once.
+        synchronized(TRIPWIRE_LOCK) { cachedTripwire = null }
         if (!wasLockEnabled()) return false
         val store = try {
             prefs
@@ -252,9 +259,12 @@ class AppLockStore(context: Context) : AppLockState {
 
     override fun reset() {
         // Tripwire FIRST: clearing the store first leaves a window that reads as a broken tripwire.
-        tripwire.edit().clear().commit()
-        // Left behind, the durable half would arm a wipe on the next launch.
-        KeystoreTripwireKey.destroy()
+        synchronized(TRIPWIRE_LOCK) {
+            cachedTripwire = null
+            tripwire.edit().clear().commit()
+            // Left behind, the durable half would arm a wipe on the next launch.
+            KeystoreTripwireKey.destroy()
+        }
         prefs.edit().clear().commit()
     }
 
@@ -275,5 +285,12 @@ class AppLockStore(context: Context) : AppLockState {
     private companion object {
         /** Shared across instances: [SecurityWipe] builds its own store; a field lock is none. */
         val counterLock = Any()
+
+        /** Guards [cachedTripwire] and every write of the marker or its key. */
+        val TRIPWIRE_LOCK = Any()
+
+        /** Every screen asks as it opens, on the main thread, and an answer takes the Keystore twice.
+         *  Process-wide: one shared file. UNREADABLE is transient and never cached. */
+        var cachedTripwire: TripwireState? = null
     }
 }

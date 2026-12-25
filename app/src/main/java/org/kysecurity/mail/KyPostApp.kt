@@ -46,6 +46,12 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
                 runCatching { PushRuntime.graph(this@KyPostApp).repository.finishLeaving() }
                     .onFailure { android.util.Log.e("KyPostApp", "Could not finish an unpair", it) }
             }
+            // Here, or the first screen builds it on the main thread: its key takes a Keystore round trip. Not
+            // before the unpair above, which deletes the file as long as nobody has it open.
+            if (verdict == null) {
+                runCatching { org.kysecurity.mail.data.DataRuntime.graph(this@KyPostApp) }
+                    .onFailure { android.util.Log.e("KyPostApp", "Could not prepare the database", it) }
+            }
             // Android rebuilds screens from what they saved before the process ended, a draft included.
             if (verdict != null ||
                 runCatching { PushRuntime.graph(this@KyPostApp).repository.keepsNoAccount() }.getOrDefault(false)

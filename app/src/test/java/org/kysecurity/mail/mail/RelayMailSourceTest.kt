@@ -834,6 +834,46 @@ class RelayMailSourceTest {
         assertTrue("expected ClientSideNeeded, got $outcome", outcome is MailOutcome.ClientSideNeeded)
     }
 
+    /** No answer means "maybe sent" only once the whole message has gone out. */
+    @Test
+    fun aSendWithoutAnAnswerMayHaveBeenSent() {
+        fun sends(writesTheBody: Boolean, answer: (Request) -> Response): List<MailOutcome<MailSendOutcome>> {
+            val source = RelayMailSource(
+                pairingProvider = { testPairing() },
+                cursorProvider = FakeMailCursorProvider(),
+                callFactory = Call.Factory { request ->
+                    object : OfflineCall(request) {
+                        override fun execute(): Response {
+                            if (writesTheBody) request.body!!.writeTo(okio.Buffer())
+                            return answer(request)
+                        }
+                        override fun enqueue(responseCallback: Callback) = error("not used")
+                        override fun cancel() = Unit
+                        override fun isExecuted() = false
+                        override fun isCanceled() = false
+                        override fun clone(): Call = this
+                    }
+                },
+            )
+            val draft = MailDraft(to = "a@example.com", subject = "s", body = "b")
+            val encrypted = ClientEncryptedMessage(
+                from = "me@example.com", to = listOf("a@example.com"), cc = emptyList(), bcc = emptyList(),
+                deliveries = emptyList(), sentCopy = "x",
+            )
+            return listOf(source.sendMail(draft), source.sendMail(draft.copy(sendDelay = true)), source.sendClientEncrypted(encrypted))
+        }
+        val maybe = listOf(false, true, false).map { MailOutcome.SendUnanswered(held = it) }
+        val timeout = { _: Request -> throw java.net.SocketTimeoutException("timeout") }
+
+        assertEquals(maybe, sends(writesTheBody = true, timeout))
+        assertEquals(List(3) { MailOutcome.UpstreamFailure("timeout") }, sends(writesTheBody = false, timeout))
+        for (code in listOf(504, 524)) assertEquals(maybe, sends(writesTheBody = true) { jsonResponse(it, "<html>", code) })
+        // An answer from the server itself is one, also when it says no.
+        for (code in listOf(400, 429, 502, 503)) {
+            assertTrue(sends(writesTheBody = true) { jsonResponse(it, "no", code) }.none { it is MailOutcome.SendUnanswered })
+        }
+    }
+
     /** OkHttp re-sends an ordinary POST whose connection failed after the request went out. */
     @Test
     fun sendBodyIsOneShot_soOkHttpNeverResendsIt() {
@@ -1238,11 +1278,11 @@ class RelayMailSourceTest {
         assertFalse((ignored as MailOutcome.Success).value.calendarReplySent)
         assertFalse(send("""{"ok":true,"calendarReply":false}""").let { (it as MailOutcome.Success).value.calendarReplySent })
         // Not a JSON boolean: the reply is not understood, so it is not a success either.
-        assertTrue(send("""{"ok":true,"calendarReply":"yes"}""") is MailOutcome.UpstreamFailure)
+        assertEquals(MailOutcome.SendUnanswered(held = false), send("""{"ok":true,"calendarReply":"yes"}"""))
         // A quoted boolean is a string, not the ack; kotlinx would otherwise coerce it.
         listOf("\"true\"", "\"false\"", "1", "null").forEach { value ->
             val outcome = send("""{"ok":true,"calendarReply":$value}""")
-            assertEquals(value, MailOutcome.UpstreamFailure("Malformed send response"), outcome)
+            assertEquals(value, MailOutcome.SendUnanswered(held = false), outcome)
         }
     }
 
@@ -1665,8 +1705,8 @@ class RelayMailSourceTest {
         ).sendMail(MailDraft(to = "a@example.invalid", subject = "S", body = "B", sendAt = sendAt))
 
         val later = java.time.Instant.parse("2026-10-20T08:00:00Z")
-        assertTrue(sendAnswering(202, """{"scheduled":true,"sendAt":"2026-10-20T08:00:00Z"}""", null) is MailOutcome.UpstreamFailure)
-        assertTrue(sendAnswering(202, """{"scheduled":false}""", later) is MailOutcome.UpstreamFailure)
+        assertTrue(sendAnswering(202, """{"scheduled":true,"sendAt":"2026-10-20T08:00:00Z"}""", null) is MailOutcome.SendUnanswered)
+        assertTrue(sendAnswering(202, """{"scheduled":false}""", later) is MailOutcome.SendUnanswered)
         // A relay older than #388 sends at once. It went, so it is not a failure to retry.
         val sentNow = (sendAnswering(200, """{"ok":true,"sentSaved":true}""", later) as MailOutcome.Success).value
         assertNull(sentNow.scheduledAt)
@@ -1731,9 +1771,9 @@ class RelayMailSourceTest {
             callFactory = FakeCallFactory { request -> jsonResponse(request, body, 202) },
         ).sendMail(MailDraft(to = "a@example.invalid", subject = "S", body = "B", sendDelay = true))
 
-        assertTrue(holdAnswering("""{"scheduled":true,"sendAt":"2026-10-20T08:00:30Z","delayed":true}""") is MailOutcome.UpstreamFailure)
-        assertTrue(holdAnswering("""{"scheduled":true,"id":"../x","sendAt":"2026-10-20T08:00:30Z","delayed":true}""") is MailOutcome.UpstreamFailure)
-        assertTrue(holdAnswering("""{"scheduled":true,"id":"h-1","sendAt":"2026-10-20T08:00:30Z"}""") is MailOutcome.UpstreamFailure)
+        assertTrue(holdAnswering("""{"scheduled":true,"sendAt":"2026-10-20T08:00:30Z","delayed":true}""") is MailOutcome.SendUnanswered)
+        assertTrue(holdAnswering("""{"scheduled":true,"id":"../x","sendAt":"2026-10-20T08:00:30Z","delayed":true}""") is MailOutcome.SendUnanswered)
+        assertTrue(holdAnswering("""{"scheduled":true,"id":"h-1","sendAt":"2026-10-20T08:00:30Z"}""") is MailOutcome.SendUnanswered)
     }
 
     @Test

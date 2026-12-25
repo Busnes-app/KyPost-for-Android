@@ -73,6 +73,58 @@ class RevokedAccountTest {
         assertEquals("nothing is left to pause", AccessState(), graph.access.state.value)
     }
 
+    /** The phone may be lost, so what an ordinary unpair leaves goes too. */
+    @Test
+    fun aRevokedAccountLeavesNoFilesKeyOrQueuedWork() = runBlocking {
+        val name = "kypost-removed-account-${System.nanoTime()}.txt"
+        fun saved() = context.contentResolver.query(
+            android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf("_id"),
+            "${android.provider.MediaStore.Downloads.DISPLAY_NAME} = ?", arrayOf(name), null,
+        )!!.use { it.count }
+        assertTrue(org.kysecurity.mail.security.saveAttachmentToDownloads(context, name, "text/plain", "x".toByteArray()))
+        assertEquals(1, saved())
+        contacts.allUids() // opens the database, as a running app has
+        val database = context.getDatabasePath(org.kysecurity.mail.data.DATABASE_NAME)
+        val key = java.io.File(context.dataDir, "shared_prefs/db_key_secure.xml")
+        assertTrue(database.exists() && key.exists())
+        PullScheduler.pullNow(context)
+
+        graph.endRevokedAccount(pairing)
+
+        assertEquals("the saved attachment", 0, saved())
+        assertFalse("the database", database.exists())
+        assertFalse("its key", key.exists())
+        assertFalse(SecurityWipe.wipeInterrupted(context))
+        val pulls = androidx.work.WorkManager.getInstance(context).getWorkInfosForUniqueWork(PullScheduler.NOW_WORK_NAME).get()
+        assertTrue("$pulls", pulls.all { it.state.isFinished })
+    }
+
+    /** An attachment that can't be deleted is named, and keeps nobody from pairing. */
+    @Test
+    fun theNoticeNamesAttachmentsThatAreLeft() = runBlocking {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        org.kysecurity.mail.security.DownloadedAttachmentLedger.record(context, Uri.parse("content://org.kysecurity.mail.no.such.provider/1"))
+        val expected = context.resources.getQuantityString(org.kysecurity.mail.R.plurals.account_removed_text_files_left, 1, 1)
+        val notices = context.getSystemService(android.app.NotificationManager::class.java)
+        try {
+            graph.endRevokedAccount(pairing)
+
+            fun shown() = notices.activeNotifications.firstOrNull { it.id == PushNotificationDispatcher.ACCOUNT_REMOVED_ID }
+                ?.notification?.extras?.getCharSequence("android.text")?.toString()
+            val by = System.currentTimeMillis() + 10_000
+            while (shown() == null && System.currentTimeMillis() < by) Thread.sleep(50)
+            assertEquals(expected, shown())
+            assertANewPairingIsOpen(graph)
+        } finally {
+            SecurityWipe.acknowledgeStrandedDownloads(context)
+            context.deleteSharedPreferences("org.kysecurity.mail.downloaded_attachments")
+            PushNotificationDispatcher.dismissAccountRemoved(context)
+        }
+    }
+
     /** The server removed this phone itself and sends it nothing: the next account can come at once. */
     @Test
     fun aRevokedAccountKeepsNoOtherAccountOut() = runBlocking {
@@ -404,10 +456,10 @@ class RevokedAccountTest {
         assertEquals("removed without asking the server again", listOf("u"), contacts.allUids())
 
         next.endRevokedAccount(pairing)
-        assertANewPairingIsOpen(next)
+        assertANewPairingIsOpen(graph) // The wipe took the files the old ones write to.
     }
 
-    /** Stopped once the unpair was written down: hidden at the start, then finished without the server. */
+    /** Stopped once the unpair was written down: hidden at the start, then wiped without the server. */
     @Test
     fun aStopDuringTheRemovalHidesFirstAndFinishesIt() = runBlocking {
         for (step in listOf("deregister", "pairing")) {
@@ -428,8 +480,10 @@ class RevokedAccountTest {
             assertNull("$step: the old pairing is usable", next.securePairingStore.pairing.value)
             assertTrue("$step: a new account could be paired", next.repository.eraseUnfinished())
 
-            next.repository.finishLeaving()
-            assertANewPairingIsOpen(next)
+            // The next start sees this first and wipes before any screen.
+            assertTrue(step, SecurityWipe.wipeInterrupted(context))
+            SecurityWipe.wipeAndResetApp(context)
+            assertANewPairingIsOpen(graph)
         }
     }
 }

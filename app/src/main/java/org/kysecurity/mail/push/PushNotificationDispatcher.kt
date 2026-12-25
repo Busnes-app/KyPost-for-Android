@@ -182,7 +182,13 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val text = context.getString(if (allDeleted) R.string.account_removed_text else R.string.account_removed_text_incomplete)
+        // Files the app could not delete are in Downloads, where the user can.
+        val filesLeft = org.kysecurity.mail.security.SecurityWipe.strandedDownloadsPending(context)
+        val text = when {
+            !allDeleted -> context.getString(R.string.account_removed_text_incomplete)
+            filesLeft > 0 -> context.resources.getQuantityString(R.plurals.account_removed_text_files_left, filesLeft, filesLeft)
+            else -> context.getString(R.string.account_removed_text)
+        }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.account_removed_title))

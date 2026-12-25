@@ -167,6 +167,10 @@ internal class EnrollmentStateWorker(
             }
         }
 
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_NAME)
+        }
+
         fun enqueue(context: Context) {
             WorkManager.getInstance(context.applicationContext)
                 // REPLACE, not KEEP: the worker re-probes live state on every run, so the newest

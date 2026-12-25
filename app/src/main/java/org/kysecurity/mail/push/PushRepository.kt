@@ -417,6 +417,11 @@ class PushRepository(
             // No enrollment can begin or write until the pairing is gone, so the purge below is final.
             org.kysecurity.mail.pgp.EnrollmentTurn.whileLeaving { clearPairingHeld(keepContacts, stillDelivering) }
         } finally {
+            // Queued for the account that is left; the purge above may have queued a report itself.
+            runCatching {
+                PullScheduler.cancelNow(context)
+                org.kysecurity.mail.pgp.EnrollmentStateWorker.cancel(context)
+            }.onFailure { android.util.Log.e(TAG, "Could not cancel queued work", it) }
             org.kysecurity.mail.MailBackgroundExecutor.resume()
         }
     }

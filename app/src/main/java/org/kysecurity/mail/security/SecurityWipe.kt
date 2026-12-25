@@ -96,6 +96,9 @@ private const val KEY_STRANDED_DOWNLOADS = "stranded_downloads"
 /** Captured at wipe start: the sweep deletes the flag's own file, so a resume reads it here. */
 private const val KEY_HOSTILE_LOCATION_WAS_ENABLED = "hostile_location_was_enabled"
 
+/** See [SecurityWipe.clearWebViewProfile]: a running WebView wrote new files, which the next start deletes. */
+private const val KEY_WEBVIEW_OWED = "webview_owed"
+
 /** Enough to ride out a transient failure, few enough that a permanent one gets reported. */
 private const val MAX_WIPE_RESUMES = 3
 
@@ -640,7 +643,12 @@ object SecurityWipe {
         } else {
             null
         }
-        clearWebViewProfile(File(appContext.dataDir, "app_webview"), clearLiveWebView)
+        if (!clearWebViewProfile(webViewProfile(appContext), clearLiveWebView)) {
+            check(
+                appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_WEBVIEW_OWED, true).commit(),
+            ) { "could not save that WebView wrote again" }
+        }
 
         // Logged rather than thrown: files are still being created underneath in a live process.
         listOf(appContext.cacheDir, appContext.codeCacheDir).forEach { dir ->
@@ -658,12 +666,29 @@ object SecurityWipe {
      *  On a cold start pass null. The statics load Chromium, which recreates [profile] under the
      *  delete, so a resumed wipe failed this step on every launch: each launch re-ran the whole
      *  wipe and erased whatever pairing had been made since. With nothing loaded, the directory
-     *  is all of WebView's state. Its delete reports false, not throws. */
-    internal suspend fun clearWebViewProfile(profile: File, clearLiveWebView: (suspend () -> Unit)?) {
+     *  is all of WebView's state. Its delete reports false, not throws.
+     *
+     *  True when nothing is left. False when only files are left that a WebView still running wrote after it
+     *  was cleared: they are no reason to keep the next account out, and the next start deletes them. */
+    internal suspend fun clearWebViewProfile(profile: File, clearLiveWebView: (suspend () -> Unit)?): Boolean {
         clearLiveWebView?.invoke()
-        if (profile.exists() && !profile.deleteRecursively()) {
+        val clearedAt = System.currentTimeMillis()
+        // Again when it fails: a WebView that is still open may have written a file in between.
+        if (!profile.exists() || (1..3).any { profile.deleteRecursively() }) return true
+        if (clearLiveWebView == null || profile.walk().any { it.isFile && it.lastModified() < clearedAt }) {
             throw IOException("Failed to delete the WebView profile directory")
         }
+        return false
+    }
+
+    private fun webViewProfile(appContext: Context) = File(appContext.dataDir, "app_webview")
+
+    /** Before any screen, so nothing has loaded WebView yet. */
+    private fun deleteOwedWebViewFiles(appContext: Context) {
+        val prefs = appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_WEBVIEW_OWED, false)) return
+        if (webViewProfile(appContext).deleteRecursively()) prefs.edit().remove(KEY_WEBVIEW_OWED).commit()
+        else android.util.Log.e(TAG, "WebView's files are still there; the next start tries again")
     }
 
     /** CALLER_IS_SYNCADAPTER makes the delete immediate; these rows live outside the sandbox. */
@@ -679,6 +704,8 @@ object SecurityWipe {
     /** Fires when the encrypted app-lock file is empty while the marker says a lock was set. */
     suspend fun enforceTripwire(context: Context): WipeResult? {
         val appContext = context.applicationContext
+
+        deleteOwedWebViewFiles(appContext)
 
         // Resume first: the interrupted run may have deleted the state tripwireBroken() reads.
         abandonedWipe(appContext)?.let {

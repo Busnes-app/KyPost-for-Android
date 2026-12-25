@@ -103,6 +103,10 @@ object PullScheduler {
         .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
         .build()
 
+    fun cancelNow(context: Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(NOW_WORK_NAME)
+    }
+
     fun cancelPeriodic(context: Context) {
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_WORK_NAME)
     }
