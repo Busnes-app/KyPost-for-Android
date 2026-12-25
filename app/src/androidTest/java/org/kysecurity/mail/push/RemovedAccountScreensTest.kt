@@ -16,6 +16,9 @@ import androidx.test.runner.lifecycle.Stage
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -81,6 +84,9 @@ class RemovedAccountScreensTest {
         instrumentation.runOnMainSync { live().forEach { it.finish() } }
         SecurityWipe.stepObserverForTest = null
         EraseScreen.reset()
+        // In the app the process ends with the erase. Here the rest of it would delete the next test's data.
+        val gate = SecurityWipe::class.java.getDeclaredField("wipeGate").apply { isAccessible = true }.get(SecurityWipe) as Mutex
+        withTimeoutOrNull(30_000) { gate.withLock { } }
         graph.repository.clearPairing(routesDealtWith = true)
         context.getSharedPreferences("org.kysecurity.mail.wipe_state", Context.MODE_PRIVATE).edit().clear().commit()
         notifications.cancelAll()
