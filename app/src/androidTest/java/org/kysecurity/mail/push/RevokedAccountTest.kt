@@ -58,6 +58,7 @@ class RevokedAccountTest {
 
     @After
     fun clear() = runBlocking {
+        SecurityWipe.setAccountRemoved(context, false)
         RemovedAccountCover.lift() // A stop the test only plays leaves the process running.
         graph.securePairingStore.clearPairing()
         PushRuntime.invalidate()
@@ -71,6 +72,24 @@ class RevokedAccountTest {
         assertNull(graph.securePairingStore.pairing.value)
         assertEquals(emptyList<String>(), contacts.allUids())
         assertEquals("nothing is left to pause", AccessState(), graph.access.state.value)
+    }
+
+    /** The sign-in screen says it until an account is here again. */
+    @Test
+    fun theSignInScreenSaysThatTheAccountsDataIsGone() = runBlocking {
+        fun shown(): Int {
+            var seen = -1
+            ActivityScenario.launch(PushPairingActivity::class.java).use { scenario ->
+                scenario.onActivity { seen = it.findViewById<View>(org.kysecurity.mail.R.id.pushPairingAccountRemoved).visibility }
+            }
+            return seen
+        }
+        graph.endRevokedAccount(pairing)
+        assertEquals(View.VISIBLE, shown())
+
+        graph.repository.savePairing(pairing.copy(subscriberId = "sub-2", deviceId = "device-2"))
+        assertFalse(SecurityWipe.accountRemoved(context))
+        assertEquals(View.GONE, shown())
     }
 
     /** The phone may be lost, so what an ordinary unpair leaves goes too. */

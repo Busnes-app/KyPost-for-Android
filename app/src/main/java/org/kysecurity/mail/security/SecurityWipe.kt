@@ -99,6 +99,9 @@ private const val KEY_HOSTILE_LOCATION_WAS_ENABLED = "hostile_location_was_enabl
 /** See [SecurityWipe.clearWebViewProfile]: a running WebView wrote new files, which the next start deletes. */
 private const val KEY_WEBVIEW_OWED = "webview_owed"
 
+/** See [SecurityWipe.accountRemoved]. */
+private const val KEY_ACCOUNT_REMOVED = "account_removed"
+
 /** Enough to ride out a transient failure, few enough that a permanent one gets reported. */
 private const val MAX_WIPE_RESUMES = 3
 
@@ -492,6 +495,18 @@ object SecurityWipe {
     fun markAccountLeft(context: Context): Boolean =
         context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_ACCOUNT_LEFT, true).commit()
+
+    /** The server removed this phone from its account, and no account came after it: the sign-in screen says so. */
+    fun accountRemoved(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ACCOUNT_REMOVED, false)
+
+    fun setAccountRemoved(context: Context, removed: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_ACCOUNT_REMOVED, false) != removed) {
+            prefs.edit().apply { if (removed) putBoolean(KEY_ACCOUNT_REMOVED, true) else remove(KEY_ACCOUNT_REMOVED) }.commit()
+        }
+    }
 
     private fun wipeAttempts(appContext: Context): Int =
         appContext.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE).getInt(KEY_WIPE_ATTEMPTS, 0)

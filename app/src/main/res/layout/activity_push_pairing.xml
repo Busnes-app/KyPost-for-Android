@@ -130,6 +130,15 @@
                 android:layout_marginBottom="8dp" />
 
             <TextView
+                android:id="@+id/pushPairingAccountRemoved"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="@string/account_removed_sign_in"
+                android:textSize="15sp"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/pushPairingServerUrl"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

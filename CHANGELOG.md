@@ -4,7 +4,8 @@
 
 - When two separate checks confirm that this phone was removed from your account, the app now also deletes the
   attachments you saved from it, its settings and the app lock, also while it is open. If an attachment can't be
-  deleted, the notification says so.
+  deleted, the notification says so. The sign-in screen then says that the data was removed and that the app lock has
+  to be set up again.
 - Sending, saving a draft and loading attachments wait up to 90 seconds for a slow server instead of 10. If no answer
   comes after a message went out, the app says that it may already have been sent and asks before sending it again.
 - Screens open faster: the app asks the phone's key store less often and prepares its database in the background.

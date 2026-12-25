@@ -230,6 +230,7 @@ class PushRepository(
         }
         // It was about the account before. Not earlier: a pairing that could not be saved threw above.
         PushNotificationDispatcher.dismissAccountRemoved(context)
+        org.kysecurity.mail.security.SecurityWipe.setAccountRemoved(context, false)
         editPlain { prefs ->
             prefs.remove(KEY_SYNC_ERROR)
         }

@@ -946,6 +946,7 @@
     <string name="account_removed_title">This phone was removed from your account</string>
     <string name="account_removed_text_incomplete">Not everything of this account could be deleted from this phone yet. Restart the phone and open the app: it then tries again. Until that is done, no account can be added.</string>
     <string name="account_removed_text">Mail, contacts, keys and settings of this app were deleted from this phone, and so were the attachments saved from it. To use it again, pair it or sign in again.</string>
+    <string name="account_removed_sign_in">The data of your account was removed from this phone, and the app lock has to be set up again.</string>
     <plurals name="account_removed_text_files_left">
         <item quantity="one">Mail, contacts, keys and settings of this app were deleted from this phone. %1$d attachment saved from it could not be deleted: delete it in Downloads. To use the app again, pair it or sign in again.</item>
         <item quantity="other">Mail, contacts, keys and settings of this app were deleted from this phone. %1$d attachments saved from it could not be deleted: delete them in Downloads. To use the app again, pair it or sign in again.</item>

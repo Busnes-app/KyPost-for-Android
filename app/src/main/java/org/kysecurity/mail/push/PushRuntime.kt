@@ -124,7 +124,10 @@ class PushGraph(context: Context) {
                     pairing = null,
                     serverRemovedIt = true,
                     // A stop from here on leaves the wipe owed, and the next start runs it before any screen.
-                    begun = { org.kysecurity.mail.security.SecurityWipe.markOwed(appContext) },
+                    begun = {
+                        org.kysecurity.mail.security.SecurityWipe.markOwed(appContext)
+                        org.kysecurity.mail.security.SecurityWipe.setAccountRemoved(appContext, true)
+                    },
                 )
             } catch (e: Exception) {
                 // Nobody can cancel this block, so a CancellationException too is a step that failed.
