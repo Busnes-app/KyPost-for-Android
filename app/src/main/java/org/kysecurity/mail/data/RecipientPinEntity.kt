@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Query
 import androidx.room.Upsert
+import org.kysecurity.mail.mail.addressKey
 
 /**
  * A key verified on this device (the PGP QR flow) for one address. While an address has a pin,
@@ -13,7 +14,7 @@ import androidx.room.Upsert
  */
 @Entity(tableName = "recipient_pins", primaryKeys = ["address", "fingerprint"])
 data class RecipientPinEntity(
-    /** Lowercased, trimmed. */
+    /** [org.kysecurity.mail.mail.addressKey]; rows from before it are lowercased and trimmed only. */
     val address: String,
     /** Empty when the key would not fingerprint; the sender refuses such a pin. */
     val fingerprint: String,
@@ -23,8 +24,15 @@ data class RecipientPinEntity(
 
 @Dao
 interface RecipientPinDao {
-    @Query("SELECT * FROM recipient_pins WHERE address = :address")
-    suspend fun forAddress(address: String): List<RecipientPinEntity>
+    @Query("SELECT * FROM recipient_pins")
+    suspend fun all(): List<RecipientPinEntity>
+
+    /** However the address was written when it was pinned: a miss would skip the pin in silence.
+     *  Compared here, since SQL can't; the table holds only keys checked in person. */
+    suspend fun forAddress(address: String): List<RecipientPinEntity> {
+        val key = addressKey(address)
+        return all().filter { addressKey(it.address) == key }
+    }
 
     @Upsert
     suspend fun upsertAll(pins: List<RecipientPinEntity>)

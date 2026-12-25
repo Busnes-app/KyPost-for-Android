@@ -33,6 +33,7 @@ import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.mail.PendingMail
 import org.kysecurity.mail.mail.QuotedHtmlSanitizer
 import org.kysecurity.mail.mail.addressFromHeader
+import org.kysecurity.mail.mail.splitHeaderList
 import org.kysecurity.mail.mail.replyAllRecipients
 import org.kysecurity.mail.mail.userFacingMessage
 import org.kysecurity.mail.pgp.AndroidVaultOpener
@@ -212,8 +213,8 @@ class EmailDetailActivity : LockedActivity() {
         val emailPreview = intent.getStringExtra("email_preview").orEmpty()
         val emailBodyMode = intent.getStringExtra("email_body_mode").orEmpty()
         // The row's own recipients, so Reply All has them even if the body fetch fails.
-        toRecipients = splitAddresses(intent.getStringExtra("email_sent_to").orEmpty())
-        ccRecipients = splitAddresses(intent.getStringExtra("email_cc").orEmpty())
+        toRecipients = splitHeaderList(intent.getStringExtra("email_sent_to").orEmpty())
+        ccRecipients = splitHeaderList(intent.getStringExtra("email_cc").orEmpty())
         val hasAttachments = intent.getBooleanExtra("email_has_attachments", false)
         val pgpEncrypted = intent.getBooleanExtra("email_pgp_encrypted", false)
         // An unencrypted message was never going to become CLIENT_PROTECTED, so do not hold Reply.
@@ -491,7 +492,7 @@ class EmailDetailActivity : LockedActivity() {
             loading.visibility = android.view.View.GONE
             imagesBlockedBar.visibility = if (hasRemoteImages) View.VISIBLE else View.GONE
             renderPgpBar(pgpState, pgpDecryptError, serverUrl, webmailUrl, nothingToRender, fetchFailure, emailFolder, emailId, emailSender)
-            renderEncryptionBadge(pgpState)
+            renderEncryptionBadge(org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(pgpState)?.let { org.kysecurity.mail.pgp.OpenedBadge(it) })
             applyReplyForwardAvailability(pgpState)
             if (content != null) {
                 toRecipients = content.toAddresses
@@ -696,29 +697,27 @@ class EmailDetailActivity : LockedActivity() {
         }
     }
 
-    /** Shows "Encrypted on arrival" when the decrypted root carries the arrival-seal downgrade
-     *  marker, or "PGP: encrypted" / "PGP: could not decrypt" otherwise. */
-    private fun renderEncryptionBadge(
-        state: PgpMessageState,
-        protection: org.kysecurity.mail.pgp.MessageProtection? = null,
-    ) {
+    /** Null hides it: not encrypted, or not opened yet. */
+    private fun renderEncryptionBadge(badge: org.kysecurity.mail.pgp.OpenedBadge?) {
         pgpProtectionDetails.visibility = View.GONE
         pgpProtectionDetails.text = ""
         pgpEncryptedBadge.setOnClickListener(null)
-        val label = org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(state, protection)
-        pgpEncryptedBadge.visibility = if (label == null) View.GONE else View.VISIBLE
-        if (label == null) return
-        pgpEncryptedBadge.setText(label)
+        pgpEncryptedBadge.isClickable = false
+        pgpEncryptedBadge.visibility = if (badge == null) View.GONE else View.VISIBLE
+        if (badge == null) return
+        pgpEncryptedBadge.setText(badge.label)
         applyStatusBadgeTheme(
             this,
             pgpEncryptedBadge,
-            if (state == PgpMessageState.DECRYPT_FAILED) StatusTone.DANGER else StatusTone.SUCCESS,
+            when {
+                badge.label == R.string.email_pgp_badge_decrypt_failed -> StatusTone.DANGER
+                badge.copies != null -> StatusTone.WARNING
+                else -> StatusTone.SUCCESS
+            },
         )
-        if (protection != null && state != PgpMessageState.DECRYPT_FAILED) {
-            val detailRes = when (protection) {
-                org.kysecurity.mail.pgp.MessageProtection.ARRIVAL -> R.string.email_pgp_protection_arrival_details
-            }
-            pgpProtectionDetails.setText(detailRes)
+        if (badge.protection != null || badge.copies != null) {
+            pgpProtectionDetails.text =
+                badge.copies?.let(::copiesText) ?: getString(R.string.email_pgp_protection_arrival_details)
             pgpEncryptedBadge.isClickable = true
             pgpEncryptedBadge.isFocusable = true
             pgpEncryptedBadge.setOnClickListener {
@@ -726,6 +725,20 @@ class EmailDetailActivity : LockedActivity() {
                     if (pgpProtectionDetails.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             }
         }
+    }
+
+    private fun copiesText(copies: org.kysecurity.mail.pgp.SentCopies): String {
+        fun line(people: org.kysecurity.mail.pgp.CopyRecipients, named: Int, unclear: Int): String {
+            if (people.shown.isEmpty()) return getString(unclear)
+            val list = people.shown.joinToString(", ")
+            return getString(named, if (people.hidden) getString(R.string.email_pgp_copies_others, list) else list)
+        }
+        return listOfNotNull(
+            line(copies.encrypted, R.string.email_pgp_copies_encrypted, R.string.email_pgp_copies_encrypted_unclear)
+                .takeIf { copies.encrypted.any },
+            line(copies.readable, R.string.email_pgp_copies_readable, R.string.email_pgp_copies_readable_unclear),
+            getString(R.string.email_pgp_copies_note),
+        ).joinToString(" ")
     }
 
     /** Shared by [renderPgpBar] and [renderReadOutcome] so the wording cannot drift. */
@@ -816,9 +829,9 @@ class EmailDetailActivity : LockedActivity() {
                 imagesBlockedBar.visibility = if (plainText == null && rendered.hasRemoteImages) View.VISIBLE else View.GONE
                 // The real subject from the encrypted part's protected headers; the envelope one is a placeholder.
                 outcome.body.protectedSubject?.let { subjectView.text = it }
-                if (outcome.protection != null) {
-                    renderEncryptionBadge(PgpMessageState.CLIENT_PROTECTED, outcome.protection)
-                }
+                renderEncryptionBadge(
+                    org.kysecurity.mail.pgp.openedBadge(outcome, inSent = specialFolderOf(emailFolder()) == SpecialFolder.SENT),
+                )
                 // The verdict actually safe to display — see displaySignatureVerdict's KDoc for why
                 // this can differ from outcome.signature itself.
                 val verdict = displaySignatureVerdict(outcome)
@@ -895,7 +908,7 @@ class EmailDetailActivity : LockedActivity() {
 
     /** Padlock and webmail button appear together, except when [webmailUnavailable]. */
     private fun showLocked(notice: String) {
-        pgpProtectionDetails.visibility = View.GONE
+        renderEncryptionBadge(null)
         webView.visibility = View.GONE
         plainTextScroll.visibility = View.GONE
         // Otherwise the decrypted plaintext DOM from an earlier Decrypted render lives on behind
@@ -1156,6 +1169,13 @@ class EmailDetailActivity : LockedActivity() {
             Toast.makeText(this, R.string.rsvp_no_address, Toast.LENGTH_LONG).show()
             return false
         }
+        // The reply is readable, so nobody on this server may get it. Nothing else has asked yet.
+        val checked = pgp.hostedCheck(listOf(event.organizer))
+        val permitted = if (checked.account == account) org.kysecurity.mail.pgp.readableReply(checked.check) else org.kysecurity.mail.pgp.ReadableReply.UNKNOWN
+        if (permitted != org.kysecurity.mail.pgp.ReadableReply.ALLOWED) {
+            if (!isFinishing && !isDestroyed) explainNoMailReply(permitted, event.organizer)
+            return false
+        }
         // Answering as an alias must also send from it, or the organizer sees a stranger reply.
         // Compared with the relay's own From, not addresses[0]: that is an alias when the login isn't an address.
         val sendAs = attendee.takeUnless { it.equals(pgp.accountAddress().trim(), ignoreCase = true) }.orEmpty()
@@ -1177,6 +1197,7 @@ class EmailDetailActivity : LockedActivity() {
                 if (!rsvpTracker.confirmMail(key)) return@setPositiveButton
                 sending = true
                 val draft = org.kysecurity.mail.mail.rsvpDraft(event, attendee, answer, java.time.Instant.now(), sendAs)
+                    .let { if (checked.check == org.kysecurity.mail.pgp.HostedCheck.NotHosted) it else it.copy(to = oneFormOf(it.to)) }
                 sendRsvp(key, draft, account, session) { rememberAnswer(applicationContext, event, attendee, answer) }
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -1187,6 +1208,20 @@ class EmailDetailActivity : LockedActivity() {
             }
             .showThemed()
         return true
+    }
+
+    private fun explainNoMailReply(why: org.kysecurity.mail.pgp.ReadableReply, organizer: String) {
+        rsvpDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setMessage(
+                when (why) {
+                    org.kysecurity.mail.pgp.ReadableReply.ON_THIS_SERVER -> getString(R.string.rsvp_mail_on_this_server, organizer)
+                    org.kysecurity.mail.pgp.ReadableReply.NO_ADDRESS -> getString(R.string.rsvp_mail_no_address, organizer)
+                    else -> getString(R.string.rsvp_mail_unchecked)
+                },
+            )
+            .setPositiveButton(android.R.string.ok, null)
+            .setOnDismissListener { rsvpDialog = null }
+            .showThemed()
     }
 
     /** On the mail executor, so leaving the screen does not cancel a reply already on its way. */

@@ -44,6 +44,8 @@ internal data class DecryptedBody(
     val hasDetachedSignature: Boolean = false,
     /** Root Content-Type header of the decrypted entity; used to recognize arrival-sealed wrappers. */
     val rootContentType: String? = null,
+    /** What the root records about the copies of a sent message, if it does. */
+    val sentCopies: SentCopies? = null,
 ) {
     /** Redacted: every field is a decrypted message. Enforced by `SourceRulesTest`. */
     override fun toString(): String = "DecryptedBody(redacted)"
@@ -158,6 +160,10 @@ internal object PgpMimeReader {
             attachmentsOmitted = omitted,
             hasDetachedSignature = hasDetachedSignature,
             rootContentType = rootContentType,
+            sentCopies = sentCopiesOf(
+                message.getHeader("X-KyPost-Encrypted-Recipients", ","),
+                message.getHeader("X-KyPost-Readable-Recipients", ","),
+            ),
         )
     }.getOrNull()
 

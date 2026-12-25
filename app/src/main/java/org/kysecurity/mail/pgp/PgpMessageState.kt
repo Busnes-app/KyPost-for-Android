@@ -60,11 +60,36 @@ fun classifyMessageProtection(rootContentType: String?): MessageProtection? {
     return null
 }
 
-/** The reader's encryption badge: arrival-sealed downgrade when marked, generic encrypted otherwise. Null: not encrypted. */
+/** The reader's encryption badge before this device has opened anything: "encrypted" only for what the
+ *  server opened. What the server merely calls encrypted gets none; see [openedBadge]. */
 @androidx.annotation.StringRes
-fun pgpEncryptionBadgeOf(state: PgpMessageState, protection: MessageProtection? = null): Int? = when {
-    state == PgpMessageState.NONE -> null
-    state == PgpMessageState.DECRYPT_FAILED -> org.kysecurity.mail.R.string.email_pgp_badge_decrypt_failed
+fun pgpEncryptionBadgeOf(state: PgpMessageState): Int? = when (state) {
+    PgpMessageState.DECRYPT_FAILED -> org.kysecurity.mail.R.string.email_pgp_badge_decrypt_failed
+    PgpMessageState.DECRYPTED_BY_SERVER -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted
+    PgpMessageState.NONE, PgpMessageState.CLIENT_PROTECTED, PgpMessageState.BODY_UNAVAILABLE -> null
+}
+
+/** [label], and the [copies] or [protection] its details explain. */
+internal data class OpenedBadge(
+    @androidx.annotation.StringRes val label: Int,
+    val protection: MessageProtection? = null,
+    val copies: SentCopies? = null,
+)
+
+/** The badge of a message this device opened; null when it was not encrypted. Anybody can write the
+ *  headers that record copies into a message of theirs, so they count only [inSent]. */
+internal fun openedBadge(opened: ReadOutcome.Decrypted, inSent: Boolean): OpenedBadge? {
+    if (!opened.wasEncrypted) return null
+    val copies = opened.sentCopies.takeIf { inSent }
+    return OpenedBadge(openedLabel(opened.protection, copies), opened.protection, copies)
+}
+
+/** What a Sent copy records about a readable copy comes first, then the arrival-sealed downgrade when
+ *  marked, generic encrypted otherwise. */
+@androidx.annotation.StringRes
+private fun openedLabel(protection: MessageProtection?, copies: SentCopies?): Int = when {
+    copies != null && copies.encrypted.any -> org.kysecurity.mail.R.string.email_pgp_badge_partly_encrypted
+    copies != null -> org.kysecurity.mail.R.string.email_pgp_badge_not_end_to_end
     protection == MessageProtection.ARRIVAL -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted_on_arrival
     else -> org.kysecurity.mail.R.string.email_pgp_badge_encrypted
 }

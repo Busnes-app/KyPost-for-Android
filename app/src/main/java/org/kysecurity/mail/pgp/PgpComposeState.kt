@@ -11,6 +11,8 @@ data class PgpComposeState(
     val handoffToWebmail: Boolean,
     /** Encrypt here and send via `/api/mail/send-pgp` — client custody on an enrolled device. */
     val clientSide: Boolean = false,
+    /** A draft may go to the server readable. Never on a hosted one. */
+    val readableDrafts: Boolean = true,
 )
 
 // Unknown (null) hides everything; an unrecognized protection degrades to "not server".
@@ -37,6 +39,8 @@ internal enum class DraftHandoffMode { ENCRYPT_AND_SAVE, OPEN_WITHOUT_SAVE, REFU
 internal fun draftHandoffMode(
     hasIdentity: Boolean?, protection: String?, enrolled: Boolean, accountAddress: String,
 ): DraftHandoffMode = when {
+    // Nothing is saved, so nothing readable is stored; the user is told before webmail opens.
+    hasIdentity == false || hasIdentity == true && protection == PROTECTION_SERVER -> DraftHandoffMode.OPEN_WITHOUT_SAVE
     hasIdentity != true || protection != PROTECTION_CLIENT -> DraftHandoffMode.REFUSE
     !enrolled -> DraftHandoffMode.OPEN_WITHOUT_SAVE
     accountAddress.isBlank() -> DraftHandoffMode.REFUSE

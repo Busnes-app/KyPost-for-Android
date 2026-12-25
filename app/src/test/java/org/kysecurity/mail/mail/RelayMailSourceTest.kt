@@ -823,6 +823,28 @@ class RelayMailSourceTest {
         assertTrue(outcome is MailOutcome.CertificateMismatch)
     }
 
+    /** A hosted server's rule. The plain route adds clientSideNeeded for older apps; the code wins. */
+    @Test
+    fun send409EncryptionRequired_winsOverClientSideNeeded() {
+        for ((noKey, clientSide) in listOf("""["b@example.com"]""" to "", "[]" to ""","clientSideNeeded":true""")) {
+            val body = """{"error":"Nothing was sent.","code":"encryption_required","recipients":["a@example.com","b@example.com"],"noKey":$noKey$clientSide}"""
+            val source = RelayMailSource(
+                pairingProvider = { testPairing() },
+                cursorProvider = FakeMailCursorProvider(),
+                callFactory = FakeCallFactory { request -> jsonResponse(request, body, code = 409) },
+            )
+
+            val outcome = source.sendMail(MailDraft(to = "a@example.com", subject = "s", body = "b"))
+
+            val expected = if (clientSide.isEmpty()) listOf("b@example.com") else emptyList()
+            assertEquals(
+                MailOutcome.EncryptionRequired(listOf("a@example.com", "b@example.com"), expected, "Nothing was sent."),
+                outcome,
+            )
+            assertTrue("nothing went out, so asking again is safe", outcome.refusedBeforeSending())
+        }
+    }
+
     @Test
     fun send409WithClientSideNeeded_mapsToClientSideNeeded() {
         val body = """{"error":"this account's PGP key is end-to-end protected, so the server cannot sign or encrypt on your behalf","clientSideNeeded":true}"""
@@ -2359,5 +2381,52 @@ class RelayMailSourceTest {
             val outcome = sourceAnswering(body).first.fetchOlder("INBOX", 50, "41")
             assertTrue("$body gave $outcome", outcome is MailOutcome.UpstreamFailure)
         }
+    }
+
+    @Test
+    fun mailboxAddresses_areThoseOfEveryMailboxOfThatAccount_andAnErrorIsNotNone() {
+        val account = testPairing().mailAccount()
+        fun answering(code: Int, body: String, of: MailAccount = account) = RelayMailSource(
+            { testPairing() }, FakeMailCursorProvider(), callFactory = FakeCallFactory { request -> jsonResponse(request, body, code) },
+        ).mailboxAddresses(of)
+
+        val both = """{"mailboxes":[{"id":"b","kind":"extra","addresses":[{"address":"team@second.invalid"}]},
+            {"id":"a","kind":"primary","addresses":[{"address":"me@example.invalid","kind":"primary"}]}]}"""
+        assertEquals(listOf("team@second.invalid", "me@example.invalid"), (answering(200, both) as MailOutcome.Success).value)
+        assertTrue(answering(404, "404 page not found") !is MailOutcome.Success)
+        assertTrue(answering(200, both, account.copy(subscriberId = "another")) !is MailOutcome.Success)
+    }
+
+    @Test
+    fun aFullLookupLimitIsNotALockout() {
+        val outcome = RelayMailSource(
+            { testPairing() }, FakeMailCursorProvider(),
+            callFactory = FakeCallFactory { request -> jsonResponse(request, """{"code":"key_lookup_limit"}""", 429) },
+        ).sendMail(MailDraft(to = "a@example.invalid", subject = "s", body = "b"), null)
+        assertEquals(KEY_LOOKUP_LIMIT_MESSAGE, outcome.userFacingMessage())
+    }
+
+    /** Checked on the pairing that signs the request, so a pairing swapped in meanwhile sends nothing. */
+    @Test
+    fun anEncryptedMessageLeavesOnlyAsTheAccountItWasCheckedFor() {
+        val factory = FakeCallFactory { request -> jsonResponse(request, """{"sentSaved":true}""") }
+        val source = RelayMailSource({ testPairing() }, FakeMailCursorProvider(), callFactory = factory)
+        val message = ClientEncryptedMessage("me@example.invalid", listOf("a@example.invalid"), emptyList(), emptyList(), emptyList(), "")
+        val another = message.copy(account = testPairing().mailAccount().copy(serverUrl = "https://another.example.com"))
+        assertTrue(source.sendClientEncrypted(another) is MailOutcome.Unauthorized)
+        assertEquals(0, factory.requests.size)
+        assertTrue(source.sendClientEncrypted(message.copy(account = testPairing().mailAccount())) is MailOutcome.Success)
+    }
+
+    @Test
+    fun aReadableDraftNeverGoesToAHostedServer() {
+        val callFactory = BodyRecordingCallFactory { request -> jsonResponse(request, """{"ok":true}""") }
+        val source = RelayMailSource(
+            pairingProvider = { testPairing().copy(serverUrl = "https://mail.krotri.app") },
+            cursorProvider = FakeMailCursorProvider(),
+            callFactory = callFactory,
+        )
+        assertTrue(source.saveDraft(MailDraft(to = "bob@example.com", subject = "hi", body = "hello")) is MailOutcome.BadRequest)
+        assertEquals(0, callFactory.bodies.size)
     }
 }

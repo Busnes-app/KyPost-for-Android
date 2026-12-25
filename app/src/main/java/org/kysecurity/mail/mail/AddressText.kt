@@ -21,6 +21,47 @@ fun addressFromHeader(raw: String): String {
     return if (candidate.contains('@')) candidate else ""
 }
 
+/** The entries of a comma-separated address list, trimmed, without empty ones. A comma inside a
+ *  quoted name splits nothing; a quote that never closes is an ordinary character. For what somebody
+ *  types: in a received header the sender chose the names, see [splitHeaderList]. */
+fun splitRecipients(list: String): List<String> = splitOutsideQuotes(list) ?: list.split(',').clean()
+
+/** Whether [typed] ends inside a quoted name, where a comma or a space belongs to it. */
+fun endsInsideQuotes(typed: String): Boolean = typed.isNotEmpty() && splitOutsideQuotes(typed) == null
+
+private fun splitOutsideQuotes(list: String): List<String>? {
+    val entries = mutableListOf(StringBuilder())
+    var quoted = false
+    var escaped = false
+    for (char in list) {
+        if (char == '"' && !escaped) quoted = !quoted
+        escaped = char == '\\' && quoted && !escaped
+        if (char == ',' && !quoted) entries += StringBuilder() else entries.last().append(char)
+    }
+    return entries.map { it.toString() }.clean().takeUnless { quoted }
+}
+
+/** The entries of received address lists, each once. The server writes `name <address>`, the name in
+ *  quotes when it has a comma: a quote counts at the start of an entry only, and one that never
+ *  closes keeps the rest together, so no name can hold an entry of its own. Webmail's rule. */
+fun splitHeaderList(vararg headers: String): List<String> = headers.flatMap { header ->
+    val entries = mutableListOf(StringBuilder())
+    var quoted = false
+    var escaped = false
+    for (char in header) {
+        if (char == ',' && !quoted) {
+            entries += StringBuilder()
+            continue
+        }
+        if (char == '"' && !escaped) quoted = !quoted && entries.last().isBlank()
+        escaped = char == '\\' && quoted && !escaped
+        entries.last().append(char)
+    }
+    entries.map { it.toString() }.clean()
+}.distinctBy { it.lowercase() }
+
+private fun List<String>.clean() = map { it.trim() }.filter { it.isNotEmpty() }
+
 /** Sender, To and Cc without the user's [own] addresses, unless nobody else is left. */
 fun replyAllRecipients(sender: String, to: List<String>, cc: List<String>, own: List<String>): List<String> {
     val all = (listOf(sender) + to + cc).map(::addressFromHeader)
@@ -45,7 +86,7 @@ fun plusBase(address: String): String {
 fun replyFromAddress(sentTo: String, cc: String, own: List<String>, delivered: List<String>?): String? {
     val mine = own.mapTo(HashSet()) { it.lowercase() }
     fun isMine(address: String) = address in mine || plusBase(address) in mine
-    val headers = org.kysecurity.mail.splitAddresses(sentTo, cc).map { addressFromHeader(it).lowercase() }.filter { it.isNotBlank() }
+    val headers = splitHeaderList(sentTo, cc).map { addressFromHeader(it).lowercase() }.filter { it.isNotBlank() }
     if (delivered == null) return headers.firstOrNull(::isMine) ?: ""
     val got = delivered.mapTo(LinkedHashSet()) { it.lowercase() }
     return headers.firstOrNull { (it in got || plusBase(it) in got) && isMine(it) } ?: got.firstOrNull { it in mine }

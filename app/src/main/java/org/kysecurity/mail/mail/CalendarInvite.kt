@@ -350,6 +350,7 @@ fun MailOutcome<*>.refusedBeforeSending(): Boolean = when (this) {
     is MailOutcome.ServiceUnavailable,
     is MailOutcome.CertificateMismatch,
     is MailOutcome.ClientSideNeeded,
+    is MailOutcome.EncryptionRequired,
     is MailOutcome.RateLimited,
     is MailOutcome.EncryptionSetupRequired,
     -> true

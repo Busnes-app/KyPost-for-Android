@@ -1,6 +1,8 @@
 package org.kysecurity.mail.mail
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 // The real address is the LAST angle-addr; vectors are shared with the webmail and Linux clients.
@@ -126,5 +128,59 @@ class AddressTextTest {
     fun replyFrom_withoutAReceipt_takesTheUsersOwnHeaderAddress_elseTheDefault() {
         assertEquals("me+a@example.invalid", replyFromAddress("a@b.invalid", "Me <me+a@example.invalid>", own, null))
         assertEquals("", replyFromAddress("a@b.invalid", "", own, null))
+    }
+
+    @Test
+    fun aListIsSplitOutsideQuotedNames() {
+        for ((list, entries) in mapOf(
+            "a@x.test, b@y.test" to listOf("a@x.test", "b@y.test"),
+            "\"Smith, Bob\" <bob@x.test>,b@y.test" to listOf("\"Smith, Bob\" <bob@x.test>", "b@y.test"),
+            "\"5\\\" pipe, Bob\" <bob@x.test>, b@y.test" to listOf("\"5\\\" pipe, Bob\" <bob@x.test>", "b@y.test"),
+            // A quote that never closes is no quote.
+            "5\" pipe <bob@x.test>, b@y.test" to listOf("5\" pipe <bob@x.test>", "b@y.test"),
+            " , ," to emptyList(),
+        )) assertEquals(list, entries, splitRecipients(list))
+    }
+
+    /** The server's form of names a sender wrote to look like more entries, now and before. */
+    @Test
+    fun aSendersNameHoldsNoEntryOfItsOwn() {
+        for (entry in listOf(
+            """"x, evil@planted.test, \\" <real@x.test>""",
+            """"x, evil@planted.test, \\\"" <real@x.test>""",
+            """"x\", evil@planted.test, \"y" <real@x.test>""",
+            """"x\\\", <evil@planted.test>, \\\\" <real@x.test>""",
+            """"x, evil@planted.test, \" <real@x.test>""",
+        )) {
+            assertEquals("real@x.test", addressFromHeader(entry))
+            assertEquals(entry, listOf("carol@x.test", "real@x.test"), splitHeaderList("carol@x.test, $entry").map(::addressFromHeader))
+            assertEquals(entry, listOf("real@x.test", "bob@x.test"), replyAllRecipients(entry, splitHeaderList(entry), listOf("bob@x.test"), emptyList()))
+        }
+        val lone = "5\" pipe <a@x.test>, \"S, evil@planted.test, B\" <b@x.test>, 6\" pipe <c@x.test>"
+        assertEquals(listOf("a@x.test", "b@x.test", "c@x.test"), splitHeaderList(lone).map(::addressFromHeader))
+        assertEquals(listOf("a@x.test"), splitHeaderList("a@x.test", " A@x.test, "))
+    }
+
+    @Test
+    fun aQuotedNameEndsAtItsOwnQuote() {
+        for (open in listOf("\"Smith,", "\"Bob \\\"B,", "\"Bob \\\"B\\\" ")) assertTrue(open, endsInsideQuotes(open))
+        for (closed in listOf("", "bob@x.test,", "\"Smith, Bob\" ", "\"Bob \\\"B\\\"\" ")) assertFalse(closed, endsInsideQuotes(closed))
+    }
+
+    @Test
+    fun aConsentCoversOneMessageOnly() {
+        val file = OutgoingAttachment("a.txt", "text/plain", byteArrayOf(1))
+        val message = MailDraft(
+            to = "\"Smith, Bob\" <bob@x.test>", cc = "c@x.test", bcc = "d@x.test", subject = "s", body = "b", mode = "html",
+            attachments = listOf(file), sign = true, encrypt = true, from = "me@x.test", account = MailAccount("1", "https://x.test"),
+        )
+        assertTrue(message.isSameMessageAs(message.copy(to = "bob@X.test", allowPickupFallback = true, replyToMessageId = "1", attachments = listOf(file))))
+        val changed = listOf(
+            message.copy(to = "bob@x.test,eve@x.test"), message.copy(cc = ""), message.copy(bcc = "c@x.test"),
+            message.copy(subject = "t"), message.copy(body = "c"), message.copy(attachments = emptyList()),
+            message.copy(sign = false), message.copy(encrypt = false), message.copy(from = "you@x.test"),
+            message.copy(account = MailAccount("2", "https://x.test")),
+        )
+        changed.forEachIndexed { i, other -> assertFalse("change $i", message.isSameMessageAs(other)) }
     }
 }

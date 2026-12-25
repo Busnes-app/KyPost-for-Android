@@ -2,10 +2,13 @@ package org.kysecurity.mail.mail
 
 import org.kysecurity.mail.Email
 import org.kysecurity.mail.executeDecoding
+import org.kysecurity.mail.contacts.requiresEncryptedBook
 import org.kysecurity.mail.executeSync
 import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.pgp.OUTER_PLACEHOLDER_SUBJECT
+import org.kysecurity.mail.pgp.isKeyLookupLimit
 import org.kysecurity.mail.push.PairingData
+import org.kysecurity.mail.push.pairingUrl
 import org.kysecurity.mail.push.pairingUrlHost
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -307,6 +310,10 @@ class RelayMailSource(
     override fun saveDraft(draft: MailDraft, onCall: (Call) -> Unit): MailOutcome<Unit> {
         val pairing = pairingProvider() ?: return MailOutcome.Unauthorized("Device is not paired")
         val base = baseUrl(pairing, "/api/mail/draft") ?: return MailOutcome.BadRequest("Server URL is not valid")
+        // This route takes the text readable; Compose doesn't offer it there, whatever it knew then.
+        if (pairingUrl(pairing.serverUrl)?.requiresEncryptedBook() == true) {
+            return MailOutcome.BadRequest("Not saved: this server keeps only encrypted drafts. Continue in webmail.")
+        }
         val body = json.encodeToString(draft.toWireDto())
         val request = Request.Builder().url(base).post(oneShot(body.toRequestBody(JSON_MEDIA_TYPE)))
             .authed(pairing)
@@ -355,6 +362,9 @@ class RelayMailSource(
 
     override fun sendClientEncrypted(message: ClientEncryptedMessage, onCall: (Call) -> Unit): MailOutcome<MailSendOutcome> {
         val pairing = pairingProvider() ?: return MailOutcome.Unauthorized("Device is not paired")
+        if (message.account != null && message.account != pairing.mailAccount()) {
+            return MailOutcome.Unauthorized("The message belongs to a different account")
+        }
         val base = baseUrl(pairing, "/api/mail/send-pgp")
             ?: return MailOutcome.BadRequest("Server URL is not valid")
         val body = json.encodeToString(
@@ -500,21 +510,34 @@ class RelayMailSource(
         }
     }
 
-    override fun ownAddresses(): MailOutcome<List<String>> {
+    override fun ownAddresses(): MailOutcome<List<String>> = mailboxes(null) { mailboxes ->
+        // This app reads and sends as the primary mailbox only.
+        val primary = mailboxes.firstOrNull { it.kind == "primary" } ?: mailboxes.firstOrNull()
+        // The primary address first: a plaintext draft can keep no other (see plainDraftKeepsFrom).
+        primary?.addresses.orEmpty().sortedBy { it.kind != "primary" }
+    }
+
+    override fun mailboxAddresses(account: MailAccount): MailOutcome<List<String>> =
+        mailboxes(account) { mailboxes -> mailboxes.flatMap { it.addresses } }
+
+    /** The [pick]ed addresses of `GET /api/mailboxes`. */
+    private fun mailboxes(
+        account: MailAccount?,
+        pick: (List<RelayMailboxDto>) -> List<RelayMailboxAddressDto>,
+    ): MailOutcome<List<String>> {
         val pairing = pairingProvider() ?: return MailOutcome.Unauthorized("Device is not paired")
+        if (account != null && account != pairing.mailAccount()) {
+            return MailOutcome.Unauthorized("The mailboxes belong to a different account")
+        }
         val base = baseUrl(pairing, "/api/mailboxes") ?: return MailOutcome.BadRequest("Server URL is not valid")
         val request = Request.Builder().url(base).get().authed(pairing).build()
         return execute(request) { code, body ->
             // A relay without native mailboxes (older than KyPost-Server #665's base) has none.
-            if (code == 404) return@execute MailOutcome.Success(emptyList())
+            if (code == 404 && account == null) return@execute MailOutcome.Success(emptyList())
             if (code != 200) return@execute mapErrorCode(code, body)
             val parsed = runCatching { json.decodeFromString<RelayMailboxesDto>(body) }.getOrNull()
                 ?: return@execute MailOutcome.UpstreamFailure("Malformed mailboxes response")
-            // This app reads and sends as the primary mailbox only.
-            val primary = parsed.mailboxes.firstOrNull { it.kind == "primary" } ?: parsed.mailboxes.firstOrNull()
-            // The primary address first: a plaintext draft can keep no other (see plainDraftKeepsFrom).
-            val addresses = primary?.addresses.orEmpty().sortedBy { it.kind != "primary" }
-            MailOutcome.Success(addresses.map { it.address.trim() }.filter { it.contains('@') })
+            MailOutcome.Success(pick(parsed.mailboxes).map { it.address.trim() }.filter { it.contains('@') })
         }
     }
 
@@ -669,13 +692,19 @@ class RelayMailSource(
     }
 
     private fun <T> rateLimited(rawBody: String, retryAfter: String?): MailOutcome<T> =
-        MailOutcome.RateLimited(
+        if (isKeyLookupLimit(429, rawBody)) MailOutcome.BadRequest(KEY_LOOKUP_LIMIT_MESSAGE) else MailOutcome.RateLimited(
             message = rawBody.ifBlank { "Too many requests" },
             retryAfterSeconds = parseRetryAfterSeconds(retryAfter),
         )
 
     private fun mutationOutcome(code: Int, rawBody: String): MailOutcome<Unit> =
         if (code == 200) MailOutcome.Success(Unit) else mapErrorCode(code, rawBody)
+
+    /** First of the 409s: the plain send route adds `clientSideNeeded` to it for older apps. */
+    private fun encryptionRequired(rawBody: String): MailOutcome.EncryptionRequired? =
+        runCatching { json.decodeFromString<RelayEncryptionRequiredDto>(rawBody) }.getOrNull()
+            ?.takeIf { it.code == "encryption_required" }
+            ?.let { MailOutcome.EncryptionRequired(it.recipients, it.noKey, it.error) }
 
     // 429 is deliberately absent here: it needs the Retry-After header, which this signature
     // can't see, so it is short-circuited in [execute] and [downloadAttachment] instead. The
@@ -692,7 +721,7 @@ class RelayMailSource(
         // Two PGP refusals share this status. clientSideNeeded is checked first to match the
         // server's own precedence: a client-custody account cannot encrypt server-side at all, so
         // its keyless recipients are beside the point and a pickup dialog would be nonsense.
-        409 -> when {
+        409 -> encryptionRequired(rawBody) ?: when {
             rawBody.contains(CLIENT_SIDE_NEEDED_MARKER, ignoreCase = true) ->
                 MailOutcome.ClientSideNeeded(rawBody)
             rawBody.contains(REENROLLMENT_REQUIRED_MARKER, ignoreCase = true) ->

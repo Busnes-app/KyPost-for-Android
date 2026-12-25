@@ -3,7 +3,6 @@ package org.kysecurity.mail.mail
 import org.kysecurity.mail.Email
 import org.kysecurity.mail.ProcessScopedState
 import org.kysecurity.mail.ProcessState
-import org.kysecurity.mail.splitAddresses
 import org.kysecurity.mail.data.EmailDao
 import org.kysecurity.mail.data.EmailEntity
 import org.kysecurity.mail.data.toEntity
@@ -382,6 +381,7 @@ class MailRepository(
     fun conversationsEnabled(): MailOutcome<Boolean> = relaySource.conversationsEnabled()
     fun setConversationsEnabled(enabled: Boolean): MailOutcome<Boolean> = relaySource.setConversationsEnabled(enabled)
     fun ownAddresses(): MailOutcome<List<String>> = relaySource.ownAddresses()
+    fun mailboxAddresses(account: MailAccount): MailOutcome<List<String>> = relaySource.mailboxAddresses(account)
 
     /** The From a reply to [id] defaults to, as the server reports where it was delivered; null
      *  when it cannot be told, and the user must choose. Asked fresh: a cached body has no receipt. */
@@ -444,8 +444,8 @@ class MailRepository(
         // The cache is the only source of these: no relay response ever populates them — not the
         // inbox listing, and not /api/mail/body, which carries body and bodyMode alone. Taking the
         // response's empties is what makes Reply All reply to the sender alone.
-        val to = splitAddresses(row.sentTo)
-        val cc = splitAddresses(row.cc)
+        val to = splitHeaderList(row.sentTo)
+        val cc = splitHeaderList(row.cc)
         val cached = row.body?.takeIf { it.isNotBlank() }
         if (cached == null && !row.pgpEncrypted) {
             val fetched = relaySource.fetchMessageBody(id, folder)
@@ -629,6 +629,7 @@ private fun MailOutcome<*>.failureOrNull(): MailOutcome<Nothing>? = when (this) 
     is MailOutcome.BadRequest -> this
     is MailOutcome.CertificateMismatch -> this
     is MailOutcome.ClientSideNeeded -> this
+    is MailOutcome.EncryptionRequired -> this
     is MailOutcome.PickupFallbackNeeded -> this
     is MailOutcome.ActionRejected -> this
     is MailOutcome.ReplyThreadingRefused -> this

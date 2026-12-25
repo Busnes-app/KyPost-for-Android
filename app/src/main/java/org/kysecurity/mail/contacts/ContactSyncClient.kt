@@ -24,6 +24,10 @@ internal fun HttpUrl.isHostedMail(): Boolean = when (host.trimEnd('.')) {
     else -> false
 }
 
+/** The mail domain of our own service's addresses (owner's decision of 2 Dec 2026), used only with a
+ *  server that [isHostedMail]. Staging has another one; an account's own addresses cover it. */
+internal const val HOSTED_MAIL_DOMAIN = "krotrimail.com"
+
 sealed class ContactSyncResult {
     data class Success(val response: ContactSyncPullResponseDto) : ContactSyncResult()
     data class Unauthorized(val message: String) : ContactSyncResult()

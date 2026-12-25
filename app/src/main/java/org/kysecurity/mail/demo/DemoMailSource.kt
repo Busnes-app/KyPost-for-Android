@@ -23,6 +23,7 @@ import org.kysecurity.mail.mail.MailPage
 import org.kysecurity.mail.mail.MailSendOutcome
 import org.kysecurity.mail.mail.MailSource
 import org.kysecurity.mail.mail.Rsvp
+import org.kysecurity.mail.mail.splitRecipients
 import org.kysecurity.mail.mail.ScheduledSend
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
@@ -220,7 +221,7 @@ class DemoMailSource : MailSource {
                         reason = "",
                         sendAt = draft.sendAt,
                         subject = draft.subject.ifBlank { "(No subject)" },
-                        to = draft.to.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                        to = splitRecipients(draft.to),
                     ),
                 )
                 return MailOutcome.Success(MailSendOutcome(sentSaved = false, warning = "", scheduledAt = draft.sendAt))
@@ -281,8 +282,8 @@ class DemoMailSource : MailSource {
             MailMessageBody(
                 html = email.body ?: email.preview,
                 bodyMode = email.bodyMode.ifBlank { "html" },
-                toAddresses = email.sentTo.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-                ccAddresses = email.cc.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                toAddresses = splitRecipients(email.sentTo),
+                ccAddresses = splitRecipients(email.cc),
                 deliveredTo = listOf(DemoMode.DEMO_ADDRESS),
             ),
         )

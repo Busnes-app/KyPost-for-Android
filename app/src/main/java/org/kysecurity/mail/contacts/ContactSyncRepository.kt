@@ -10,6 +10,7 @@ import org.kysecurity.mail.pgp.withVerifiedRevocation
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.ReconnectExpectation
 import org.kysecurity.mail.signon.relayOrigin
+import org.kysecurity.mail.mail.addressKey
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -442,11 +443,11 @@ class ContactSyncRepository(
      *  not fingerprint is pinned with an empty fingerprint, which the sender refuses. */
     private suspend fun recordVerifiedKey(contact: ContactDto) {
         val key = contact.pgpKey?.takeIf { it.isNotBlank() } ?: return
-        val addresses = contact.emails.map { it.value.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        val addresses = contact.emails.map { addressKey(it.value) }.filter { it.isNotEmpty() }.distinct()
         if (addresses.isEmpty()) return
         val fingerprint = PgpFingerprint.compute(key).orEmpty()
         val dao = db.recipientPinDao()
-        dao.deleteForAddresses(addresses)
+        dao.deleteForAddresses(addresses + addresses.flatMap { dao.forAddress(it) }.map { it.address })
         dao.upsertAll(addresses.map { RecipientPinEntity(it, fingerprint, key, confirmed = true) })
     }
 
@@ -454,7 +455,7 @@ class ContactSyncRepository(
     internal suspend fun recordRevocations(synced: ContactDto) {
         val key = synced.pgpKey?.takeIf { it.isNotBlank() } ?: return
         val dao = db.recipientPinDao()
-        val revoked = synced.emails.map { it.value.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        val revoked = synced.emails.map { addressKey(it.value) }.filter { it.isNotEmpty() }.distinct()
             .flatMap { dao.forAddress(it) }
             .mapNotNull { pin -> withVerifiedRevocation(pin.publicKey, key)?.let { pin.copy(publicKey = it) } }
         if (revoked.isNotEmpty()) dao.upsertAll(revoked)

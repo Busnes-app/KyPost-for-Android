@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.kysecurity.mail.data.AppDatabase
+import org.kysecurity.mail.data.RecipientPinEntity
 import org.kysecurity.mail.mail.ClientEncryptedMessage
 import org.kysecurity.mail.mail.MailDraft
 import org.kysecurity.mail.mail.MailOutcome
@@ -11,6 +12,7 @@ import org.kysecurity.mail.mail.MailSendOutcome
 import org.kysecurity.mail.pgp.ClientEncryptedSender
 import org.kysecurity.mail.pgp.ClientSendOutcome
 import org.kysecurity.mail.pgp.OpenOutcome
+import org.kysecurity.mail.pgp.PgpFingerprint
 import org.kysecurity.mail.pgp.PgpSignatureState
 import org.kysecurity.mail.pgp.RawSignature
 import org.kysecurity.mail.pgp.ResolveResult
@@ -122,6 +124,34 @@ class PinnedKeyRevocationTest {
         assertEquals(ClientSendOutcome.RecipientKeyRevoked(listOf(ALICE)), outcome)
         assertEquals(false, vaultOpened)
         assertEquals(emptyList<ClientEncryptedMessage>(), sent)
+    }
+
+    /** One address in both ways of writing its domain, for a pin from before there was one form too. */
+    @Test
+    fun aPinHoldsHoweverTheDomainIsWritten() = runBlocking {
+        val written = "Alice@B\u00fccher.example"
+        val ascii = "alice@xn--bcher-kva.example"
+        val dao = db.recipientPinDao()
+        val keys = RoomLocalSignerKeys { db }
+        dao.upsertAll(listOf(RecipientPinEntity(written.lowercase(), PgpFingerprint.compute(PUBLIC).orEmpty(), PUBLIC, confirmed = true)))
+        for (address in listOf(written, ascii)) assertEquals(address, listOf(PUBLIC), keys.keysFor(address).map { it.publicKey })
+        assertEquals(emptyList<Any>(), keys.keysFor("alice@bucher.example"))
+
+        // A revocation that comes with the other way of writing it reaches the pin.
+        repository.recordRevocations(ContactDto(uid = "", fn = "Alice", emails = listOf(ContactFieldDto(value = ascii)), pgpKey = REVOKED))
+        assertTrue(keys.keysFor(written).single().let { isPrimaryRevoked(it.publicKey) })
+
+        // Checked in person again: the new key replaces the old row, and is all there is.
+        val other = RevocationTestKeys.public(RevocationTestKeys.secretRing("Alice <$ascii>"))
+        repository.queueCreate(ContactDto(uid = "", fn = "Alice", emails = listOf(ContactFieldDto(value = written)), pgpKey = other), verifiedInPerson = true)
+        for (address in listOf(written, ascii)) assertEquals(address, listOf(other), keys.keysFor(address).map { it.publicKey })
+    }
+
+    /** The synced key of a contact without a pin is found the same way. */
+    @Test
+    fun aContactKeyIsFoundHoweverTheDomainIsWritten() = runBlocking {
+        repository.queueCreate(ContactDto(uid = "", fn = "Alice", emails = listOf(ContactFieldDto(value = "Alice@B\u00fccher.example")), pgpKey = PUBLIC))
+        assertEquals(listOf(PUBLIC), RoomLocalSignerKeys { db }.keysFor("alice@xn--bcher-kva.example").map { it.publicKey })
     }
 
     private companion object {

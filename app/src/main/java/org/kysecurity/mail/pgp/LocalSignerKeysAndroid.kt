@@ -8,23 +8,25 @@ import org.kysecurity.mail.data.AppDatabase
 import org.kysecurity.mail.data.ContactEntity
 import org.kysecurity.mail.data.DataRuntime
 import org.kysecurity.mail.data.RecipientPinEntity
+import org.kysecurity.mail.mail.addressKey
+import org.kysecurity.mail.mail.mailAddress
 
 internal class RoomLocalSignerKeys(private val database: () -> AppDatabase) : LocalSignerKeyLookup {
     constructor(context: Context) : this({ DataRuntime.graph(context.applicationContext).database })
 
     override suspend fun keysFor(address: String): List<LocalSignerKey> {
-        val needle = address.trim()
-        if (needle.isBlank()) return emptyList()
+        if (address.isBlank()) return emptyList()
         return withContext(Dispatchers.IO) {
             val db = database()
             // pinnedForEmail, never search: search is capped at five name-ordered rows, which let
             // relay-supplied contacts evict the pin. Exact match in Kotlin, not the SQL LIKE, so a
-            // substring cannot admit a lookalike.
-            val contactKeys = db.contactDao().pinnedForEmail(needle)
-                .filter { it.hasEmail(needle) }
+            // substring cannot admit a lookalike. Asked for the part before the @ only: the domain
+            // may be written in another way there.
+            val contactKeys = db.contactDao().pinnedForEmail(mailAddress(address).ifEmpty { address.trim() }.substringBeforeLast('@'))
+                .filter { it.hasEmail(address) }
                 .mapNotNull { it.toLocalSignerKey() }
             // Read-only: revocations reach pins when a contact is saved (ContactSyncRepository).
-            authoritativeKeys(db.recipientPinDao().forAddress(needle.lowercase()), contactKeys)
+            authoritativeKeys(db.recipientPinDao().forAddress(address), contactKeys)
         }
     }
 }
@@ -43,9 +45,9 @@ internal fun authoritativeKeys(pins: List<RecipientPinEntity>, contactKeys: List
         }
     }
 
-/** Exact, case-insensitive match against a DECODED address. */
+/** Exact match of one address against a DECODED one, however either is written. */
 internal fun ContactEntity.hasEmail(address: String): Boolean =
-    runCatching { toDto().emails.any { it.value.trim().equals(address, ignoreCase = true) } }
+    runCatching { addressKey(address).let { key -> toDto().emails.any { addressKey(it.value) == key } } }
         .getOrDefault(false)
 
 /** Never confirmed: sync can create the row, and only a pin records an in-person check. Still

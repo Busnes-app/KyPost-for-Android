@@ -107,18 +107,15 @@ class PgpMessageStateTest {
         assertNull(pgpRowMarker(PgpMessageState.NONE, PgpSignatureState.UNSIGNED))
     }
 
-    /** iOS shows "PGP: encrypted" on every encrypted message; Android showed only the signature. */
+    /** Nothing says "encrypted" before it was opened, here or by the server. */
     @Test
-    fun encryptionBadge_marksEveryEncryptedState() {
-        assertNull(pgpEncryptionBadgeOf(PgpMessageState.NONE))
+    fun encryptionBadge_marksOnlyWhatWasOpened() {
         assertEquals(
             org.kysecurity.mail.R.string.email_pgp_badge_decrypt_failed,
             pgpEncryptionBadgeOf(PgpMessageState.DECRYPT_FAILED),
         )
-        listOf(
-            PgpMessageState.CLIENT_PROTECTED,
-            PgpMessageState.DECRYPTED_BY_SERVER,
-            PgpMessageState.BODY_UNAVAILABLE,
-        ).forEach { assertEquals(org.kysecurity.mail.R.string.email_pgp_badge_encrypted, pgpEncryptionBadgeOf(it), "$it") }
+        assertEquals(org.kysecurity.mail.R.string.email_pgp_badge_encrypted, pgpEncryptionBadgeOf(PgpMessageState.DECRYPTED_BY_SERVER))
+        listOf(PgpMessageState.NONE, PgpMessageState.CLIENT_PROTECTED, PgpMessageState.BODY_UNAVAILABLE)
+            .forEach { assertNull(pgpEncryptionBadgeOf(it), "$it") }
     }
 }

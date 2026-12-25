@@ -2,6 +2,8 @@ package org.kysecurity.mail.contacts
 
 import android.util.Patterns
 import org.kysecurity.mail.data.ContactEntity
+import org.kysecurity.mail.mail.endsInsideQuotes
+import org.kysecurity.mail.mail.mailAddress
 
 enum class RecipientField { TO, CC, BCC }
 
@@ -27,9 +29,15 @@ private val RECIPIENT_SEPARATORS = charArrayOf(',', ';')
 fun isDuplicateRecipient(existingEmails: List<String>, candidateEmail: String): Boolean =
     existingEmails.any { it.equals(candidateEmail, ignoreCase = true) }
 
-/** [Patterns.EMAIL_ADDRESS] is the platform's standard "close enough to RFC 5322" validator —
- *  prefer it over hand-rolling a regex (AGENTS.md: prefer stdlib/platform APIs). */
-fun isValidEmailFormat(email: String): Boolean = Patterns.EMAIL_ADDRESS.matcher(email).matches()
+/** What a chip holds for [typed], or null when it is no address. The platform's pattern refuses long
+ *  labels, apostrophes and some international domains; what it refuses is held in its one form. */
+fun typedRecipient(typed: String): String? =
+    if (Patterns.EMAIL_ADDRESS.matcher(typed).matches()) typed else mailAddress(typed).ifEmpty { null }
+
+/** Whether the comma or space at the end of [typed] ends a recipient. Inside a quoted name both
+ *  belong to it, and after one the address is still to come. */
+fun endsRecipient(typed: String): Boolean = !endsInsideQuotes(typed) &&
+    (typed.endsWith(",") || typed.endsWith(" ") && ('"' !in typed || typedRecipient(typed.trim(' ', ',')) != null))
 
 /** Case-insensitive range of the first match only, for bolding in the autocomplete dropdown. */
 fun matchRanges(text: String, query: String): List<IntRange> {

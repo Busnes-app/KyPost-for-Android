@@ -115,4 +115,14 @@ class RecipientResolveClientTest {
 
         assertTrue("expected Failed, got $result", result is ResolveResult.Failed)
     }
+
+    @Test
+    fun aFullLookupLimitIsSaidInItsOwnWords() = runBlocking {
+        fun resolve(body: String) = runBlocking {
+            RecipientResolveClient(callFactory = FakeCallFactory { request -> response(request, body, 429) })
+                .resolve("https://relay.example.com/", "d", "s", listOf("a@example.invalid"))
+        }
+        assertEquals(ResolveResult.TooMany(org.kysecurity.mail.mail.KEY_LOOKUP_LIMIT_MESSAGE), resolve("""{"code":"key_lookup_limit"}"""))
+        assertTrue(resolve("locked out") is ResolveResult.Failed)
+    }
 }

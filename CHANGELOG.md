@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- On hosted servers, Encrypt turns on by itself when a recipient has a key there, and stays on. An
+  address on the server without a key can't be sent to yet. Compose names anyone outside who gets a
+  readable copy before it is sent. A message to both kinds of people is kept and can be finished in
+  webmail. If the keys can't be checked, nothing is sent. Nobody on the service's mail domain or your
+  own gets a readable copy, whatever the server says. An address nothing can be sent to is named,
+  with what is wrong with it. A Sent copy from webmail says who got a
+  readable copy instead of just "encrypted". On hosted servers a calendar reply by mail goes only to
+  people outside. With a mail key kept on the server, mail to people there and drafts are written in
+  webmail. Self-hosted servers keep their rules for sending.
+- Compose takes more kinds of addresses, such as long and international domains, and a comma inside a
+  quoted name no longer splits a recipient or stops you while you type it. A key checked in person
+  is found however an international domain is written. An account without a mail key opens webmail from Compose
+  without saving a draft. A message is called encrypted only after it was opened.
 - When your mail keys changed, the app says so in Security settings and on a message it can't open, and
   you can set up encryption again without removing the old keys first. The phone's keys are replaced only
   if the new ones include every key and every revocation it already has; otherwise nothing changes.
