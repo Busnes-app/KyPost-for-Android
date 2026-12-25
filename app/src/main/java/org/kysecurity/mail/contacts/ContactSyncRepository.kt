@@ -255,10 +255,43 @@ class ContactSyncRepository(
 
     /** "No": the held contacts are removed from this device; [account]'s are pulled next. */
     suspend fun removeKeptContacts(account: ReconnectExpectation): Boolean = answerKeptContacts(account) {
+        clearHeldContacts()
+    }
+
+    private suspend fun clearHeldContacts() {
         db.contactDao().clearAll()
         db.pendingContactChangeDao().clearAll()
         db.groupDao().clearAll()
         db.importedDeviceContactDao().clearAll()
+    }
+
+    /** What the phone holds that is not known to be [account]'s, or null when there is nothing: contacts, and
+     *  groups and unsent changes even without one. Owners don't count once nothing of theirs is left. */
+    internal suspend fun heldForAnother(account: ReconnectExpectation): Int? {
+        if (ownerStore?.contactsOwner() == account) return null
+        val contacts = db.contactDao().allUids().size
+        val rest = db.pendingContactChangeDao().getAllPending().isNotEmpty() || db.groupDao().getAll().isNotEmpty()
+        return contacts.takeIf { it > 0 || rest }
+    }
+
+    /** The user's answer when [account] could not sign in for them. False, changing nothing, once session
+     *  [session] has ended, another account is paired or reconnecting, or they are [account]'s. For callers that hold
+     *  the registrations ([org.kysecurity.mail.push.PushSyncCoordinator.withRegistrationsHeld]): a sign-in stores its
+     *  account and the owner under that lock. */
+    internal suspend fun removeHeldForAnother(account: ReconnectExpectation, session: Long): Boolean = syncMutex.withLock {
+        val store = ownerStore ?: return@withLock false
+        if (heldForAnother(account) == null) return@withLock false
+        val removed = db.withTransaction {
+            // Asked here: whoever was paired while the question was open has their own contacts in these tables, and
+            // somebody who is reconnecting still has theirs.
+            val stored = store.storedAccount()
+            if (!ProcessState.isCurrent(session) || stored != null && stored != account) return@withTransaction false
+            clearHeldContacts()
+            db.contactSyncStateDao().clearAll()
+            true
+        }
+        if (removed) store.setContactsOwner(null)
+        removed
     }
 
     private suspend fun answerKeptContacts(account: ReconnectExpectation, change: suspend () -> Unit): Boolean =

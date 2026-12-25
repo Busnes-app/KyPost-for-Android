@@ -33,6 +33,7 @@ import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.mail.PendingMail
 import org.kysecurity.mail.mail.QuotedHtmlSanitizer
 import org.kysecurity.mail.mail.addressFromHeader
+import org.kysecurity.mail.mail.splitHeaderList
 import org.kysecurity.mail.mail.replyAllRecipients
 import org.kysecurity.mail.mail.userFacingMessage
 import org.kysecurity.mail.pgp.AndroidVaultOpener
@@ -62,6 +63,10 @@ class EmailDetailActivity : LockedActivity() {
 
     // Two threads: a 25 MB attachment download used to block the body render behind it.
     private val ioExecutor = Executors.newFixedThreadPool(2)
+
+    /** An attachment of this screen is saved or opened only while this session lasts. */
+    private val openedSession = ProcessState.generation()
+
     private lateinit var mailRepository: MailRepository
     private lateinit var actionButtons: List<ImageButton>
 
@@ -206,8 +211,8 @@ class EmailDetailActivity : LockedActivity() {
         val emailPreview = intent.getStringExtra("email_preview").orEmpty()
         val emailBodyMode = intent.getStringExtra("email_body_mode").orEmpty()
         // The row's own recipients, so Reply All has them even if the body fetch fails.
-        toRecipients = splitAddresses(intent.getStringExtra("email_sent_to").orEmpty())
-        ccRecipients = splitAddresses(intent.getStringExtra("email_cc").orEmpty())
+        toRecipients = splitHeaderList(intent.getStringExtra("email_sent_to").orEmpty())
+        ccRecipients = splitHeaderList(intent.getStringExtra("email_cc").orEmpty())
         val hasAttachments = intent.getBooleanExtra("email_has_attachments", false)
         val pgpEncrypted = intent.getBooleanExtra("email_pgp_encrypted", false)
         // An unencrypted message was never going to become CLIENT_PROTECTED, so do not hold Reply.
@@ -1381,6 +1386,7 @@ class EmailDetailActivity : LockedActivity() {
                                                 part.name,
                                                 part.mimeType,
                                                 snapshot,
+                                                openedSession,
                                             )
                                         } finally {
                                             decryptedAttachmentSave.finish(snapshot)
@@ -1427,8 +1433,8 @@ class EmailDetailActivity : LockedActivity() {
         ioExecutor.execute {
             val outcome = mailRepository.downloadAttachment(emailId, emailFolder, info.index)
             val downloaded = (outcome as? MailOutcome.Success)?.value
-            // It ended during a pause: nothing is kept, and no message may name the file.
-            if (org.kysecurity.mail.push.PushRuntime.graph(this).access.isPaused) {
+            // It ended during a pause or after the session: nothing is kept, and no message may name the file.
+            if (!ProcessState.isCurrent(openedSession) || org.kysecurity.mail.push.PushRuntime.graph(this).access.isPaused) {
                 downloaded?.bytes?.fill(0)
                 return@execute
             }
@@ -1443,11 +1449,12 @@ class EmailDetailActivity : LockedActivity() {
                 // Not cached for forwarding: base64 makes an immutable String, and a String cannot be zeroed.
                 org.kysecurity.mail.security.AttachmentAction.VIEW_EPHEMERAL -> runOnUiThread {
                     // Registering and launching the chooser is cheap and needs an Activity context.
-                    if (!isFinishing && !isDestroyed) viewAttachmentEphemerally(downloaded)
+                    if (!isFinishing && !isDestroyed && ProcessState.isCurrent(openedSession)) viewAttachmentEphemerally(downloaded)
+                    else downloaded.bytes.fill(0)
                 }
                 org.kysecurity.mail.security.AttachmentAction.SAVE_TO_DOWNLOADS -> {
                     val saved = org.kysecurity.mail.security.saveAttachmentToDownloads(
-                        this, downloaded.name, downloaded.mimeType, downloaded.bytes,
+                        this, downloaded.name, downloaded.mimeType, downloaded.bytes, openedSession,
                     )
                     val message = if (saved) getString(R.string.attachment_saved, info.name) else getString(R.string.attachment_save_failed, info.name)
                     runOnUiThread {

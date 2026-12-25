@@ -15,6 +15,23 @@
   quoted name no longer splits a recipient or stops you while you type it. A key checked in person
   is found however an international domain is written. An account without a mail key opens webmail from Compose
   without saving a draft. A message is called encrypted only after it was opened.
+- When two separate checks confirm that this phone was removed from your account, or after too many wrong PINs,
+  Android now resets the app: mail, contacts, keys, drafts that weren't saved, all settings and the app lock
+  are gone, and settings are back to their defaults. Attachments you saved from the app and the contacts it
+  synced to the phone are deleted too. The app says what happens and then closes; the next start is the sign-in
+  page. If an attachment can't be deleted, the app says so before it closes. If erasing is interrupted, the
+  next start finishes it. A message with a send time is still sent by the server.
+- Sending, saving a draft and loading attachments wait up to 90 seconds for a slow server instead of 10. If no answer
+  comes after a message went out, the app says that it may already have been sent and asks before sending it again.
+- Screens open faster: the app asks the phone's key store less often and prepares its database in the background.
+- Signing in with a Krotri account now sets up notifications right away and opens the inbox. The
+  sign-in goes on after you unlock the app or turn the phone. If another account or its contacts are
+  in the way, the app says so and offers to remove the contacts. A sign-in that fails leaves no
+  device behind on the server, and signing in again removes the phone's earlier one.
+- Before a message with files is sent, the app checks whether your organization's server lets files go to
+  its recipients. If not, it says so and names them. Pictures inside the text count as files.
+- If you leave the app while your PIN or fingerprint is being checked, it stays locked.
+- A draft that is restored twice in a row keeps Encrypt and Sign.
 - Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected
   answer. They are deleted only when you unpair, or when two separate checks confirm the phone
   was removed from your account. Every open screen of the account then closes and a notification
@@ -117,6 +134,8 @@
 
 ### Fixed
 
+- A new notification address from Firebase is no longer lost when the app isn't open: the app finishes telling the
+  server. With a Krotri account it also tries again at the next start or return if it could not.
 - Before sending an encrypted message or saving an encrypted draft, the app checks that the PGP key
   on this device is your account's current one, and again after you unlock the key. If it cannot
   check, or the key is a different one, nothing is sent or saved and it says why. No migration.

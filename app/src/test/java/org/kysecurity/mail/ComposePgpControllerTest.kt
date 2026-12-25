@@ -145,6 +145,48 @@ class ComposePgpControllerTest {
         assertEquals(1, calls)
     }
 
+    /** The cached rule can be older than a payment; an old refusal must not outlive it. */
+    @Test
+    fun theFileRuleIsAskedAgainForAMessageWithFiles() = runBlocking {
+        var allowed = false
+        var online = true
+        var calls = 0
+        val callFactory = FakeCallFactory { request ->
+            calls++
+            val body = """{"hasIdentity":false,"outboundFiles":{"localDomains":["example.test"],"allowed":$allowed}}"""
+            if (online) response(request, body, 200) else response(request, "unavailable", 503)
+        }
+        val controller = ComposePgpController(
+            pairingProvider = { testPairing() },
+            bootstrapClient = PgpBootstrapClient(callFactory = callFactory),
+            recipientKeyClient = RecipientKeyClient(callFactory = callFactory),
+        )
+        val inside = listOf("ann@example.test")
+        controller.composeState()
+        assertNull(controller.fileRefusal(inside, files = 0))
+        assertEquals(1, calls, "a message without files asks nothing")
+        assertEquals(FileRefusal.NotYet, controller.fileRefusal(inside, files = 1))
+        assertEquals(true, controller.filesNotAllowedYet())
+
+        allowed = true
+        assertEquals(false, controller.filesNotAllowedYet())
+        assertNull(controller.fileRefusal(inside, files = 1))
+
+        online = false
+        assertEquals(
+            FileRefusal.Outside(listOf("bob@outside.test")),
+            controller.fileRefusal(inside + "bob@outside.test", files = 1),
+            "without an answer the last known rule counts",
+        )
+    }
+
+    @Test
+    fun aServerWithoutAFileRuleRefusesNothing() = runBlocking {
+        val controller = controllerWith()
+        assertNull(controller.fileRefusal(listOf("bob@outside.test"), files = 3))
+        assertEquals(false, controller.filesNotAllowedYet())
+    }
+
     /** A bootstrap still in flight when the account is purged must not seed the next account's
      *  composer with the old account's custody and addresses. */
     @Test

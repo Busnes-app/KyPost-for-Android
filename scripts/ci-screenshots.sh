@@ -102,7 +102,7 @@ run_capture_profile() {
         -e class org.kysecurity.mail.StoreScreenshotTest \
         -e captureStoreScreenshots true \
         -e screenshotProfile "$profile" \
-        "${pkg}.test/androidx.test.runner.AndroidJUnitRunner")
+        "${pkg}.test/org.kysecurity.mail.KyPostTestRunner")
     printf '%s\n' "$result"
     if ! printf '%s\n' "$result" | grep -Eq 'OK \(1 test\)'; then
         echo "StoreScreenshotTest failed for profile=$profile" >&2

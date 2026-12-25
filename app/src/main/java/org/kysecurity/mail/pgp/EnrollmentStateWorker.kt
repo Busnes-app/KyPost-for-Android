@@ -106,10 +106,10 @@ internal class EnrollmentStateWorker(
 
     override suspend fun doWork(): Result {
         // Before the credential is even read. This worker exists to tell the server what key
-        // material this device holds; after an abandoned wipe that is a claim the app has no
-        // business making, on a device it failed to erase.
-        if (org.kysecurity.mail.security.SecurityWipe.blockedByAbandonedWipe(applicationContext)) {
-            android.util.Log.e("EnrollmentStateWorker", "Skipping state report: a previous wipe was abandoned")
+        // material this device holds; while a wipe is unfinished that is a claim the app has no
+        // business making, on a device it has not erased.
+        if (!org.kysecurity.mail.security.SecurityWipe.awaitOpen(applicationContext)) {
+            android.util.Log.e("EnrollmentStateWorker", "Skipping state report: a wipe is not finished")
             return Result.success()
         }
 
@@ -165,6 +165,10 @@ internal class EnrollmentStateWorker(
                 EnrollmentReportOutcome.RETRY -> Result.retry()
                 EnrollmentReportOutcome.GIVE_UP -> Result.failure()
             }
+        }
+
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_NAME)
         }
 
         fun enqueue(context: Context) {

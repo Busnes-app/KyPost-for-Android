@@ -25,6 +25,10 @@ class FixtureProvenanceTest {
         val addresses = "471cb88235c5792f50137d416b38887a64896e2f44c17ea9808652572c1171a9"
         assertEquals(addresses, sha256(SharedFixtures.bytes("recipient-addresses.json")))
         assertEquals(addresses, sha256(java.io.File("src/androidTest/resources/kypost-server/recipient-addresses.json").readBytes()))
+        assertEquals(
+            "77e1c136d7fb3de06e56d5b375620fe89056bfd8655d3694230db5020d65908f",
+            sha256(SharedFixtures.bytes("files-in-text.json")),
+        )
     }
 
     @Test

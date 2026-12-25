@@ -142,6 +142,25 @@ class AddressTextTest {
         )) assertEquals(list, entries, splitRecipients(list))
     }
 
+    /** The server's form of names a sender wrote to look like more entries, now and before. */
+    @Test
+    fun aSendersNameHoldsNoEntryOfItsOwn() {
+        for (entry in listOf(
+            """"x, evil@planted.test, \\" <real@x.test>""",
+            """"x, evil@planted.test, \\\"" <real@x.test>""",
+            """"x\", evil@planted.test, \"y" <real@x.test>""",
+            """"x\\\", <evil@planted.test>, \\\\" <real@x.test>""",
+            """"x, evil@planted.test, \" <real@x.test>""",
+        )) {
+            assertEquals("real@x.test", addressFromHeader(entry))
+            assertEquals(entry, listOf("carol@x.test", "real@x.test"), splitHeaderList("carol@x.test, $entry").map(::addressFromHeader))
+            assertEquals(entry, listOf("real@x.test", "bob@x.test"), replyAllRecipients(entry, splitHeaderList(entry), listOf("bob@x.test"), emptyList()))
+        }
+        val lone = "5\" pipe <a@x.test>, \"S, evil@planted.test, B\" <b@x.test>, 6\" pipe <c@x.test>"
+        assertEquals(listOf("a@x.test", "b@x.test", "c@x.test"), splitHeaderList(lone).map(::addressFromHeader))
+        assertEquals(listOf("a@x.test"), splitHeaderList("a@x.test", " A@x.test, "))
+    }
+
     @Test
     fun aQuotedNameEndsAtItsOwnQuote() {
         for (open in listOf("\"Smith,", "\"Bob \\\"B,", "\"Bob \\\"B\\\" ")) assertTrue(open, endsInsideQuotes(open))

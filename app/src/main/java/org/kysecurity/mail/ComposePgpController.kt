@@ -94,6 +94,18 @@ class ComposePgpController(
         withContext(Dispatchers.Default) { ownFingerprintFromBootstrap(it) }
     }
 
+    /** Why these files can't go to [recipients]; null when they can. The cached rule can be older than a payment
+     *  or a new domain, so it is asked again, and used only if the server doesn't answer. */
+    suspend fun fileRefusal(recipients: List<String>, files: Int): FileRefusal? {
+        if (files == 0) return null
+        val rule = (bootstrap(fresh = true) ?: bootstrap())?.outboundFiles
+        return fileRefusal(rule, recipients, files)
+    }
+
+    /** True while the account can't send files to anybody. */
+    suspend fun filesNotAllowedYet(): Boolean =
+        bootstrap()?.outboundFiles?.allowed == false && fileRefusal(emptyList(), files = 1) == FileRefusal.NotYet
+
     /** The bootstrap of the paired account, cached unless [fresh]; null when unpaired, when that is
      *  not [of], or when the fetch failed. */
     private suspend fun bootstrap(fresh: Boolean = false, of: MailAccount? = null): PgpBootstrapResult.Success? {

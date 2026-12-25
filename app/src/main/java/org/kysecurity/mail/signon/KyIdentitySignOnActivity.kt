@@ -19,16 +19,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kysecurity.mail.BuildConfig
 import org.kysecurity.mail.KyPostApp
-import org.kysecurity.mail.PinPosture
+import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
 import org.kysecurity.mail.applyPrimaryButtonTheme
 import org.kysecurity.mail.applyThemeToActivity
 import org.kysecurity.mail.applyTopInsetWithHeader
 import org.kysecurity.mail.bindLegalFooter
 import org.kysecurity.mail.paintLegalFooter
-import org.kysecurity.mail.pairingHttpClient
 import org.kysecurity.mail.push.PairingParseResult
 import org.kysecurity.mail.push.PushPairingActivity
+import org.kysecurity.mail.push.pinnedPairingCallFactory
 import org.kysecurity.mail.security.LockedActivity
 import java.security.KeyPair
 
@@ -45,6 +45,9 @@ class KyIdentitySignOnActivity : LockedActivity() {
     private lateinit var serverField: EditText
     private var pending: Pair<String, SignOnConfig>? = null
     private var chooserHadNoAccounts = false
+
+    /** The session the button was tapped in. A sign-on goes no further once it has ended. */
+    private var session = 0L
 
     private val chooseAccount = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val account = if (result.resultCode == RESULT_OK) accountFrom(result.data?.extras) else null
@@ -101,9 +104,10 @@ class KyIdentitySignOnActivity : LockedActivity() {
         }
         val server = BuildConfig.HOSTED_SERVER.ifEmpty { serverField.text.toString().trim() }
         setWorking(true)
+        session = ProcessState.generation()
         status.text = ""
         lifecycleScope.launch {
-            val client = KyIdentitySignOnClient(pairingHttpClient(PinPosture.TofuWindow, 15_000))
+            val client = KyIdentitySignOnClient(pinnedPairingCallFactory(this@KyIdentitySignOnActivity))
             when (val cfg = client.config(server)) {
                 is SignOnConfigResult.Unavailable -> { status.text = cfg.reason; setWorking(false) }
                 is SignOnConfigResult.Ready -> pickAccount(server, cfg.config)
@@ -149,6 +153,7 @@ class KyIdentitySignOnActivity : LockedActivity() {
         }
         // App scope: the app lock may destroy this activity while KyAuth's prompt is up.
         val app = application as KyPostApp
+        val session = session
         app.appScope.launch {
             val keyPair = SignOnProof.newKeyPair()
             val options = Bundle().apply {
@@ -172,7 +177,7 @@ class KyIdentitySignOnActivity : LockedActivity() {
                 }
             }.onSuccess { idToken ->
                 if (idToken.isNullOrBlank()) finishWorking(getString(R.string.kyidentity_signon_no_token))
-                else exchange(server, origin, idToken, keyPair)
+                else exchange(server, origin, idToken, keyPair, session)
             }
         }
     }
@@ -184,13 +189,15 @@ class KyIdentitySignOnActivity : LockedActivity() {
         if (message != null) status.text = message
     }
 
-    private suspend fun exchange(server: String, origin: String, idToken: String, keyPair: KeyPair) {
-        val result = KyIdentitySignOnClient(pairingHttpClient(PinPosture.TofuWindow, 15_000))
+    private suspend fun exchange(server: String, origin: String, idToken: String, keyPair: KeyPair, session: Long) {
+        // Before the server makes a device for it.
+        if (!ProcessState.isCurrent(session)) return finishWorking(null)
+        val result = KyIdentitySignOnClient(pinnedPairingCallFactory(this@KyIdentitySignOnActivity))
             .signOn(server, origin, idToken, keyPair)
         when (result) {
             is PairingParseResult.Error -> finishWorking(result.reason)
             is PairingParseResult.Success -> withContext(Dispatchers.Main) {
-                PendingPairingLink.set(result.pairing)
+                if (!PendingPairingLink.set(result.pairing, session)) return@withContext finishWorking(null)
                 if (isDestroyed) return@withContext
                 startActivity(Intent(this@KyIdentitySignOnActivity, PushPairingActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)

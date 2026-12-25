@@ -50,6 +50,10 @@ sealed class MailOutcome<out T> {
      *  nothing. Re-sending without the reply fields is safe, but only when the user asks. */
     data class ReplyThreadingRefused(val message: String) : MailOutcome<Nothing>()
 
+    /** The whole message went out and no answer came back, so it may have been sent. The user looks in Sent
+     *  before sending it again. [held] when it was to wait on the server: then it may be in Scheduled. */
+    data class SendUnanswered(val held: Boolean) : MailOutcome<Nothing>()
+
     /** Relay 429 with Retry-After — the server's per-device lockout after repeated bad
      *  credentials. [retryAfterSeconds] is null when the header was absent or unparseable;
      *  callers should still back off rather than retrying immediately. */
@@ -89,6 +93,7 @@ fun MailOutcome<*>.userFacingMessage(): String? = when (this) {
     // prefixes the action ("Archive failed: ...").
     is MailOutcome.ActionRejected -> message
     is MailOutcome.ReplyThreadingRefused -> message
+    is MailOutcome.SendUnanswered -> "This message may already have been sent. Check Sent before you send it again."
     is MailOutcome.RateLimited -> retryAfterSeconds
         ?.let { "Too many failed attempts — try again in ${formatRetryAfter(it)}" }
         ?: "Too many failed attempts — try again later"

@@ -189,9 +189,15 @@ class EphemeralAttachmentProvider : ContentProvider() {
 
     override fun onCreate(): Boolean = true
 
-    private val access get() = org.kysecurity.mail.push.PushRuntime.graph(requireNotNull(context)).access
+    /** Nothing waits here before the start has settled: a new process holds no attachment. Then or during a wipe,
+     *  building the graph would open the stores that the wipe deletes. */
+    private fun <T : Any> ifOpen(read: () -> T?): T? {
+        val context = requireNotNull(context)
+        if (!SecurityWipe.startupVerdict.isCompleted || SecurityWipe.wipeOwed(context)) return null
+        return org.kysecurity.mail.push.PushRuntime.graph(context).access.ifOpen(read)
+    }
 
-    override fun getType(uri: Uri): String? = access.ifOpen { EphemeralAttachmentBytes.peekMimeType(tokenFrom(uri)) }
+    override fun getType(uri: Uri): String? = ifOpen { EphemeralAttachmentBytes.peekMimeType(tokenFrom(uri)) }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         // Checked before anything is served.
@@ -201,7 +207,7 @@ class EphemeralAttachmentProvider : ContentProvider() {
         val token = tokenFrom(uri)
         // acquire, not take: the token survives so a probe-then-reopen viewer still works, but the
         // read is COUNTED, so the bytes have a known last reader to be zeroed after.
-        val attachment = access.ifOpen { EphemeralAttachmentBytes.acquire(token) }
+        val attachment = ifOpen { EphemeralAttachmentBytes.acquire(token) }
             ?: throw IOException("Attachment expired or unknown: $uri")
         val pipe = ParcelFileDescriptor.createReliablePipe()
         val readSide = pipe[0]
@@ -249,7 +255,7 @@ class EphemeralAttachmentProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor? {
-        val (name, size) = access.ifOpen { EphemeralAttachmentBytes.peekMetadata(tokenFrom(uri)) } ?: return null
+        val (name, size) = ifOpen { EphemeralAttachmentBytes.peekMetadata(tokenFrom(uri)) } ?: return null
         val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         val cursor = android.database.MatrixCursor(columns, 1)
         val row = arrayOfNulls<Any>(columns.size)

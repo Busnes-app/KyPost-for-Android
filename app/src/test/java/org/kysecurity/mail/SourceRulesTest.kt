@@ -39,6 +39,19 @@ class SourceRulesTest {
         )
     }
 
+    /** Android ends a push service as soon as its callback returns. Work in a scope of its own ended with it, and
+     *  a new address, which comes once, was lost. */
+    @Test
+    fun pushReceivingServicesWorkInTheAppsScope() {
+        val services = (mainSources() + sourcesUnder("src/gms/java"))
+            .filter { it.relativePath.substringAfterLast('/') in PUSH_RECEIVING_SERVICES }
+        assertEquals(PUSH_RECEIVING_SERVICES.size, services.size)
+        for (service in services) {
+            val text = service.readText()
+            assertTrue("CoroutineScope(" !in text && ".appScope" in text, "${service.path} needs KyPostApp.appScope")
+        }
+    }
+
     /** Every transport that receives a push must decide what it is the same way.
      *
      *  The Firebase and UnifiedPush services each used to make that call themselves and drifted:
@@ -62,16 +75,29 @@ class SourceRulesTest {
         )
     }
 
-    /** onNewEndpoint stores the endpoint even when unpaired, so the abandoned-wipe guard must
-     *  return before the coordinator call that both stores and registers it. */
+    /** Work that starts without a screen can start while an erase is unfinished. Building a graph then creates the
+     *  stores and keys again that the erase deletes, so the wait comes before the first graph. */
     @Test
-    fun unifiedPushEndpointIsRefusedAfterAnAbandonedWipe() {
-        val text = mainSources().single { it.relativePath.endsWith("push/KyPostUnifiedPushService.kt") }.readText()
-        val body = text.substringAfter("override fun onNewEndpoint(").substringBefore("override fun ")
-        val guard = body.indexOf("SecurityWipe.blockedByAbandonedWipe(")
-        val firstCall = body.indexOf("syncCoordinator.")
-        assertTrue(guard >= 0 && firstCall > guard, "the guard must precede the coordinator call")
-        assertTrue(Regex("""\breturn\b""").containsMatchIn(body.substring(guard, firstCall)), "the guard must return")
+    fun backgroundWorkWaitsForAnUnfinishedEraseBeforeAnyGraph() {
+        val sources = (mainSources() + sourcesUnder("src/gms/java")).toList()
+        val entry = Regex(""":\s*(CoroutineWorker|PushService|FirebaseMessagingService|ContentProvider)\(""")
+        val entries = sources.filter { entry.containsMatchIn(it.readText()) }.map { it.relativePath.substringAfterLast('/') }
+        assertEquals(
+            listOf(
+                "DeviceContactSyncWorker.kt", "EnrollmentStateWorker.kt", "EphemeralAttachmentProvider.kt",
+                "KyPostFirebaseMessagingService.kt", "KyPostUnifiedPushService.kt", "PullWorker.kt",
+            ),
+            entries.sorted(),
+            "a new entry point needs the same wait",
+        )
+        for (name in entries + "PushReceiver.kt") {
+            val file = sources.single { it.relativePath.endsWith("/$name") }.readText()
+            // From the entry point on: what stands above it is called by screens.
+            val code = file.substring(entry.find(file)?.range?.first ?: 0)
+            val graph = Regex("""\w+Runtime\.graph\(""").find(code)?.range?.first ?: continue
+            val wait = listOf("SecurityWipe.awaitOpen(", "SecurityWipe.wipeOwed(").map(code::indexOf).filter { it >= 0 }.minOrNull()
+            assertTrue(wait != null && wait < graph, "$name builds a graph before it knows that no erase is unfinished")
+        }
     }
 
     @Test

@@ -42,7 +42,7 @@ class MfaApprovalStartupVerdictTest {
 
     @Before
     fun openTheGate() {
-        // `blockedByAbandonedWipe` is checked BEFORE the gate and redirects to `MainActivity`, so a
+        // `wipeOwed` is checked BEFORE the gate and redirects to `MainActivity`, so a
         // marker left by an earlier class would finish this activity and the gate would never be
         // reached — the test would pass without exercising anything.
         context.getSharedPreferences(WIPE_STATE_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
