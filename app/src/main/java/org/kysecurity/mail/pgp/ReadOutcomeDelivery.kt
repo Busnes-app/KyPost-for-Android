@@ -19,3 +19,7 @@ internal suspend fun deliverReadOutcome(
         (pending as? ReadOutcome.Decrypted)?.body?.attachments?.forEach { it.bytes.fill(0) }
     }
 }
+
+/** Only a message no key here opens asks about newer keys; every other failure keeps its own reason. */
+internal suspend fun ReadOutcome.orKeysChanged(keysChanged: suspend () -> Boolean): ReadOutcome =
+    if (this is ReadOutcome.DecryptFailed && noKey && keysChanged()) ReadOutcome.KeysChanged else this

@@ -161,9 +161,24 @@ class EnrollmentClientsTest {
         }
 
         assertEquals(
-            EnrollmentCallResult.Conflict,
+            EnrollmentCallResult.Conflict(materialGeneration = 3L),
             EnrollmentClients(callFactory = factory).reportState("https://relay.example.com", "d", "s", EnrollmentReport.Legacy),
         )
+    }
+
+    @Test
+    fun reportState_readsWhatARefusalSaysAndToleratesOneThatSaysNothing() = runBlocking {
+        val answers = mapOf(
+            """{"error":"...","generationRequired":true,"materialGeneration":1,"fingerprint":"AB"}""" to
+                EnrollmentCallResult.Conflict(1L, generationRequired = true),
+            "conflict" to EnrollmentCallResult.Conflict(),
+            """{"materialGeneration":"x"}""" to EnrollmentCallResult.Conflict(),
+        )
+        for ((body, expected) in answers) {
+            val factory = FakeCallFactory { req -> response(req, body, 409) }
+            assertEquals(expected, EnrollmentClients(callFactory = factory)
+                .reportState("https://relay.example.com", "d", "s", EnrollmentReport.Legacy))
+        }
     }
 
     /** No slot parameter exists on this route — the server builds it from the verified credential.

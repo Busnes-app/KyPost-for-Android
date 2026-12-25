@@ -64,7 +64,8 @@ internal sealed class DecryptResult {
         override fun hashCode() = System.identityHashCode(this)
     }
 
-    data class Failed(val message: String) : DecryptResult()
+    /** [noKey]: the message names no key this device holds, so another key might open it. */
+    data class Failed(val message: String, val noKey: Boolean = false) : DecryptResult()
 }
 
 /** Bc* operators, never Jce*: Android's stripped "BC" JCE provider makes the Jce path differ. */
@@ -162,7 +163,8 @@ internal object PgpDecryptor {
             if (clear != null) break
         }
         if (clear == null || encrypted == null) {
-            return DecryptResult.Failed(if (refused) REFUSED_KEY else "this message is not encrypted to a key on this device")
+            return if (refused) DecryptResult.Failed(REFUSED_KEY)
+            else DecryptResult.Failed("this message is not encrypted to a key on this device", noKey = true)
         }
 
         val literal = readLiteral(clear, signerPublicKeys, ours)

@@ -497,9 +497,12 @@ Owns production Android app code and resources.
   earlier. Identical bytes replay without resealing only when a KEYRING record is on disk, read
   through the unauthenticated `sealedKind` probe: a held session proves nothing about the disk,
   since teardown and key invalidation delete the record without clearing the session, so a held
-  ring with no record behind it is sealed like a fresh import. Any other previous material — a
-  different ring or legacy armor — is `RefusedIncomparable` and kept, because equal inventories
-  prove nothing about certifications or revocations and the replacement contract is not shipped.
+  ring with no record behind it is sealed like a fresh import. A different ring replaces what is
+  held only when `replacesHeldKeys` (`KeyringSuccession.kt`) shows that nothing is lost: a higher
+  generation (or the older one-key record is held), every held primary and subkey under the same
+  primary with the same secret part, and every revocation signature and revocation certificate the
+  phone has. Anything else, and anything that can't be compared, is `RefusedIncomparable` and kept.
+  `EnrollmentVault.store` renames over the old record only after the new one is synced.
   A keyring record binds its format byte into the GCM tag as AAD on seal and open; legacy records
   predate that and stay AAD-free. A
   legacy ceremony over a held keyring refuses the merge (`withLegacyArmor` is null) and leaves the
@@ -554,7 +557,15 @@ Owns production Android app code and resources.
   `ClientEncryptedMessage.materialGeneration` is the held keyring's generation (null for legacy
   armor) and rides on `/api/mail/send-pgp`; the relay maps 409 `reenrollmentRequired` and
   `pgpStateChanged` to messages that say to enroll the device again. Still gated server-side:
-  replacing a different ring already on the device (`RefusedIncomparable`), ring merging, readback.
+  ring merging, readback. A 409 to a state report that names a newer generation (`newerGeneration`)
+  is kept beside the acknowledgement (`EnrollmentVault.markKeysChanged`) and dies with the record.
+  Only that note makes the settings row and a message no key here opens say that the mail keys
+  changed; the message screen asks the server first (`accountKeysChanged`), other failures never do.
+  `LastReportAnswer` keeps the last answer for 15 minutes (a failure for one), so opening message after
+  message asks once, and the same report isn't sent again before a 429's Retry-After has passed. A
+  different report is never held back, since it may correct the server. In that state the
+  question before Remove says older mail may be lost for good and points to Set up again, which keeps
+  the record until the new one is sealed.
   Hostile Location Protection destroys the envelope and is the mode in which none of this exists.
   `pgpRowMarker` marks inbox rows for the two states that yield nothing readable (🔒 client-protected,
   ⚠ decrypt failed) and deliberately leaves server-decrypted rows unmarked — those open normally, so

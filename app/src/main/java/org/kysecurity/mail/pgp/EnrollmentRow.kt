@@ -14,6 +14,9 @@ internal sealed class EnrollmentRow {
     /** This device holds a key. Offers removal. */
     object Enrolled : EnrollmentRow()
 
+    /** It holds one, but the account's keys are newer. Offers the ceremony, and still removal. */
+    object KeysChanged : EnrollmentRow()
+
     /** The account's key is held by the server. Offers webmail — this is the retirement nudge. */
     object ServerHeldKey : EnrollmentRow()
 
@@ -34,6 +37,7 @@ internal fun enrollmentRowFor(
     hasSecureLockScreen: Boolean,
     status: EnrollmentStatus,
     identity: IdentityCheck,
+    keysChanged: Boolean = false,
 ): EnrollmentRow = when {
     !paired -> EnrollmentRow.Hidden
     hostileLocation -> EnrollmentRow.HostileLocation
@@ -41,7 +45,7 @@ internal fun enrollmentRowFor(
 
     // Local, and both unsafe to withhold.
     status == EnrollmentStatus.KEY_INVALIDATED -> EnrollmentRow.KeyInvalidated
-    status.isEnrolled() -> EnrollmentRow.Enrolled
+    status.isEnrolled() -> if (keysChanged) EnrollmentRow.KeysChanged else EnrollmentRow.Enrolled
 
     else -> when (identity) {
         is IdentityCheck.ServerHeld -> EnrollmentRow.ServerHeldKey

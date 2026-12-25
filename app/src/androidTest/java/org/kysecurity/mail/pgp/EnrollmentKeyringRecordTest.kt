@@ -73,6 +73,32 @@ class EnrollmentKeyringRecordTest {
         assertNull("no stored acknowledgement: nothing may be reported", enrollmentReportFor(status, vault.keyringAck()))
     }
 
+    /** The note about newer keys is about one record: a newer acknowledgement answers it, and a record
+     *  that is replaced or destroyed takes it along. Another store reads it, as after a restart. */
+    @Test
+    fun theNoteAboutNewerKeysLivesAndDiesWithTheRecord() {
+        fun changed() = EnrollmentVault(context).keysChanged()
+        val ack = EnrollmentReport.Keyring(materialGeneration = 2L, fingerprint = "A".repeat(40), envelopeVersion = 5)
+        assertFalse(changed())
+
+        vault.store(ByteArray(12), ByteArray(48), VaultRecordKind.KEYRING)
+        vault.storeKeyringAck(ack)
+        vault.markKeysChanged(3)
+        assertTrue(changed())
+        vault.storeKeyringAck(ack.copy(materialGeneration = 3))
+        assertFalse(changed())
+
+        vault.markKeysChanged(4)
+        vault.clearKeysChanged()
+        assertFalse(changed())
+
+        for (gone in listOf({ vault.store(ByteArray(12), ByteArray(48), VaultRecordKind.KEYRING) }, { vault.destroy().isEmpty() })) {
+            vault.markKeysChanged(4)
+            assertTrue(gone())
+            assertFalse(changed())
+        }
+    }
+
     /** The values the worker acknowledges live beside the record and die with it: a record
      *  replaced or destroyed must not leave a stale acknowledgement for a ring no longer held. */
     @Test

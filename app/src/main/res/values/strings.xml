@@ -890,6 +890,7 @@
     <string name="security_section_notifications">Notifications</string>
     <string name="security_section_crypto">Encryption strength</string>
     <string name="security_refuse_legacy_title">Refuse legacy encryption</string>
+    <string name="encryption_keys_changed">Your mail keys changed. Set up encryption on this phone again.</string>
     <string name="security_encryption_section">Encrypted mail</string>
     <string name="security_encryption_hostile_location">Not available while Hostile Location Protection is on.</string>
     <string name="security_encryption_no_lock_screen">Set a screen lock before this device can hold a key for your encrypted mail.</string>
@@ -905,6 +906,7 @@
     <string name="security_encryption_remove">Remove from this device</string>
     <string name="security_encryption_remove_title">Remove encrypted mail from this device?</string>
     <string name="security_encryption_remove_body">This device will stop holding a key for your encrypted mail. Your mail and your account\'s key are not affected, and you can set this device up again at any time.</string>
+    <string name="security_encryption_remove_body_keys_changed">Your mail keys changed, and the new ones may not open all your older mail. If you remove the keys on this phone, that mail could become unreadable for good.\n\nTo get the new keys, choose \"Set up again\" instead. This phone keeps its keys until the new ones are saved.</string>
     <string name="security_encryption_remove_confirm">Remove</string>
     <string name="security_encryption_removed">Removed from this device</string>
     <string name="security_encryption_webmail_failed">Couldn\'t open webmail on this device</string>

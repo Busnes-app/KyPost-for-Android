@@ -159,8 +159,8 @@ enrolled device reports v6. Each app start restates the state once, silently, on
 authenticated sync: an older server accepts the list without storing it, so the device cannot
 know when it has landed. No new enrollment is needed. This is a read-codec claim, never proof of durable enrollment. Classical sending
 remains the default for a dual-active ring; v6 sending waits for P4's profile and split groups.
-A different stored ring still requires explicit recovery; this change does not loosen replacement
-safety. QR fingerprints carry all 40 or 64 hex digits.
+A different stored ring is replaced only by a newer one that keeps every key, secret part and
+revocation the device has (`pgp/KeyringSuccession.kt`). QR fingerprints carry all 40 or 64 hex digits.
 
 `PqcInteropTest`, `EnrollmentCeremonyXWingTest` and `PgpKeyringV2Test` qualify the production paths
 against pinned Go/WASM and RFC 9980 fixtures (`src/test/resources/kypost-server/PROVENANCE.md`).

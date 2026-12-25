@@ -183,7 +183,7 @@ class EnrollmentCeremonyExitTest {
      *  whatever the report's own answer is, and also when the screen was closed meanwhile. */
     @Test
     fun aKeyRemovedDuringTheReportIsReportedAsRemoved() = runBlocking {
-        for (answer in listOf(EnrollmentCallResult.Ok, EnrollmentCallResult.Failed("timeout"), EnrollmentCallResult.Conflict)) {
+        for (answer in listOf(EnrollmentCallResult.Ok, EnrollmentCallResult.Failed("timeout"), EnrollmentCallResult.Conflict())) {
             for (closed in listOf(false, true)) {
                 val ports = portsWithEnvelope()
                 ports.transport.reportResult = answer
