@@ -2,6 +2,7 @@ package org.kysecurity.mail.push
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.kysecurity.mail.whileNothingCanBeSaved
 import org.kysecurity.mail.security.CredentialCipher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -129,6 +130,20 @@ class PinChangeSecretRecoveryTest {
         assertFalse("the never-adopted PIN must not keep a readable copy", reopened.hasPendingSecret())
         assertEquals(pairing.deviceSecret, reopened.pairingSnapshot(oldKeys)?.deviceSecret)
         assertNull(reopened.pairingSnapshot(newKeys)?.deviceSecret)
+    }
+
+    /** No second copy on disk: the caller must know, or it would go on and swap the PIN. */
+    @Test
+    fun aStagedCopyThatIsNotOnDiskIsReported() = runBlocking {
+        val store = storeWithWrappedSecret()
+
+        whileNothingCanBeSaved(context, "push_pairing_secure") {
+            assertFalse(store.stagePendingSecret(pairing.deviceSecret!!, newKeys))
+        }
+
+        assertFalse("nor may a later write bring it along", store.hasPendingSecret())
+        assertEquals(pairing.deviceSecret, store.pairingSnapshot(oldKeys)?.deviceSecret)
+        assertTrue(store.stagePendingSecret(pairing.deviceSecret!!, newKeys))
     }
 
     /** The state the old code created silently, and which nothing could see. */

@@ -15,6 +15,8 @@
   quoted name no longer splits a recipient or stops you while you type it. A key checked in person
   is found however an international domain is written. An account without a mail key opens webmail from Compose
   without saving a draft. A message is called encrypted only after it was opened.
+- If the phone can't save a new PIN, the app lock or a security setting, the app now says so and shows
+  what is really in force.
 - When two separate checks confirm that this phone was removed from your account, or after too many wrong PINs,
   Android now resets the app: mail, contacts, keys, drafts that weren't saved, all settings and the app lock
   are gone, and settings are back to their defaults. Attachments you saved from the app and the contacts it

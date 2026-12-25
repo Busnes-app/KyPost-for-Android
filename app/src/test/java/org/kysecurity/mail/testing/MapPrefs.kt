@@ -2,9 +2,14 @@ package org.kysecurity.mail.testing
 
 import android.content.SharedPreferences
 
-/** In-memory [SharedPreferences] holding strings only. */
-internal class MapPrefs : SharedPreferences {
-    private val map = mutableMapOf<String, Any?>()
+/** In-memory [SharedPreferences] holding strings only. As on a phone, a commit changes the memory and
+ *  then writes all of it, and it can fail to: [onCommit] says whether this one reaches [disk]. */
+internal class MapPrefs(private val onCommit: () -> Boolean = { true }) : SharedPreferences {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    @Volatile
+    var disk: Map<String, Any> = emptyMap()
+        private set
 
     override fun getAll(): Map<String, *> = map.toMap()
     override fun getString(key: String, defValue: String?) = map[key] as String? ?: defValue
@@ -13,7 +18,7 @@ internal class MapPrefs : SharedPreferences {
     override fun getLong(key: String, defValue: Long) = defValue
     override fun getFloat(key: String, defValue: Float) = defValue
     override fun getBoolean(key: String, defValue: Boolean) = defValue
-    override fun contains(key: String) = key in map
+    override fun contains(key: String) = map.containsKey(key)
     override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) = Unit
     override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) = Unit
 
@@ -33,7 +38,7 @@ internal class MapPrefs : SharedPreferences {
             if (clear) map.clear()
             removes.forEach { map.remove(it) }
             map.putAll(puts)
-            return true
+            return onCommit().also { if (it) disk = map.toMap() }
         }
         override fun apply() { commit() }
     }
