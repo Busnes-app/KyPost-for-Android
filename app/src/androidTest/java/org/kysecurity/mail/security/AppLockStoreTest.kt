@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.whileNothingCanBeSaved
 
 @RunWith(AndroidJUnit4::class)
 class AppLockStoreTest {
@@ -23,6 +24,56 @@ class AppLockStoreTest {
         val store = AppLockStore(context)
         store.setPin("123456".toCharArray())
         assertTrue(store.verifyPin("123456".toCharArray()))
+    }
+
+    @Test
+    fun aPinThatIsNotOnDiskLeavesThePreviousOne() {
+        val store = AppLockStore(context)
+        assertEquals(SaveResult.SAVED, store.setPin("482913".toCharArray()))
+
+        whileNothingCanBeSaved(context, "app_lock_secure") {
+            assertEquals("the undo fails too", SaveResult.UNCERTAIN, store.setPin("903471".toCharArray()))
+        }
+
+        assertTrue(store.verifyPin("482913".toCharArray()))
+        assertFalse(store.verifyPin("903471".toCharArray()))
+    }
+
+    /** Whichever of the two files can't be written: the lock is off now and after a restart. */
+    @Test
+    fun aLockThatIsNotOnDiskStaysOff() {
+        for (file in listOf("app_lock_secure", "app_lock_tripwire")) {
+            val store = AppLockStore(context)
+            assertEquals(SaveResult.SAVED, store.setPin("482913".toCharArray()))
+
+            whileNothingCanBeSaved(context, file) {
+                assertFalse(file, store.enableLock())
+            }
+
+            assertFalse(file, store.isLockEnabled())
+            assertEquals("$file: nothing may look like tampering", TripwireState.NEVER_CONFIGURED, store.tripwireState())
+            assertTrue("$file: and it can be turned on later", store.enableLock())
+            assertTrue(store.isLockEnabled())
+            assertEquals(TripwireState.CONFIGURED, store.tripwireState())
+            store.reset()
+        }
+    }
+
+    @Test
+    fun aSettingThatIsNotOnDiskKeepsItsValue() {
+        val store = AppLockStore(context)
+        store.setBiometricEnabled(true)
+        store.setWipeAfterAttempts(30)
+
+        whileNothingCanBeSaved(context, "app_lock_secure") {
+            assertFalse(store.setBiometricEnabled(false))
+            assertFalse(store.setCredentialPinGateEnabled(true))
+            assertFalse(store.setWipeAfterAttempts(10))
+        }
+
+        assertTrue(store.isBiometricEnabled())
+        assertFalse(store.isCredentialPinGateEnabled())
+        assertEquals(30, store.wipeAfterAttempts())
     }
 
     @Test

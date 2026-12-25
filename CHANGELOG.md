@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- If the phone can't save a new PIN, the app lock or a security setting, the app now says so and shows
+  what is really in force.
 - When two separate checks confirm that this phone was removed from your account, or after too many wrong PINs,
   Android now resets the app: mail, contacts, keys, drafts that weren't saved, all settings and the app lock
   are gone, and settings are back to their defaults. Attachments you saved from the app and the contacts it
