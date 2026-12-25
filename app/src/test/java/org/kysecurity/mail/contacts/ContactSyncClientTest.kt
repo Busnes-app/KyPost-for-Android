@@ -79,6 +79,9 @@ class ContactSyncClientTest {
             """{"cursor":4,"tooOld":false,"changed":[{"uid":"u","rev":4,"fn":"A"}],"deleted":[{"uid":"v","rev":3,"deleted":true}]}""",
             """{"cursor":0,"tooOld":false,"changed":[],"deleted":[]}""",
             """{"cursor":4,"tooOld":true}""",
+            // The server leaves out what is empty, and a contact may have nothing else, or an empty name.
+            """{"cursor":4,"tooOld":false,"changed":[{"uid":"u","rev":4,"fn":"A"}],"deleted":[]}""",
+            """{"cursor":4,"tooOld":false,"changed":[{"uid":"u","rev":4,"fn":""}],"deleted":[]}""",
         )) assertTrue(body, sync(body).all { it is ContactSyncResult.Success })
         for (body in listOf(
             "{}",
@@ -89,6 +92,8 @@ class ContactSyncClientTest {
             """{"cursor":4,"tooOld":false,"changed":[]}""",
             """{"cursor":4,"tooOld":false,"changed":[{"rev":4,"fn":"A"}],"deleted":[]}""",
             """{"cursor":4,"tooOld":false,"changed":[{"uid":"u","fn":"A"}],"deleted":[]}""",
+            """{"cursor":4,"tooOld":false,"changed":[{"uid":"u","rev":4}],"deleted":[]}""",
+            """{"cursor":4,"tooOld":false,"changed":[{"uid":"t","rev":3,"fn":"B"},{"uid":"u","rev":4,"emails":[]}],"deleted":[]}""",
             """{"cursor":4,"tooOld":false,"changed":[],"deleted":[{"uid":"v","rev":3}]}""",
         )) assertTrue(body, sync(body).all { it is ContactSyncResult.Retryable })
     }

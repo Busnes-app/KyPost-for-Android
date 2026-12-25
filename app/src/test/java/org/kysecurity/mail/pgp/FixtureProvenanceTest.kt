@@ -22,6 +22,10 @@ class FixtureProvenanceTest {
             "a9d0c155b22d18e647f790594a9494e62ac8999f3b0b0f219f0e31f6085b865a",
             sha256(SharedFixtures.bytes("hpke-cfrg-p256-aes256.json")),
         )
+        assertEquals(
+            "77e1c136d7fb3de06e56d5b375620fe89056bfd8655d3694230db5020d65908f",
+            sha256(SharedFixtures.bytes("files-in-text.json")),
+        )
     }
 
     @Test

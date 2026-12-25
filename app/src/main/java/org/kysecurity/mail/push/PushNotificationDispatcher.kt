@@ -168,36 +168,6 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             .forEach { manager.cancel(it.tag, it.id) }
     }
 
-    /** Never one [stableNotificationId] gives out: those are not negative. */
-    internal const val ACCOUNT_REMOVED_ID = -1
-
-    /** The account is gone, so there is nothing to withhold and nothing to open but the app. */
-    fun showAccountRemoved(context: Context, allDeleted: Boolean) {
-        ensureChannel(context)
-        if (!notificationsAllowed(context)) return
-        val id = ACCOUNT_REMOVED_ID
-        val open = PendingIntent.getActivity(
-            context,
-            id,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val text = context.getString(if (allDeleted) R.string.account_removed_text else R.string.account_removed_text_incomplete)
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(context.getString(R.string.account_removed_title))
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setAutoCancel(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(open)
-            .build()
-        postNotification(context, id, notification, org.kysecurity.mail.ProcessState.generation()) // the session after the deletion
-    }
-
-    /** [showAccountRemoved] says that nothing is paired, so it ends before something is. */
-    fun dismissAccountRemoved(context: Context) = NotificationManagerCompat.from(context).cancel(ACCOUNT_REMOVED_ID)
-
     /** The tap target for a mail notification. Both forms of the row carry the same one — the
      *  unlock gate is on the Activity, not on which form was tapped. */
     private fun mailPendingIntent(context: Context, payload: PushPayload, notificationId: Int): PendingIntent {

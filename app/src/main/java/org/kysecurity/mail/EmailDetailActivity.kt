@@ -63,6 +63,10 @@ class EmailDetailActivity : LockedActivity() {
 
     // Two threads: a 25 MB attachment download used to block the body render behind it.
     private val ioExecutor = Executors.newFixedThreadPool(2)
+
+    /** An attachment of this screen is saved or opened only while this session lasts. */
+    private val openedSession = ProcessState.generation()
+
     private lateinit var mailRepository: MailRepository
     private lateinit var actionButtons: List<ImageButton>
 
@@ -1358,6 +1362,7 @@ class EmailDetailActivity : LockedActivity() {
                                                 part.name,
                                                 part.mimeType,
                                                 snapshot,
+                                                openedSession,
                                             )
                                         } finally {
                                             decryptedAttachmentSave.finish(snapshot)
@@ -1404,6 +1409,11 @@ class EmailDetailActivity : LockedActivity() {
         ioExecutor.execute {
             val outcome = mailRepository.downloadAttachment(emailId, emailFolder, info.index)
             val downloaded = (outcome as? MailOutcome.Success)?.value
+            // It ended during a pause or after the session: nothing is kept, and no message may name the file.
+            if (!ProcessState.isCurrent(openedSession) || org.kysecurity.mail.push.PushRuntime.graph(this).access.isPaused) {
+                downloaded?.bytes?.fill(0)
+                return@execute
+            }
             if (downloaded == null) {
                 val message = outcome.userFacingMessage() ?: getString(R.string.attachment_save_failed, info.name)
                 runOnUiThread {
@@ -1415,11 +1425,12 @@ class EmailDetailActivity : LockedActivity() {
                 // Not cached for forwarding: base64 makes an immutable String, and a String cannot be zeroed.
                 org.kysecurity.mail.security.AttachmentAction.VIEW_EPHEMERAL -> runOnUiThread {
                     // Registering and launching the chooser is cheap and needs an Activity context.
-                    if (!isFinishing && !isDestroyed) viewAttachmentEphemerally(downloaded)
+                    if (!isFinishing && !isDestroyed && ProcessState.isCurrent(openedSession)) viewAttachmentEphemerally(downloaded)
+                    else downloaded.bytes.fill(0)
                 }
                 org.kysecurity.mail.security.AttachmentAction.SAVE_TO_DOWNLOADS -> {
                     val saved = org.kysecurity.mail.security.saveAttachmentToDownloads(
-                        this, downloaded.name, downloaded.mimeType, downloaded.bytes,
+                        this, downloaded.name, downloaded.mimeType, downloaded.bytes, openedSession,
                     )
                     val message = if (saved) getString(R.string.attachment_saved, info.name) else getString(R.string.attachment_save_failed, info.name)
                     runOnUiThread {
@@ -1455,7 +1466,7 @@ class EmailDetailActivity : LockedActivity() {
         // Null when the held-plaintext ceiling is reached — say so rather than launching a chooser
         // for a URI that will fail to open. See EphemeralAttachmentBytes.register.
         val uri = org.kysecurity.mail.security.EphemeralAttachmentBytes
-            .register(downloaded.bytes, mimeType, downloaded.name)
+            .registerIfOpen(this, downloaded.bytes, mimeType, downloaded.name)
             ?: run {
                 Toast.makeText(this, R.string.attachment_too_many_open, Toast.LENGTH_LONG).show()
                 return

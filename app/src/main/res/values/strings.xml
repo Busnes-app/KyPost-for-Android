@@ -132,6 +132,9 @@
     <string name="compose_send">Send</string>
     <string name="compose_attach">Attach</string>
     <string name="compose_attachments_too_large">Attachments too large (max 25 MB total)</string>
+    <string name="compose_files_not_yet">New accounts can\'t send files until 7 days after their first payment.</string>
+    <!-- 1: recipients, 2: the Drive app's name -->
+    <string name="compose_files_outside">Files can\'t be sent to outside recipients (%1$s). Remove them and share them with %2$s instead.</string>
     <string name="compose_attachment_unreadable">Couldn\'t read %1$s</string>
     <string name="email_attachments">Attachments</string>
     <string name="email_images_blocked_message">Images are blocked to protect your privacy.</string>
@@ -323,6 +326,10 @@
     <string name="compose_sending_canceled_later">Sending canceled. Edit it and send again. It will be saved to Drafts shortly.</string>
     <string name="compose_already_sent">Already sent</string>
     <string name="compose_cancel_sending_failed">Couldn\'t cancel sending: %1$s</string>
+    <string name="compose_unanswered_title">Sent or not?</string>
+    <string name="compose_unanswered_body">The server did not answer in time. This message may already have been sent. Check Sent before you send it again.</string>
+    <string name="compose_unanswered_held_body">The server did not answer in time. This message may already be scheduled or sent. Check Scheduled and Sent before you send it again.</string>
+    <string name="compose_unanswered_again">Send again</string>
     <string name="compose_send_success">Email sent successfully</string>
     <string name="compose_schedule">Schedule send</string>
     <string name="compose_save_draft">Save draft</string>
@@ -719,6 +726,7 @@
     <string name="unlock_pin_hint">PIN</string>
     <string name="unlock_button">Unlock</string>
     <string name="unlock_wrong_pin">Wrong PIN</string>
+    <string name="unlock_locked_again">The app was locked again meanwhile. Enter your PIN.</string>
     <string name="unlock_locked_out">Too many attempts — try again in %1$s</string>
     <string name="unlock_use_pin_button">Use PIN</string>
     <string name="unlock_biometric_unavailable">Fingerprint unlock is unavailable — enter your PIN</string>
@@ -750,14 +758,7 @@
     <string name="security_change_pin_button">Change PIN</string>
     <string name="security_pin_incorrect">Incorrect PIN</string>
 
-    <!-- Shown when a PIN check anywhere in the app reaches the wrong-attempt threshold and the
-         destructive reset runs. Every PIN entry point can trigger it, not just the unlock screen,
-         so the user must be told what happened rather than seeing "Incorrect PIN". -->
-    <string name="security_start_wiped_notice">Local data on this device has been erased.</string>
-    <string name="security_start_wipe_incomplete_notice">Erasing local data did not finish; it will be retried when the app next starts.</string>
-    <string name="security_wiped_notice">Too many wrong PIN attempts. Local data on this device has been erased.</string>
-    <string name="security_wipe_incomplete_notice">Too many wrong PIN attempts. Erasing local data did not finish; it will be retried when the app next starts.</string>
-    <string name="security_wipe_incomplete_final_notice">Erasing local data did not finish and will not be retried automatically. Some data may still be on this device — reinstall the app to remove it.</string>
+    <string name="security_wipe_incomplete_final_notice">Erasing local data did not finish and will not be retried automatically. Some data may still be on this device.</string>
     <string name="security_wipe_threshold_button">Erase after: %1$s</string>
     <string name="security_wipe_threshold_never">Never erase</string>
     <string name="security_wipe_threshold_dialog_title">Erase after wrong PINs</string>
@@ -930,10 +931,24 @@
     <string name="book_link_required">Mail needs a verified sign-in link. Enable Open supported links for Mail and try again.</string>
     <string name="book_browser">Install a supported version of Chrome or Firefox to sign in.</string>
     <string name="book_signin_failed">Could not unlock this account. Check the account and device lock, then sign in again.</string>
+    <string name="hosted_signin_other_account">This phone is connected to another Mail account. Open Pairing in Settings and choose Unpair device, then sign in again.</string>
+    <string name="hosted_signin_contacts_title">Remove the other account\'s contacts?</string>
+    <plurals name="hosted_signin_contacts_message">
+        <item quantity="one">This phone still has %1$d contact that doesn\'t belong to this account. Remove it, then sign in again. Changes that were never synced are lost.</item>
+        <item quantity="other">This phone still has %1$d contacts that don\'t belong to this account. Remove them, then sign in again. Changes that were never synced are lost.</item>
+    </plurals>
+    <string name="hosted_signin_groups_message">This phone still has contact groups or unsent changes that don\'t belong to this account. Remove them, then sign in again. Changes that were never synced are lost.</string>
+    <string name="hosted_signin_contacts_remove">Remove</string>
+    <string name="hosted_signin_contacts_removed">Contacts removed. Sign in again.</string>
     <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
-    <string name="account_removed_title">This phone was removed from your account</string>
-    <string name="account_removed_text_incomplete">Not everything of this account could be deleted from this phone yet. Restart the phone and open the app: it then tries again. Until that is done, no account can be added.</string>
-    <string name="account_removed_text">Mail, contacts and keys on this phone were deleted. To use it again, pair it or sign in again.</string>
+    <string name="erase_account_removed">This account was removed from this phone. Its mail, contacts, keys, drafts and saved attachments are being deleted, with the settings and the app lock. A message whose sending you delayed is still sent. The app closes when it is done.</string>
+    <string name="erase_wrong_pins">Too many wrong PINs. All data of this app is being deleted from this phone, with the settings and the app lock. The app closes when it is done. Set it up again to use it.</string>
+    <string name="erase_other">All data of this app is being deleted from this phone. The app closes when it is done. Set it up again to use it.</string>
+    <string name="erase_incomplete">Deleting did not finish. It goes on when the app is next opened. Until then some data may still be on this phone.</string>
+    <plurals name="erase_files_left">
+        <item quantity="one">%1$d attachment you saved hasn\'t been removed. If it is still in the Downloads folder, delete it yourself.</item>
+        <item quantity="other">%1$d attachments you saved haven\'t been removed. If they are still in the Downloads folder, delete them yourself.</item>
+    </plurals>
     <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
     <string name="book_conflict">Choose which version to keep</string>
     <string name="book_deleted_groups">Keeping the phone version will leave out groups deleted in webmail.</string>
@@ -947,11 +962,10 @@
     <string name="access_paused_outage">Connect to the internet to open your mail. The server has to confirm this phone after a restart, and at least once every 24 hours. Nothing was deleted, and your mail comes back by itself.</string>
     <string name="access_paused_org_inactive">Your organization isn\'t active right now, so mail and contacts are hidden on this phone. Nothing was deleted. They come back when your organization is active again.</string>
     <string name="access_paused_sign_in">Your sign-in has expired, so mail and contacts are hidden on this phone. Nothing was deleted. Sign in again to see them.</string>
-    <string name="access_paused_revoked">The server says this phone was removed from your account. Mail and contacts are hidden while this is checked. If a second check agrees, they are erased from this phone.</string>
+    <string name="access_paused_revoked">The server says this phone was removed from your account. Mail and contacts are hidden while this is checked. If a second check agrees, they are erased from this phone, with unsaved drafts, the attachments saved from the app, its settings and the app lock.</string>
     <string name="access_paused_checking">Checking…</string>
     <string name="access_paused_unchanged">Access is still paused.</string>
     <string name="access_paused_retry">Try again</string>
     <string name="access_paused_sign_in_action">Sign in again</string>
     <string name="access_paused_pairing">Pairing options</string>
-    <string name="access_removed">This phone was removed from your account. Its mail and contacts were erased from this phone.</string>
 </resources>

@@ -8,16 +8,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 object MfaResponder {
-    /** [decisionKeys] come from the caller's PIN check: this runs while the app is still locked. */
+    /** [session] is the one the request was opened in. Once that has ended its account is gone, and
+     *  the answer is sent to nobody: another account may be paired by now.
+     *  [decisionKeys] come from the caller's PIN check: this runs while the app is still locked. */
     suspend fun respond(
         context: Context,
         payload: MfaChallengePayload,
+        session: Long,
         approve: Boolean,
         matchDigits: String = "",
         decisionKeys: org.kysecurity.mail.security.CredentialKeys? = null,
     ): Boolean {
-        // The session it was asked in: if that ends while the answer is on its way, nothing is put back.
-        val session = ProcessState.generation()
         val appContext = context.applicationContext
         val challengeId = payload.challengeId
 
@@ -26,6 +27,11 @@ object MfaResponder {
             graph.repository.pairingForAuthenticatedCall(decisionKeys)
         } else {
             graph.repository.pairingForAuthenticatedCall()
+        }
+        // After the pairing was read, so that is still the account the request came for.
+        if (!ProcessState.isCurrent(session)) {
+            showResultToast(appContext, appContext.getString(R.string.mfa_challenge_unavailable))
+            return false
         }
         if (pairing == null) {
             showResultToast(appContext, appContext.getString(R.string.mfa_respond_not_paired))

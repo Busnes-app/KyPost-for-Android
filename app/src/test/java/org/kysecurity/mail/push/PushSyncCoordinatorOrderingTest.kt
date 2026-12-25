@@ -7,6 +7,7 @@ import org.kysecurity.mail.testing.testTlsHandshake
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Request
 import org.junit.Assert.assertEquals
@@ -555,5 +556,29 @@ class PushSyncCoordinatorOrderingTest {
         assertEquals(PushSyncCoordinator.CANNOT_SAVE, (result as NativeRegistrationResult.Error).message)
         assertEquals(emptyList<String>(), store.events)
         assertEquals(existing, store.currentPairing())
+    }
+
+    /** No push address could be had, but by then the answer was about another device. */
+    @Test
+    fun aFailedFetchSaysNothingAboutADevicePairedMeanwhile() = runBlocking {
+        val store = FakePushStore(pairing = existing)
+        store.markRegistered("dev-old")
+        val late = coordinator(store, { error("nothing to send") }, token = {
+            store.savePairing(existing.copy(deviceId = "dev-new", deviceSecret = "secret-new"), PushRepository.PairingCredentialState.NotGated)
+            store.markRegistered("dev-new")
+            store.updateSyncState(5L, null)
+            null
+        })
+        assertTrue(late.syncCurrentPairingToken() is NativeRegistrationResult.Error)
+        assertEquals("dev-new", store.state.first().registeredDeviceId)
+        assertNull(store.state.first().syncError)
+
+        val ended = coordinator(store, { error("nothing to send") }, token = { org.kysecurity.mail.ProcessState.advanceGeneration(); null })
+        ended.syncCurrentPairingToken()
+        assertEquals("nor after the session has ended", "dev-new", store.state.first().registeredDeviceId)
+
+        coordinator(store, { error("nothing to send") }, token = { null }).syncCurrentPairingToken()
+        assertNull(store.state.first().registeredDeviceId)
+        assertTrue(store.state.first().syncError != null)
     }
 }

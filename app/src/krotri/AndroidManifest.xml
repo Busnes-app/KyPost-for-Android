@@ -6,6 +6,7 @@
     <application>
         <activity android:name=".hosted.HostedCallbackActivity"
             android:exported="true" android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:taskAffinity="" android:allowTaskReparenting="false">
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />

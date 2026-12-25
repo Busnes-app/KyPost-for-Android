@@ -159,6 +159,29 @@ class AccountAccessTest {
         assertEquals(AccessState(now), state.value)
     }
 
+    /** What an open screen waits for: it asks when the time is over, and no sooner. */
+    @Test
+    fun theTimeLeftIsCountedFromTheLastConfirmation() {
+        state.value = AccessState(now)
+        pass(AccountAccess.OUTAGE_LIMIT_MS - 1)
+        assertEquals(1L, access.timeLeftMs())
+        assertEquals("open", access.ifOpen { "open" })
+        state.value = AccessState(now)
+        assertEquals("a confirmation starts it again", AccountAccess.OUTAGE_LIMIT_MS, access.timeLeftMs())
+        now = now.copy(wallMs = 0L)
+        assertEquals("not the clock a person can set", AccountAccess.OUTAGE_LIMIT_MS, access.timeLeftMs())
+
+        pass(AccountAccess.OUTAGE_LIMIT_MS)
+        assertEquals(0L, access.timeLeftMs())
+        assertEquals(null, access.ifOpen { "open" })
+        assertEquals(PauseReason.OUTAGE, state.value.pause)
+        assertEquals(0L, access.timeLeftMs())
+
+        hosted = false
+        state.value = AccessState()
+        assertEquals(null, access.timeLeftMs())
+    }
+
     @Test
     fun aSelfHostedAccountStaysOpenHoweverLongItsServerIsAway() {
         hosted = false
@@ -463,11 +486,14 @@ class AccountAccessTest {
         }
 
         // A reported expiry or revocation is not lifted while one of the two is still unclear.
-        for (reason in listOf(PauseReason.SIGN_IN, PauseReason.REVOKED)) {
+        for (reason in listOf(PauseReason.SIGN_IN, PauseReason.ORG_INACTIVE, PauseReason.REVOKED)) {
             state.value = AccessState(pause = reason)
             answer(null, pulled, null)
             access.recheck()
             assertEquals(reason, state.value.pause)
+            answer(null, pulled, oldServer)
+            access.recheck()
+            assertEquals("a missing route is no answer", reason, state.value.pause)
             answer(null, pulled, settings)
             access.recheck()
             assertFalse(access.isPaused)

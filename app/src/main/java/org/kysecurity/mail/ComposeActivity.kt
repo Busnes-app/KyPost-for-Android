@@ -263,6 +263,9 @@ class ComposeActivity : LockedActivity() {
     /** The draft as sent, so the post-409 re-send reuses it byte-for-byte with one flag flipped. */
     private var sentDraft: MailDraft? = null
 
+    /** Set when a send of this message got no answer: it may have gone, so the next Send asks first. */
+    private var unanswered: MailOutcome.SendUnanswered? = null
+
     /** The message this composition answers; null for a new message or once the user chose to
      *  send it unthreaded. */
     private var replyTo: ReplyRef? = null
@@ -424,6 +427,7 @@ class ComposeActivity : LockedActivity() {
         restored?.let {
             composeFrom = it.from
             fromRequired = it.fromRequired
+            unanswered = it.unanswered
         }
         if (restored != null) {
             subjectField.setText(restored.subject)
@@ -555,7 +559,15 @@ class ComposeActivity : LockedActivity() {
             }
             .launchIn(lifecycleScope)
 
-        attachButton.setOnClickListener { pickAttachments.launch(arrayOf("*/*")) }
+        attachButton.setOnClickListener {
+            lifecycleScope.launch {
+                if (custodyKnown && pgpController.filesNotAllowedYet()) {
+                    explainFileRefusal(FileRefusal.NotYet)
+                } else {
+                    pickAttachments.launch(arrayOf("*/*"))
+                }
+            }
+        }
         renderFrom()
         if (fromRow.isVisible) lifecycleScope.launch { loadOwnAddresses(quiet = true) }
         renderCcBcc()
@@ -1095,10 +1107,11 @@ class ComposeActivity : LockedActivity() {
     private fun commitTypedRecipients(): Boolean =
         listOf(toInput, ccInput, bccInput).map { it.commitTypedEmail() }.all { it }
 
-    private fun sendEmail(allowEmptySubject: Boolean = false, sendAt: Instant? = null) {
+    private fun sendEmail(allowEmptySubject: Boolean = false, sendAt: Instant? = null, sendAgain: Boolean = false) {
         if (handoffBusy || sending != null || sendJob?.isActive == true) return
         if (!custodyPermitsSend()) return
         if (!fromChosen()) return
+        unanswered?.let { if (!sendAgain) return tellUnanswered(it) { sendEmail(allowEmptySubject, sendAt, sendAgain = true) } }
         if (!commitTypedRecipients()) return
         if (sendAt != null) {
             // Server-held keys get no scheduling: the copy for Drafts must be encrypted here.
@@ -1121,7 +1134,7 @@ class ComposeActivity : LockedActivity() {
                 return
             }
             SendReadiness.CONFIRM_EMPTY_SUBJECT -> {
-                confirmEmptySubject(sendAt)
+                confirmEmptySubject(sendAt, sendAgain)
                 return
             }
         }
@@ -1153,6 +1166,16 @@ class ComposeActivity : LockedActivity() {
                 from = composeFrom,
                 sendDelay = delayed,
             )
+            // Before anything is encrypted: after that, the server can't see the files.
+            val refusal = withContext(Dispatchers.Default) {
+                pgpController.fileRefusal(splitAddresses(to, cc, bcc), draft.attachments.size + filesInText(html))
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (refusal != null) {
+                applySendAvailability()
+                explainFileRefusal(refusal)
+                return@launch
+            }
             sentDraft = draft
             sentSession = session
             // A client-custody account encrypts here, not on the relay; both chips unchecked is deliberate.
@@ -1165,12 +1188,27 @@ class ComposeActivity : LockedActivity() {
         } }
     }
 
+    /** The web app's words. */
+    private fun explainFileRefusal(refusal: FileRefusal) {
+        val message = when (refusal) {
+            FileRefusal.NotYet -> getString(R.string.compose_files_not_yet)
+            is FileRefusal.Outside ->
+                getString(R.string.compose_files_outside, refusal.addresses.joinToString(", "), BuildConfig.BRAND_DRIVE_NAME)
+        }
+        // FLAG_SECURE: it names recipients.
+        activeDialog = AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+            .showSecurely()
+    }
+
     /** Mail without a subject is legal and sometimes meant; ask rather than refuse. */
-    private fun confirmEmptySubject(sendAt: Instant?) {
-        AlertDialog.Builder(this)
+    private fun confirmEmptySubject(sendAt: Instant?, sendAgain: Boolean) {
+        activeDialog = AlertDialog.Builder(this)
             .setTitle(R.string.compose_empty_subject_title)
             .setNegativeButton(R.string.compose_empty_subject_add) { _, _ -> subjectField.requestFocus() }
-            .setPositiveButton(R.string.compose_empty_subject_send) { _, _ -> sendEmail(allowEmptySubject = true, sendAt = sendAt) }
+            .setPositiveButton(R.string.compose_empty_subject_send) { _, _ -> sendEmail(allowEmptySubject = true, sendAt = sendAt, sendAgain = sendAgain) }
             .showThemed()
     }
 
@@ -1211,6 +1249,24 @@ class ComposeActivity : LockedActivity() {
         }
     }
 
+    /** After a send without an answer, and with [sendAgain] before the next one. */
+    private fun tellUnanswered(outcome: MailOutcome.SendUnanswered, sendAgain: (() -> Unit)? = null) {
+        unanswered = outcome
+        activeDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.compose_unanswered_title)
+            .setMessage(if (outcome.held) R.string.compose_unanswered_held_body else R.string.compose_unanswered_body)
+            .apply {
+                if (sendAgain == null) {
+                    setPositiveButton(android.R.string.ok, null)
+                } else {
+                    setNegativeButton(android.R.string.cancel, null)
+                    setPositiveButton(R.string.compose_unanswered_again) { _, _ -> sendAgain() }
+                }
+            }
+            .create()
+            .showSecurely()
+    }
+
     /** One branch per [ClientSendOutcome]; the rule itself is unit-tested in ClientEncryptedSenderTest. */
     private fun renderClientSendOutcome(outcome: ClientSendOutcome) {
         when (outcome) {
@@ -1235,6 +1291,10 @@ class ComposeActivity : LockedActivity() {
             is ClientSendOutcome.KeysMissing -> {
                 sendMenuItem?.isEnabled = true
                 explainMissingKeys(outcome.addresses)
+            }
+            is ClientSendOutcome.SendFailed if outcome.outcome is MailOutcome.SendUnanswered -> {
+                sendMenuItem?.isEnabled = true
+                tellUnanswered(outcome.outcome)
             }
             is ClientSendOutcome.SendFailed if outcome.outcome is MailOutcome.ReplyThreadingRefused -> {
                 sendMenuItem?.isEnabled = true
@@ -1602,6 +1662,10 @@ class ComposeActivity : LockedActivity() {
                 ComposeDraftCache.clear(System.identityHashCode(this))
                 finish()
             }
+            is MailOutcome.SendUnanswered -> {
+                sendMenuItem?.isEnabled = true
+                tellUnanswered(outcome)
+            }
             is MailOutcome.PickupFallbackNeeded -> {
                 sendMenuItem?.isEnabled = true
                 confirmPickupFallback(outcome.keylessRecipients)
@@ -1799,6 +1863,11 @@ class ComposeActivity : LockedActivity() {
         }
     }
 
+    /** Encrypt and Sign as this composition has them. While a restored draft's own wait for the account's
+     *  custody, the chips still show their default, not what was chosen. */
+    private fun pgpToggles(): Pair<Boolean, Boolean> =
+        restoredPgpToggles ?: (encryptChip.isChecked to signChip.isChecked)
+
     private fun currentDraft(bodyHtml: String): CachedDraft = CachedDraft(
         // Typed-but-unchipped addresses too, or a lock or rotation drops them.
         to = joinRecipients(toInput.commaJoinedRecipients(), toInput.typedAddress()),
@@ -1807,12 +1876,13 @@ class ComposeActivity : LockedActivity() {
         subject = subjectField.text.toString(),
         bodyHtml = bodyHtml,
         attachments = attachments.toList(),
-        encrypt = encryptChip.isChecked,
-        sign = signChip.isChecked,
+        encrypt = pgpToggles().first,
+        sign = pgpToggles().second,
         replyTo = replyTo,
         sourceDraft = sourceDraft,
         from = composeFrom,
         fromRequired = fromRequired && composeFrom.isBlank(),
+        unanswered = unanswered,
     ).withBody(bodyHtml)
 
     /** An untouched blank composition is no draft, however much signature it carries. */

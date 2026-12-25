@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.kysecurity.mail.contacts.isHostedMail
+import org.kysecurity.mail.security.EraseReason
 
 class PushGraph(context: Context) {
     private val appContext = context.applicationContext
@@ -29,7 +30,7 @@ class PushGraph(context: Context) {
     /** The single [AccountAccess] for the process. */
     val access = AccountAccess(
         state = securePairingStore.access,
-        save = securePairingStore::saveAccess,
+        save = securePairingStore::saveAccessOfAccount,
         credentials = { repository.pairingForAuthenticatedCall() },
         deviceId = { securePairingStore.pairing.value?.deviceId },
         calls = { pinnedOrFallbackCallFactory },
@@ -90,6 +91,7 @@ class PushGraph(context: Context) {
         cutReplacedTransport = { repository.cutReplacedTransport() },
         renewUnifiedPush = { UnifiedPushRegistrar.registerAgain(appContext) },
         cutOwed = { repository.cutOwedTransports() },
+        capturePinBaseline = { pin, url -> captureTlsPinBaseline(pin, url, PushRuntime.callFactoryForTest) },
     )
     val mfaResponseClient = MfaResponseClient(callFactory = pinnedOrFallbackCallFactory)
 
@@ -108,32 +110,20 @@ class PushGraph(context: Context) {
         ),
     )
 
-    /** What an unpair does, for a device two endpoints agree was revoked. */
+    /** For a device two endpoints agree was revoked: the phone may be lost, so all of the app goes, not only what an
+     *  unpair takes. */
     internal suspend fun endRevokedAccount(asked: PairingData) = syncCoordinator.withRegistrationsHeld {
         val current = repository.pairingForAuthenticatedCall()
         // A registration that finished while this waited gave the device a new credential.
         if (current?.deviceId != asked.deviceId || current?.deviceSecret != asked.deviceSecret) return@withRegistrationsHeld
         withContext(NonCancellable) {
-            org.kysecurity.mail.security.RemovedAccountCover.cover()
-            // The server has removed this device: there is nobody to tell and nothing it still sends.
-            val result = repository.unpairDevice(deregisterClient, pairing = null, serverRemovedIt = true)
-            // Nothing was removed, so nothing may say it was. The pause that hides it all stays, and
-            // the next recheck, or the one at the next start, asks again and tries again.
-            if (result === UnpairOutcome.NotStarted) {
+            // Nothing is removed before that is on disk. If it can't be saved, the pause that hides it all stays,
+            // and the next recheck, or the one at the next start, asks again and tries again.
+            if (org.kysecurity.mail.security.SecurityWipe.beginRemoval(appContext)) {
+                org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext, EraseReason.ACCOUNT_REMOVED)
+            } else {
                 android.util.Log.e("PushGraph", "The phone could not save that the account is ending; it stays paused")
-                org.kysecurity.mail.security.RemovedAccountCover.lift()
-                return@withContext
             }
-            var allDeleted = true
-            if (result.cleanupIncomplete) {
-                android.util.Log.e("PushGraph", "Wiping: revocation could not purge ${result.residue}")
-                // What is left now is tried again at the next start, and no account is paired before that.
-                allDeleted = runCatching { org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext) }
-                    .onFailure { android.util.Log.e("PushGraph", "The wipe did not finish", it) }
-                    .getOrNull() is org.kysecurity.mail.security.WipeResult.Complete
-            }
-            org.kysecurity.mail.security.AppRestart.closeScreens(appContext, allDeleted)
-            PushNotificationDispatcher.showAccountRemoved(appContext, allDeleted)
         }
     }
 

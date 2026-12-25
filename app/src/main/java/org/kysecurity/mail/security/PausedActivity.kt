@@ -16,7 +16,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.kysecurity.mail.BuildConfig
 import org.kysecurity.mail.MainActivity
@@ -53,11 +52,9 @@ class PausedActivity : LockedActivity() {
         applyThemeToActivity(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                PushRuntime.graph(this@PausedActivity).access.state
-                    .combine(RemovedAccountCover.state) { state, cover -> state.pause to cover.covering }
-                    .collect { (pause, covering) ->
-                        if (pause != null) show(pause) else if (!covering && !isFinishing) leave()
-                    }
+                PushRuntime.graph(this@PausedActivity).access.state.collect { state ->
+                    state.pause?.let(::show) ?: run { if (!isFinishing) leave() }
+                }
             }
         }
         lifecycleScope.launch {
@@ -125,6 +122,10 @@ class PausedActivity : LockedActivity() {
                     checkAgain = false
                     PushRuntime.graph(this@PausedActivity).access.recheck()
                 } while (checkAgain)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("PausedActivity", "Could not recheck access", e)
             } finally {
                 retry.isEnabled = true
             }

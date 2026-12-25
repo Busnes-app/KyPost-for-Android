@@ -24,44 +24,8 @@ enter_pin() {
   adb shell sh /data/local/tmp/keyguard-pin-device.sh "$PIN"
 }
 
-# Dismisses another app's "Application Not Responding" dialog while never touching org.kysecurity.*.
-# Persistent system processes such as com.android.systemui ignore `am force-stop`, leaving their
-# ANR dialog focused for the rest of the run (every later Espresso test then fails with
-# RootViewWithoutFocusException). When force-stop leaves the dialog focused, tap its Wait button
-# (android:id/aerr_wait) so SystemUI stays up without re-arming the keyguard; fall back to Close
-# (android:id/aerr_close) or DPAD_DOWN + ENTER.
-dismiss_anr() {
-  f=$(adb shell dumpsys window displays 2>/dev/null | grep -o "mCurrentFocus=Window{[^}]*Not Responding: [A-Za-z0-9._]*" | head -1)
-  case "$f" in
-    *"Not Responding: "*)
-      p=${f##*Not Responding: }
-      case "$p" in
-        org.kysecurity.*) return 0 ;;
-      esac
-      printf "%s REPAIRING: %s is not responding and holds focus, stopping it\n" "$(date -u +%H:%M:%S)" "$p"
-      adb shell am force-stop "$p" > /dev/null 2>&1
-      still=$(adb shell dumpsys window displays 2>/dev/null | grep -o "mCurrentFocus=Window{[^}]*Not Responding: [A-Za-z0-9._]*" | head -1)
-      case "$still" in
-        *"Not Responding: $p")
-          xml=$(adb shell 'uiautomator dump /data/local/tmp/anr.xml >/dev/null 2>&1 && cat /data/local/tmp/anr.xml && rm -f /data/local/tmp/anr.xml' 2>/dev/null || true)
-          bounds=$(printf '%s\n' "$xml" | sed 's/<node /\n<node /g' | awk '
-            /resource-id="android:id\/aerr_wait"/ { if (match($0, /bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"/)) { wait = substr($0, RSTART + 8, RLENGTH - 9) } }
-            /resource-id="android:id\/aerr_close"/ { if (match($0, /bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"/)) { closeb = substr($0, RSTART + 8, RLENGTH - 9) } }
-            END { if (wait != "") print wait; else if (closeb != "") print closeb }
-          ')
-          if [ -n "$bounds" ]; then
-            x=$(printf '%s\n' "$bounds" | tr -c '0-9' ' ' | awk '{print int(($1+$3)/2)}')
-            y=$(printf '%s\n' "$bounds" | tr -c '0-9' ' ' | awk '{print int(($2+$4)/2)}')
-            printf "%s REPAIRING: %s is persistent, tapping ANR button at %s %s\n" "$(date -u +%H:%M:%S)" "$p" "$x" "$y"
-            adb shell input tap "$x" "$y" > /dev/null 2>&1
-          else
-            printf "%s REPAIRING: %s is persistent, sending DPAD_DOWN + ENTER to dismiss ANR\n" "$(date -u +%H:%M:%S)" "$p"
-            adb shell input keyevent 20 > /dev/null 2>&1
-            adb shell input keyevent 66 > /dev/null 2>&1
-          fi ;;
-      esac ;;
-  esac
-}
+# A window of another app that isn't responding: scripts/emulator-ready.sh. Never org.kysecurity.*.
+dismiss_anr() { sh "$(dirname "$0")/emulator-ready.sh" windows; }
 
 unlock() {
   adb push "$(dirname "$0")/keyguard-pin-device.sh" /data/local/tmp/keyguard-pin-device.sh > /dev/null || return 1

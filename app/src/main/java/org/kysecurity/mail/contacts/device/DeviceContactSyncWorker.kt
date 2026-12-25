@@ -16,13 +16,15 @@ class DeviceContactSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val graph = DeviceContactsRuntime.graph(applicationContext)
-        // This worker calls the repository directly, so the coordinator's vetoes are repeated here.
-        if (org.kysecurity.mail.security.SecurityWipe.blockedByAbandonedWipe(applicationContext)) {
-            android.util.Log.e("DeviceContactSyncWorker", "Cancelling sync: a previous wipe was abandoned")
+        // Before any graph: building one creates the database again that an erase deletes.
+        if (!org.kysecurity.mail.security.SecurityWipe.awaitOpen(applicationContext)) {
+            android.util.Log.e("DeviceContactSyncWorker", "Cancelling sync: a wipe is not finished")
             DeviceContactSyncScheduler.cancelPeriodic(applicationContext)
             return Result.success()
         }
+        val session = org.kysecurity.mail.ProcessState.generation()
+        val graph = DeviceContactsRuntime.graph(applicationContext)
+        // This worker calls the repository directly, so the coordinator's vetoes are repeated here.
         if (!graph.syncPermitted() || !graph.settings.isEnabled() ||
             org.kysecurity.mail.contacts.ContactsRuntime.graph(applicationContext).repository.requiresEncryptedBook()
         ) {
@@ -35,7 +37,7 @@ class DeviceContactSyncWorker(
         return try {
             val failedStages = runContactSync(
                 server = { org.kysecurity.mail.contacts.ContactsRuntime.graph(applicationContext).repository.sync() },
-                device = { graph.repository.syncAll() },
+                device = { graph.repository.syncAll(session) },
             )
             if (failedStages.isEmpty()) {
                 Result.success()

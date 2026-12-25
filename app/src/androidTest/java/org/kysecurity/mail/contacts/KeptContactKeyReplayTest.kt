@@ -28,6 +28,7 @@ class KeptContactKeyReplayTest {
         var value: ReconnectExpectation? = null
         override fun contactsOwner() = value
         override fun setContactsOwner(owner: ReconnectExpectation?) { value = owner }
+        override fun storedAccount() = account
     }
 
     private fun repository() = ContactSyncRepository(
