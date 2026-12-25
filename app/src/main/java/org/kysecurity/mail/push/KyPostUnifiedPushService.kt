@@ -1,12 +1,13 @@
 package org.kysecurity.mail.push
 
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import org.kysecurity.mail.KyPostApp
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.UnifiedPush
@@ -15,7 +16,6 @@ import org.unifiedpush.android.connector.data.PushMessage
 
 /** UnifiedPush events. PushService is the current API; MessagingReceiver is deprecated. */
 class KyPostUnifiedPushService : PushService() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun onCreate() {
@@ -31,23 +31,24 @@ class KyPostUnifiedPushService : PushService() {
     companion object {
         private const val TAG = "KyPostUnifiedPushService"
 
-        /** Callbacks in arrival order: [PushSyncCoordinator.enqueueUnifiedPush] keeps the order from there on. */
-        private val callbacks = Channel<suspend () -> Unit>(Channel.UNLIMITED).also { queue ->
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                for (callback in queue) {
-                    runCatching { callback() }.onFailure { android.util.Log.e(TAG, "UnifiedPush callback failed", it) }
-                }
-            }
-        }
+        /** Fair, so callbacks go in the order they arrive; [PushSyncCoordinator.enqueueUnifiedPush] keeps it from there on. */
+        private val inTurn = Mutex()
     }
 
     /** Runs [then] once the start has settled, and never while a wipe is unfinished: registering mints a new
      *  device secret, and the graph alone opens the stores that the wipe deletes. */
     private fun whenOpen(then: (PushGraph) -> Unit) {
         val context = applicationContext
-        callbacks.trySend {
-            if (org.kysecurity.mail.security.SecurityWipe.awaitOpen(context)) then(PushRuntime.graph(context))
-            else android.util.Log.e(TAG, "Ignoring a UnifiedPush callback: a wipe is not finished")
+        // Undispatched: it has its place in the queue before the callback returns.
+        (context as KyPostApp).appScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            inTurn.withLock {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (org.kysecurity.mail.security.SecurityWipe.awaitOpen(context)) then(PushRuntime.graph(context))
+                        else android.util.Log.e(TAG, "Ignoring a UnifiedPush callback: a wipe is not finished")
+                    }.onFailure { android.util.Log.e(TAG, "UnifiedPush callback failed", it) }
+                }
+            }
         }
     }
 
@@ -135,16 +136,11 @@ class KyPostUnifiedPushService : PushService() {
 
         // After the decryption check on purpose: a key mismatch means nothing will ever be readable
         // on this channel, and the heartbeat polling for it is the recovery.
-        PushReceiver.receive(applicationContext, UNIFIED_PUSH_TRANSPORT, serviceScope) {
+        PushReceiver.receive(applicationContext, UNIFIED_PUSH_TRANSPORT, (applicationContext as KyPostApp).appScope) {
             val text = String(message.content, Charsets.UTF_8)
             runCatching { json.decodeFromString<Map<String, String>>(text) }
                 .onFailure { android.util.Log.w(TAG, "Dropping UnifiedPush message: not a valid JSON string map") }
                 .getOrDefault(emptyMap())
         }
-    }
-
-    override fun onDestroy() {
-        serviceScope.cancel()
-        super.onDestroy()
     }
 }

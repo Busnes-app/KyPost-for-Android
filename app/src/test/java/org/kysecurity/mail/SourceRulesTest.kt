@@ -39,6 +39,19 @@ class SourceRulesTest {
         )
     }
 
+    /** Android ends a push service as soon as its callback returns. Work in a scope of its own ended with it, and
+     *  a new address, which comes once, was lost. */
+    @Test
+    fun pushReceivingServicesWorkInTheAppsScope() {
+        val services = (mainSources() + sourcesUnder("src/gms/java"))
+            .filter { it.relativePath.substringAfterLast('/') in PUSH_RECEIVING_SERVICES }
+        assertEquals(PUSH_RECEIVING_SERVICES.size, services.size)
+        for (service in services) {
+            val text = service.readText()
+            assertTrue("CoroutineScope(" !in text && ".appScope" in text, "${service.path} needs KyPostApp.appScope")
+        }
+    }
+
     /** Every transport that receives a push must decide what it is the same way.
      *
      *  The Firebase and UnifiedPush services each used to make that call themselves and drifted:
