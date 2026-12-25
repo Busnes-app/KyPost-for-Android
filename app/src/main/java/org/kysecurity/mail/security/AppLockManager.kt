@@ -212,13 +212,15 @@ class AppLockManager(
         Unit
     }
 
-    /** Turning biometric unlock on is a PIN check like any other, and seals with that PIN. */
+    /** Turning biometric unlock on is a PIN check like any other, and seals with that PIN. When the setting
+     *  can't be saved it stays off and nothing is sealed, although the PIN was right. */
     suspend fun enableBiometric(pin: CharArray): UnlockAttemptResult = withContext(Dispatchers.Default) {
         pinGate.withLock {
             verifyLocked(pin) {
-                state.setBiometricEnabled(true)
-                runCatching { sealer.seal(deriveUsingPersistedSalt(pin)) }
-                    .onFailure { android.util.Log.i("AppLockManager", "Could not seal keys for biometric unlock", it) }
+                if (state.setBiometricEnabled(true)) {
+                    runCatching { sealer.seal(deriveUsingPersistedSalt(pin)) }
+                        .onFailure { android.util.Log.i("AppLockManager", "Could not seal keys for biometric unlock", it) }
+                }
             }
         }
     }

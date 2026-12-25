@@ -226,6 +226,37 @@ class SecuritySettingsPinConfirmTest {
         }
     }
 
+    @Test
+    fun biometricUnlockThatCannotBeSavedReadsOff() = launch {
+        whileNothingCanBeSaved(context, "app_lock_secure") {
+            awaitThenClick(withText(R.string.security_use_biometric_title))
+            enterThePin(R.string.security_confirm_change_title)
+
+            assertTrue(awaitMatch(withText(R.string.security_use_biometric_title), isNotChecked()))
+            assertFalse(appLockStore.isBiometricEnabled())
+        }
+    }
+
+    @Test
+    fun aCredentialGateThatCannotBeSwitchedOffReadsOn() {
+        assertTrue(appLockStore.setCredentialPinGateEnabled(true))
+        launch {
+            whileNothingCanBeSaved(context, "app_lock_secure") {
+                awaitThenClick(withText(R.string.security_credential_gate_title))
+                enterThePin(R.string.security_credential_gate_pin_title)
+
+                assertTrue(awaitMatch(withText(R.string.security_credential_gate_title), isChecked()))
+                assertTrue(appLockStore.isCredentialPinGateEnabled())
+            }
+        }
+    }
+
+    private fun enterThePin(title: Int) {
+        awaitDisplayed { onView(withText(title)).inRoot(isDialog()) }
+        onView(isAssignableFrom(EditText::class.java)).inRoot(isDialog()).perform(replaceText(TEST_PIN))
+        onView(withText(R.string.security_set_pin_confirm)).inRoot(isDialog()).perform(click())
+    }
+
     private fun launch(body: () -> Unit) {
         ActivityScenario.launch(SecuritySettingsActivity::class.java).afterSplash().use { body() }
     }

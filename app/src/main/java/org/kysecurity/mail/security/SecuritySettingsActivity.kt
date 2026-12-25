@@ -319,6 +319,9 @@ class SecuritySettingsActivity : LockedActivity() {
                 lifecycleScope.launch {
                     if (!holdingControls { resolvePinAttempt(entered.usePin { appLockManager.enableBiometric(it) }) }) {
                         revertBiometricSwitch(false)
+                    } else if (!withContext(SecurityWork) { appLockStore.isBiometricEnabled() }) {
+                        revertBiometricSwitch(false)
+                        tellNotSaved()
                     }
                 }
             }
@@ -1096,7 +1099,15 @@ class SecuritySettingsActivity : LockedActivity() {
                             }
                             return@change
                         }
-                        appLockStore.setCredentialPinGateEnabled(false)
+                        if (!appLockStore.setCredentialPinGateEnabled(false)) {
+                            // Still on, so the secret goes back behind the PIN.
+                            rewrapPairingIfNeeded(this@SecuritySettingsActivity, appLockManager)
+                            withContext(Dispatchers.Main) {
+                                revertCredentialGateSwitch(true)
+                                tellNotSaved()
+                            }
+                            return@change
+                        }
                         // Drop the keys: a later save would re-wrap behind a gate that is now off.
                         appLockManager.dropCredentialKeys()
                     }

@@ -39,7 +39,11 @@ private class FakeAppLockState(
     override fun isLockEnabled() = lockEnabled
     override fun enableLock(): Boolean { lockEnabled = true; return true }
     override fun isBiometricEnabled() = biometricEnabled
-    override fun setBiometricEnabled(enabled: Boolean): Boolean { biometricEnabled = enabled; return true }
+    var biometricCanBeSaved = true
+    override fun setBiometricEnabled(enabled: Boolean): Boolean {
+        if (biometricCanBeSaved) biometricEnabled = enabled
+        return biometricCanBeSaved
+    }
     override fun isCredentialPinGateEnabled() = credentialGateEnabled
     override fun setCredentialPinGateEnabled(enabled: Boolean): Boolean { credentialGateEnabled = enabled; return true }
     override fun setPin(pin: CharArray): SaveResult { this.pin = pin; return SaveResult.SAVED }
@@ -470,6 +474,16 @@ class AppLockManagerTest {
 
         assertTrue(state.isBiometricEnabled())
         assertNotNull(sealer.sealed)
+    }
+
+    @Test
+    fun enableBiometric_thatIsNotSaved_staysOffAndSealsNothing() = runBlocking {
+        state.biometricCanBeSaved = false
+
+        assertEquals("the PIN was right", UnlockAttemptResult.Success, manager.enableBiometric("482913".toCharArray()))
+
+        assertFalse(state.isBiometricEnabled())
+        assertNull(sealer.sealed)
     }
 
     @Test
