@@ -44,6 +44,7 @@ import org.kysecurity.mail.pgp.PgpPayloadClient
 import org.kysecurity.mail.ui.observeSplitPane
 import org.kysecurity.mail.pgp.PgpSignatureState
 import org.kysecurity.mail.pgp.ReadOutcome
+import org.kysecurity.mail.pgp.orKeysChanged
 import org.kysecurity.mail.pgp.openWebmail
 import org.kysecurity.mail.pgp.pgpMessageStateOf
 import org.kysecurity.mail.pgp.rendersNothing
@@ -93,6 +94,7 @@ class EmailDetailActivity : LockedActivity() {
     private lateinit var btnOpenInWebmail: Button
     private lateinit var btnDecryptHere: Button
     private lateinit var btnRetryPayload: Button
+    private lateinit var btnSetUpKeysAgain: Button
     private var lastAppliedTheme: ThemeChoice? = null
     private var lastRenderedHtml: String? = null
 
@@ -249,6 +251,10 @@ class EmailDetailActivity : LockedActivity() {
         btnOpenInWebmail = findViewById(R.id.btnOpenInWebmail)
         btnDecryptHere = findViewById(R.id.btnDecryptHere)
         btnRetryPayload = findViewById(R.id.btnRetryPayload)
+        btnSetUpKeysAgain = findViewById(R.id.btnSetUpKeysAgain)
+        btnSetUpKeysAgain.setOnClickListener {
+            startActivity(Intent(this, org.kysecurity.mail.pgp.DeviceEnrollmentActivity::class.java))
+        }
         val loading = findViewById<ProgressBar>(R.id.emailBodyLoading)
 
         subjectView.text = emailSubject
@@ -780,7 +786,10 @@ class EmailDetailActivity : LockedActivity() {
                 return@launch
             }
             org.kysecurity.mail.pgp.deliverReadOutcome(
-                read = { reader.read(mailbox, messageId, sender, unlockIfNeeded) },
+                read = {
+                    reader.read(mailbox, messageId, sender, unlockIfNeeded)
+                        .orKeysChanged { org.kysecurity.mail.pgp.accountKeysChanged(applicationContext) }
+                },
                 render = ::renderReadOutcome,
             )
         }
@@ -879,6 +888,7 @@ class EmailDetailActivity : LockedActivity() {
             is ReadOutcome.UnsealFailed,
             is ReadOutcome.FetchFailed,
             is ReadOutcome.DecryptFailed,
+            ReadOutcome.KeysChanged,
             -> {
                 showLocked(noticeTextFor(outcome))
                 btnOpenInWebmail.visibility = if (webmailUnavailable) View.GONE else View.VISIBLE
@@ -886,6 +896,7 @@ class EmailDetailActivity : LockedActivity() {
         }
         // Routed through the pure decision below so NoEncryptedContent cannot drift into offering Retry.
         btnRetryPayload.visibility = if (showsRetryButton(outcome)) View.VISIBLE else View.GONE
+        btnSetUpKeysAgain.visibility = if (outcome is ReadOutcome.KeysChanged) View.VISIBLE else View.GONE
         return true
     }
 
@@ -2193,8 +2204,10 @@ private fun escapeEmailText(text: String): String = text
 /** A plain body quoted into a reply: escaped text with its line breaks, never parsed as HTML. */
 internal fun quotedPlainText(body: String): String = escapeEmailText(body).replace("\n", "<br>")
 
-/** True only for [ReadOutcome.FetchFailed]; NoEncryptedContent is terminal, so no Retry. */
-internal fun showsRetryButton(outcome: ReadOutcome): Boolean = outcome is ReadOutcome.FetchFailed
+/** True for [ReadOutcome.FetchFailed], and for [ReadOutcome.KeysChanged], which reads once the keys
+ *  were set up again. NoEncryptedContent is terminal, so no Retry. */
+internal fun showsRetryButton(outcome: ReadOutcome): Boolean =
+    outcome is ReadOutcome.FetchFailed || outcome is ReadOutcome.KeysChanged
 
 /** Why a read left the message unread: a string resource and its format argument, or null for an
  *  outcome that is not a failure.
@@ -2223,6 +2236,7 @@ internal fun readFailureNotice(outcome: ReadOutcome): Pair<Int, String?>? = when
     // ..._here_failed, not ..._decrypt_failed: the latter is the SERVER's decrypt error, rendered
     // by renderPgpBar. A reader who cannot tell which machine failed cannot act on either.
     is ReadOutcome.DecryptFailed -> R.string.email_pgp_decrypt_here_failed to outcome.message
+    ReadOutcome.KeysChanged -> R.string.encryption_keys_changed to null
     // Not failures: the screen goes on offering Decrypt, and a notice there would be an error
     // message for the user's own choice.
     is ReadOutcome.Decrypted, ReadOutcome.NeedsUnlock, ReadOutcome.Cancelled -> null

@@ -159,8 +159,8 @@ The full list, with costs, is in [SECURITY.md](../SECURITY.md). The largest:
 
 - TOFU pinning cannot detect an attacker who is present at pairing.
 - Historical OpenPGP keys and weak bindings remain parseable for archive decryption and identity
-  lookup, never new use or positive trust; valid old revocations still remove trust. Existing v3
-  keyring replacement limits remain; [migration guidance](../SECURITY.md#openpgp-strength-and-existing-keys)
+  lookup, never new use or positive trust; valid old revocations still remove trust. A ring that
+  would lose a held key or revocation never replaces one; [migration guidance](../SECURITY.md#openpgp-strength-and-existing-keys)
   explains how to retain archives. By default old mail still decrypts with short keys and
   64-bit-block ciphers; [STRONG-CRYPTO.md](STRONG-CRYPTO.md) states the risk, and "Refuse legacy
   encryption" closes it. New messages use SEIPD v1 (SHA-1 MDC, CFB) because recipients do not yet
@@ -213,5 +213,7 @@ The reader supports v6 PKESK/SEIPDv2, ID 35 and composite ID 30 signatures throu
 Shared fixtures prove decryption and positive/negative signature results through production code.
 v2 rings retain v4 material, validate each active certificate class, and persist their original
 bytes under the existing authenticated vault record. Larger ring/v6 caps stay bounded at 512 KiB.
-Different-ring replacement safety remains unchanged. The read capability claim on enrollment-key
+A stored ring or one-key record is replaced only by a delivered ring that matches the server's
+delivery record, has a higher generation, and keeps every held key, secret part and revocation;
+any doubt refuses and changes nothing (`pgp/KeyringSuccession.kt`, `KeyringSuccessionTest`). The read capability claim on enrollment-key
 publication does not authorize a server switch or prove import; P4 and server-side gates own that.

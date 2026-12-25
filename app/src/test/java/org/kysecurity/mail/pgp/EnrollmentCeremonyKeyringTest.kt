@@ -166,7 +166,7 @@ class EnrollmentCeremonyKeyringTest {
      *  screen must not say it worked: the server refused to record this device as enrolled. */
     @Test
     fun aRefusedAcknowledgementIsATerminalFailureWithoutRetry() = runBlocking {
-        val ports = ports(reportResult = EnrollmentCallResult.Conflict)
+        val ports = ports(reportResult = EnrollmentCallResult.Conflict())
 
         ports.ceremony().run()
 

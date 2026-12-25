@@ -53,7 +53,11 @@ internal sealed class ReadOutcome {
 
     data class UnsealFailed(val message: String) : ReadOutcome()
     data class FetchFailed(val message: String) : ReadOutcome()
-    data class DecryptFailed(val message: String) : ReadOutcome()
+    /** [noKey]: see [DecryptResult.Failed]. */
+    data class DecryptFailed(val message: String, val noKey: Boolean = false) : ReadOutcome()
+
+    /** No key here opens it, and the server said the account's keys are newer than this device's. */
+    object KeysChanged : ReadOutcome()
 }
 
 /** Reads one client-protected message. No Android imports; the decrypted body is never stored. */
@@ -185,7 +189,7 @@ internal class EncryptedMessageReader(
             is DecryptResult.Ok -> result
             // Deliberately does NOT clear EnrollmentSession: one message failing says nothing
             // about the held key, and clearing would re-prompt for every later message.
-            is DecryptResult.Failed -> return ReadOutcome.DecryptFailed(result.message)
+            is DecryptResult.Failed -> return ReadOutcome.DecryptFailed(result.message, result.noKey)
         }
 
         // Zeroed on every path out. The parsed body survives as Strings that cannot be wiped — they
