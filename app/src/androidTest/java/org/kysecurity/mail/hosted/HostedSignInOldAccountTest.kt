@@ -56,8 +56,12 @@ import org.kysecurity.mail.push.PushRuntime
 import org.kysecurity.mail.push.ReconnectExpectation
 import org.kysecurity.mail.push.SecurePairingStore
 import org.kysecurity.mail.push.TlsPin
+import org.kysecurity.mail.security.AppLockSnapshot
+import org.kysecurity.mail.security.SecurityRuntime
 import org.kysecurity.mail.security.SecurityWipe
 import org.kysecurity.mail.security.SpkiPinner
+import org.kysecurity.mail.security.UnlockAttemptResult
+import org.kysecurity.mail.security.unlockForTest
 
 /** Browser sign-in on a phone that can't reach Firebase, after another account was removed. The whole way from the
  *  callback to the stored account, with a stand-in for the server and without the unlock prompt. */
@@ -67,6 +71,10 @@ class HostedSignInOldAccountTest {
     private val repo get() = PushRuntime.graph(context).repository
     private val origin = "https://mail.staging.krotri.app"
     private val issuer = "https://id.staging.krotri.app"
+    private val previousDevice = PairingData(
+        subscriberId = "new", serverUrl = origin, registrationUrl = "$origin/register", pairingToken = "native-oidc",
+        deviceId = "device-1", deviceSecret = "secret-1", pairedAtEpochMs = 1L,
+    )
     private val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     @Before
@@ -227,10 +235,7 @@ class HostedSignInOldAccountTest {
     @Test
     fun removesThePreviousDeviceOfTheSameAccountOnceTheNewOneIsStored(): Unit = runBlocking {
         repo.clearPairing(routesDealtWith = true)
-        repo.savePairing(PairingData(
-            subscriberId = "new", serverUrl = origin, registrationUrl = "$origin/register", pairingToken = "native-oidc",
-            deviceId = "device-1", deviceSecret = "secret-1", pairedAtEpochMs = 1L,
-        ))
+        repo.savePairing(previousDevice)
         assertTrue(runCatching { signIn(cancelled = true) }.isFailure)
         assertEquals("the previous device stays while the new one is not stored", listOf("device-2"), takenBack.toList())
         assertEquals("device-1", repo.pairingForAuthenticatedCall()?.deviceId)
@@ -303,6 +308,98 @@ class HostedSignInOldAccountTest {
         assertEquals(emptyList<String>(), db.contactDao().allUids())
         signIn()
         assertEquals("new", repo.pairingForAuthenticatedCall()?.subscriberId)
+    }
+
+    /** Its mail, contacts and keys stay here until it is back. */
+    @Test
+    fun keepsTheContactsOfAnAccountThatIsReconnecting(): Unit = runBlocking {
+        val db = DataRuntime.graph(context).database
+        repo.clearPairing(routesDealtWith = true)
+        repo.savePairing(previousDevice.copy(subscriberId = "third"))
+        db.contactDao().upsertAll(listOf(ContactEntity(uid = "u", rev = 1, fn = "Jane")))
+        repo.setContactsOwner(ReconnectExpectation("third", origin))
+        repo.resetPairingCredential()
+        assertNull("still paired, so this proves nothing", repo.pairingForAuthenticatedCall())
+
+        val session = ProcessState.generation()
+        assertFalse(HostedCompletion.removeHeld(context, ReconnectExpectation("new", origin), session))
+        assertEquals(listOf("u"), db.contactDao().allUids())
+        assertEquals(ReconnectExpectation("third", origin), repo.contactsOwner())
+        repo.clearPairing(keepContacts = true, routesDealtWith = true)
+        assertTrue(HostedCompletion.removeHeld(context, ReconnectExpectation("new", origin), ProcessState.generation()))
+    }
+
+    /** "Remove" waits for a sign-in that is storing its account, and looks at whose the contacts are only then. */
+    @Test
+    fun waitsWithTheRemovalWhileAnAccountIsBeingStored(): Unit = runBlocking {
+        val db = DataRuntime.graph(context).database
+        repo.clearPairing(routesDealtWith = true)
+        db.contactDao().upsertAll(listOf(ContactEntity(uid = "u", rev = 1, fn = "Jane")))
+        val storing = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val other = CoroutineScope(Dispatchers.IO)
+        other.launch {
+            PushRuntime.graph(context).syncCoordinator.withRegistrationsHeld { storing.complete(Unit); gate.await() }
+        }
+        storing.await()
+        val removal = other.launch { HostedCompletion.removeHeld(context, ReconnectExpectation("new", origin), ProcessState.generation()) }
+        Thread.sleep(300)
+        assertEquals(listOf("u"), db.contactDao().allUids())
+        assertTrue(removal.isActive)
+        gate.complete(Unit)
+        removal.join()
+        assertEquals(emptyList<String>(), db.contactDao().allUids())
+    }
+
+    /** The keys are taken before the last look at the lock, and go for the previous device too. */
+    @Test
+    fun removesThePreviousDeviceWhenTheAppLocksMeanwhile(): Unit = runBlocking {
+        val lock = SecurityRuntime.graph(context)
+        val before = AppLockSnapshot.capture(context)
+        try {
+            repo.clearPairing(routesDealtWith = true)
+            lock.appLockStore.setPin("739154".toCharArray())
+            lock.appLockStore.resetFailedAttempts()
+            lock.appLockStore.enableLock()
+            lock.appLockStore.setCredentialPinGateEnabled(true)
+            assertEquals(UnlockAttemptResult.Success, lock.appLockManager.unlockForTest("739154"))
+            repo.savePairing(previousDevice)
+            var looks = 0
+            signIn(isLocked = {
+                if (++looks == 2) lock.appLockManager.lockNow()
+                false
+            })
+            assertTrue("never locked, so this proves nothing", lock.appLockManager.isLockedNow())
+            waitFor("previous device removed") { takenBack.isNotEmpty() }
+            assertEquals(listOf("device-1"), takenBack.toList())
+            assertEquals("secret-1", takenBackSecret)
+        } finally {
+            repo.clearPairing(routesDealtWith = true)
+            before.restore()
+            SecurityRuntime.invalidate()
+            PushRuntime.invalidate()
+        }
+    }
+
+    /** The new pairing is this phone's by then, so what it replaced goes as after a sign-in that went through. */
+    @Test
+    fun endsWhatItReplacedWhenAStepAfterThePairingFails(): Unit = runBlocking {
+        repo.clearPairing(routesDealtWith = true)
+        repo.savePairing(previousDevice)
+        ApprovalWait.start(PendingApprovalUi(approvalCode = "1234", serverHost = "relay.example"), CoroutineScope(Dispatchers.IO)) {
+            CompletableDeferred<NativeRegistrationResult>().await()
+        }
+        val db = DataRuntime.graph(context).database.openHelper.writableDatabase
+        db.execSQL("CREATE TRIGGER refuse_book BEFORE INSERT ON hosted_book BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        try {
+            assertTrue(runCatching { signIn() }.isFailure)
+        } finally {
+            db.execSQL("DROP TRIGGER refuse_book")
+        }
+        assertEquals("device-2", repo.pairingForAuthenticatedCall()?.deviceId)
+        waitFor("previous device removed") { takenBack.isNotEmpty() }
+        assertEquals(listOf("device-1"), takenBack.toList())
+        assertNull(ApprovalWait.card.value)
     }
 
     /** Whose they were doesn't matter once none is left. */

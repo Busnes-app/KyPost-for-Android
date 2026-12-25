@@ -274,14 +274,17 @@ class ContactSyncRepository(
     }
 
     /** The user's answer when [account] could not sign in for them. False, changing nothing, once session
-     *  [session] has ended, another account is paired, or they are [account]'s. */
+     *  [session] has ended, another account is paired or reconnecting, or they are [account]'s. For callers that hold
+     *  the registrations ([org.kysecurity.mail.push.PushSyncCoordinator.withRegistrationsHeld]): a sign-in stores its
+     *  account and the owner under that lock. */
     internal suspend fun removeHeldForAnother(account: ReconnectExpectation, session: Long): Boolean = syncMutex.withLock {
         val store = ownerStore ?: return@withLock false
         if (heldForAnother(account) == null) return@withLock false
         val removed = db.withTransaction {
-            // Asked here: whoever was paired while the question was open has their own contacts in these tables.
-            val paired = pairingProvider()
-            if (!ProcessState.isCurrent(session) || paired != null && paired.contactsAccount() != account) return@withTransaction false
+            // Asked here: whoever was paired while the question was open has their own contacts in these tables, and
+            // somebody who is reconnecting still has theirs.
+            val stored = store.storedAccount()
+            if (!ProcessState.isCurrent(session) || stored != null && stored != account) return@withTransaction false
             clearHeldContacts()
             db.contactSyncStateDao().clearAll()
             true

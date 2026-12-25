@@ -8,6 +8,7 @@ import org.kysecurity.mail.R
 suspend fun Activity.resolvePinAttempt(result: UnlockAttemptResult): Boolean = when (result) {
     is UnlockAttemptResult.Success -> true
     is UnlockAttemptResult.Rejected -> false
+    is UnlockAttemptResult.LockedAgain -> false
     is UnlockAttemptResult.VerifierUnavailable -> {
         // Not a wrong PIN, and it does not advance the wipe threshold.
         Toast.makeText(applicationContext, R.string.security_verifier_unavailable, Toast.LENGTH_LONG).show()

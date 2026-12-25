@@ -722,6 +722,7 @@
     <string name="unlock_pin_hint">PIN</string>
     <string name="unlock_button">Unlock</string>
     <string name="unlock_wrong_pin">Wrong PIN</string>
+    <string name="unlock_locked_again">The app was locked again meanwhile. Enter your PIN.</string>
     <string name="unlock_locked_out">Too many attempts — try again in %1$s</string>
     <string name="unlock_use_pin_button">Use PIN</string>
     <string name="unlock_biometric_unavailable">Fingerprint unlock is unavailable — enter your PIN</string>

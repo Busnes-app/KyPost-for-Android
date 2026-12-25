@@ -83,7 +83,7 @@ class FoldLockBehaviourTest {
         assertEquals(
             "Setup failed: the app lock could not be brought to enabled-and-unlocked.",
             UnlockAttemptResult.Success,
-            appLockManager.attemptPin(TEST_PIN.toCharArray()),
+            appLockManager.unlockForTest(TEST_PIN),
         )
         // A background grace window armed by an earlier test class would expire mid-test and lock
         // the app for reasons that have nothing to do with folding.
@@ -444,6 +444,12 @@ class FoldLockBehaviourTest {
 }
 
 /** Write the tripwire file AFTER the encrypted one, or the teardown arms SecurityWipe. */
+internal suspend fun AppLockManager.unlockForTest(pin: String): UnlockAttemptResult {
+    // A screen of an earlier class may still be leaving, and that locks again.
+    repeat(5) { attemptPin(pin.toCharArray()).let { if (it != UnlockAttemptResult.LockedAgain) return it } }
+    return UnlockAttemptResult.LockedAgain
+}
+
 internal class AppLockSnapshot(
     private val context: Context,
     private val secure: Map<String, Any?>,
