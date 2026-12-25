@@ -60,6 +60,7 @@ fun com.android.build.api.dsl.ApplicationProductFlavor.applyBrand(
     buildConfigField("String", "BRAND_PROFILE", javaString(profile))
     buildConfigField("String", "BRAND_NAME", javaString(brandNative(brand, "kypost", "name")))
     buildConfigField("String", "BRAND_ACCOUNT_NAME", javaString(brandNative(brand, "kyidentity", "name")))
+    buildConfigField("String", "BRAND_DRIVE_NAME", javaString(brandNative(brand, "kydrive", "name")))
     buildConfigField("String", "BRAND_CALENDAR_NAME", javaString(brandNative(brand, "kycalendar", "name")))
     buildConfigField("String", "OPERATOR_LINE", javaString(brandString(brand, "operatorLine")))
     buildConfigField("String", "DEFAULT_THEME_PAIR", javaString(brandDefaultThemePair(brand, profile)))
