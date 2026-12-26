@@ -169,6 +169,24 @@ class MailSignatureTest {
         }
     }
 
+    @Test
+    fun aMaskedFromTakesOutTheSignatureTheMessageWasGiven() {
+        val given = withSignature("Hello", "Ada\nAnalyst")
+        assertEquals("Hello" to false, takeSignatureOut(given, "Ada\nAnalyst", "Bob", false))
+        assertEquals("only the settings know it", "Hello" to false, takeSignatureOut(given, "", "Ada\nAnalyst", true))
+        assertEquals("no signature was given", "Hello" to false, takeSignatureOut("Hello", "", "Bob", false))
+        assertEquals("nothing is left of it", "" to false, takeSignatureOut("", "Ada", "Ada", true))
+        assertEquals("above the quote nothing is left", "<br><blockquote>Ada</blockquote>" to false, takeSignatureOut("<br><blockquote>Ada</blockquote>", "Ada", "Ada", true))
+    }
+
+    @Test
+    fun aSignatureThatMayStillBeThereIsForTheUserToCheck() {
+        val edited = "Hello<br><br>Ada L.<br>Analyst"
+        assertEquals("edited", edited to true, takeSignatureOut(edited, "Ada\nAnalyst", "Ada\nAnalyst", false))
+        assertEquals("a draft from elsewhere", edited to true, takeSignatureOut(edited, "", "", true))
+        assertEquals("edited, with the newer one beside it", edited to true, takeSignatureOut("$edited<br><br>Bob", "Ada\nAnalyst", "Bob", false))
+    }
+
     /** The editor writes quotes back unescaped; attributes elsewhere must not change with them. */
     @Test
     fun aSignatureWithQuotesIsFoundInBothForms() {

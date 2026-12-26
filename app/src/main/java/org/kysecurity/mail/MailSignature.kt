@@ -92,7 +92,7 @@ internal fun withSignature(bodyHtml: String, signatureText: String): String {
  *  otherwise unchanged. Looks only above the quoted or forwarded message, which stays as it is. */
 internal fun withoutSignature(bodyHtml: String, signatureText: String): String {
     if (signatureText.isBlank()) return bodyHtml
-    val end = listOf("<blockquote", FORWARD_LINE).map { bodyHtml.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: bodyHtml.length
+    val end = quoteStart(bodyHtml)
     val own = bodyHtml.substring(0, end)
     // As inserted, and as the editor writes it back: with quotes and apostrophes as they are.
     val inserted = normalizeSignature(signatureText).split('\n').joinToString("<br>", transform = ::escapeHtml)
@@ -103,6 +103,20 @@ internal fun withoutSignature(bodyHtml: String, signatureText: String): String {
     }
     return bodyHtml
 }
+
+/** [bodyHtml] for a masked From: without the [inserted] signature, or the [current] one of the
+ *  settings where a draft holds that. True with it when one may still be there: the inserted one was
+ *  edited, or a [reopened] draft, perhaps written elsewhere, holds text and no signature known here. */
+internal fun takeSignatureOut(bodyHtml: String, inserted: String, current: String, reopened: Boolean): Pair<String, Boolean> {
+    val first = withoutSignature(bodyHtml, inserted)
+    val without = if (first == bodyHtml) withoutSignature(bodyHtml, current) else first
+    val missed = if (inserted.isNotBlank()) first == bodyHtml else reopened && without == bodyHtml
+    val hasText = missed && org.jsoup.Jsoup.parseBodyFragment(without.substring(0, quoteStart(without))).text().isNotBlank()
+    return without to hasText
+}
+
+private fun quoteStart(html: String): Int =
+    listOf("<blockquote", FORWARD_LINE).map { html.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: html.length
 
 /** Opens the header block of a forwarded message. */
 internal const val FORWARD_LINE = "---------- Forwarded message ----------"

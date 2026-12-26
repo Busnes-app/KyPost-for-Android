@@ -14,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.CachedDraft
 import org.kysecurity.mail.ComposeActivity
 import org.kysecurity.mail.ComposeDraftCache
 import org.kysecurity.mail.ComposeSend
@@ -142,6 +143,93 @@ class ComposeFromTest {
             scenario.choose(SHOP)
             scenario.waitFor("the signature to go") { !it.mirroredBodyHtmlForTest().contains("Ada") }
         }
+    }
+
+    @Test
+    fun aSignatureChangedInTheSettingsMeanwhileStillGoes() {
+        MailSignature.save(context, MailSignature(enabled = true, text = "Ada"))
+        ActivityScenario.launch<ComposeActivity>(message(ME)).use { scenario ->
+            scenario.settle()
+            scenario.waitFor("the signature in the editor") { it.bodyReadyForTest() && it.mirroredBodyHtmlForTest().contains("Ada") }
+            MailSignature.save(context, MailSignature(enabled = true, text = "Bob"))
+            scenario.choose(SHOP)
+            scenario.waitFor("the signature to go") { !it.mirroredBodyHtmlForTest().contains("Ada") }
+        }
+    }
+
+    @Test
+    fun theFromStaysWhileASendIsUnderWay() {
+        source.sendOutcomes.add(MailOutcome.Success(MailSendOutcome(sentSaved = true, warning = "")))
+        val body = message(ME).putExtra(ComposeActivity.EXTRA_BODY_HTML, "<p>hi</p>")
+        ActivityScenario.launch<ComposeActivity>(body).use { scenario ->
+            scenario.settle()
+            scenario.waitFor("the editor to hold the body") { it.bodyReadyForTest() }
+            scenario.onActivity { it.findViewById<View>(R.id.composeFromValue).performClick() }
+            scenario.waitFor("the address picker") { it.activeDialogForTest()?.isShowing == true }
+            scenario.onActivity {
+                it.sendForTest()
+                val list = it.activeDialogForTest()!!.listView
+                val at = (0 until list.count).first { i -> list.getItemAtPosition(i) == SHOP }
+                list.performItemClick(null, at, list.getItemIdAtPosition(at))
+                assertEquals("the From changed under the send", ME, it.fromShown())
+            }
+            waitForSends()
+            assertEquals(ME, source.sends.single().from)
+        }
+    }
+
+    @Test
+    fun anEditedSignatureIsCheckedBeforeAMaskedFromSends() {
+        source.sendOutcomes.add(MailOutcome.Success(MailSendOutcome(sentSaved = true, warning = "")))
+        cacheDraft(draft(from = ME, toGo = false, body = "Hello<br><br>Ada L."))
+        ActivityScenario.launch<ComposeActivity>(message(ME)).use { scenario ->
+            scenario.settle()
+            scenario.waitFor("the editor to hold the body") { it.bodyReadyForTest() }
+            scenario.choose(SHOP)
+            scenario.waitForCheckText()
+            scenario.onActivity {
+                it.activeDialogForTest()!!.dismiss()
+                it.sendForTest()
+            }
+            scenario.waitForCheckText()
+            assertEquals("sent before the text was checked", 0, source.sends.size)
+            scenario.onActivity { it.activeDialogForTest()!!.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick() }
+            // The button's own message to the main thread comes first.
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity { it.sendForTest() }
+            waitForSends()
+            assertEquals(SHOP, source.sends.single().from)
+        }
+    }
+
+    /** The screen was replaced between the choice and the editor's answer. */
+    @Test
+    fun aRestoredMessageStillLosesTheSignature() {
+        cacheDraft(draft(from = SHOP, toGo = true, body = "Hello<br><br>Ada"))
+        ActivityScenario.launch<ComposeActivity>(message(ME)).use { scenario ->
+            scenario.settle()
+            scenario.waitFor("the signature to go") { it.bodyReadyForTest() && it.mirroredBodyHtmlForTest().let { html -> "Hello" in html && "Ada" !in html } }
+        }
+    }
+
+    private fun cacheDraft(draft: CachedDraft) {
+        ComposeDraftCache.take() // Unseals what cleanUp() sealed: a sealed cache refuses the save.
+        ComposeDraftCache.save(draft)
+    }
+
+    private fun draft(from: String, toGo: Boolean, body: String) =
+        CachedDraft("bob@example.com", "", "", "Plans", body, emptyList(), from = from, signature = "Ada", signatureToGo = toGo)
+
+    private fun ActivityScenario<ComposeActivity>.waitForCheckText() = waitFor("the question about the text") {
+        val dialog = it.activeDialogForTest()
+        dialog?.isShowing == true &&
+            dialog.findViewById<android.widget.TextView>(android.R.id.message)?.text == it.getString(R.string.compose_from_check_text)
+    }
+
+    /** Not through the activity: it closes once the message is sent. */
+    private fun waitForSends() {
+        val deadline = SystemClock.uptimeMillis() + 15_000
+        while (source.sends.isEmpty() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50)
     }
 
     private companion object {

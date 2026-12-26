@@ -404,7 +404,7 @@ class MailRepository(
             return ReplyFrom(null, own = own, unlistedSender = true)
         }
         val from = replyFromAddress(sender, sentTo, cc, own, delivery.delivered, inSent)
-        return ReplyFrom(from, masked = from != null && own.isMasked(from), own = own)
+        return ReplyFrom(from, masked = from != null && own.isMasked(from), own = own, delivered = delivery.delivered.orEmpty())
     }
     fun sendDelaySeconds(): MailOutcome<Int> = relaySource.sendDelaySeconds()
     fun createFolder(parent: String, name: String): MailOutcome<Unit> = relaySource.createFolder(parent, name)

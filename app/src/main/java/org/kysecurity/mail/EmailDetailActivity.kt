@@ -335,7 +335,7 @@ class EmailDetailActivity : LockedActivity() {
             }
             lifecycleScope.launch {
                 val from = replyFrom()
-                val own = pgpController.accountAddresses() + from.own?.addresses.orEmpty()
+                val own = from.allOwn(emailSender, pgpController.accountAddresses())
                 val recipients = replyAllRecipients(emailSender, toRecipients, ccRecipients, own)
                 quotedBodyHtmlAsync(emailPreview) { quoted ->
                     openCompose(

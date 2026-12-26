@@ -62,13 +62,13 @@ fun splitHeaderList(vararg headers: String): List<String> = headers.flatMap { he
 
 private fun List<String>.clean() = map { it.trim() }.filter { it.isNotEmpty() }
 
-/** Sender, To and Cc without the user's [own] addresses, unless nobody else is left. */
+/** Sender, To and Cc without the user's [own] addresses, tagged or not, unless nobody else is left. */
 fun replyAllRecipients(sender: String, to: List<String>, cc: List<String>, own: List<String>): List<String> {
     val all = (listOf(sender) + to + cc).map(::addressFromHeader)
         .filter { it.isNotBlank() }
         .distinctBy { it.lowercase() }
-    val mine = own.mapTo(HashSet()) { addressFromHeader(it).lowercase() }
-    return all.filterNot { it.lowercase() in mine }.ifEmpty { all }
+    val mine = own.mapTo(HashSet()) { plusBase(addressFromHeader(it).lowercase()) }
+    return all.filterNot { plusBase(it.lowercase()) in mine }.ifEmpty { all }
 }
 
 /** `you+tag@example.org` without its tag; any other address as it is. */
@@ -94,13 +94,19 @@ class OwnAddresses(val addresses: List<String> = emptyList(), masked: List<Strin
 class Delivery(val own: OwnAddresses, val delivered: List<String>?)
 
 /** The From a new composition opens with: null must be chosen, blank is the account default.
- *  [own] is null when the user's addresses cannot be told; [unlistedSender] as in [sentFromUnlisted]. */
+ *  [own] is null when the user's addresses cannot be told; [unlistedSender] as in [sentFromUnlisted];
+ *  [delivered] is where the receipt says the message went, also to an address listed no more. */
 class ReplyFrom(
     val address: String?,
     val masked: Boolean = false,
     val own: OwnAddresses? = OwnAddresses(),
     val unlistedSender: Boolean = false,
-)
+    val delivered: List<String> = emptyList(),
+) {
+    /** Every address known as the user's own, for the message from [sender]. */
+    fun allOwn(sender: String, account: List<String>): List<String> =
+        account + own?.addresses.orEmpty() + delivered + listOfNotNull(sender.takeIf { unlistedSender })
+}
 
 /** Whether the [sender] of a message in Sent is an address of the user's that is listed no more: a masked
  *  one since paused or deleted. An account without a list has nothing to compare with. */
@@ -111,13 +117,18 @@ fun sentFromUnlisted(sender: String, own: OwnAddresses, account: List<String>): 
 
 /** The sender a forward quotes, or null to leave the line out: for whoever has masked addresses it
  *  never names one of their own or of the [account]'s, nor one of theirs listed no more, and when
- *  their addresses cannot be told none can be ruled out. The web client's rule. */
+ *  their addresses cannot be told none can be ruled out. Of anybody else it is then the bare address,
+ *  as is so when the From must be chosen: whoever wrote the message chose the name. The web client's rule. */
 fun forwardedSender(sender: String, from: ReplyFrom, account: List<String>): String? {
     val own = from.own
     if (own == null || from.unlistedSender) return null
     val address = addressFromHeader(sender)
-    return sender.takeUnless { own.hasMasked && (own.has(address) || OwnAddresses(account).has(address)) }
+    if (!own.hasMasked && from.address != null) return sender
+    if (own.hasMasked && (own.has(address) || OwnAddresses(account).has(address))) return null
+    return address.takeIf(PLAIN_ADDRESS::matches)
 }
+
+private val PLAIN_ADDRESS = Regex("[^\\s@\"<>]+@[^\\s@\"<>]+")
 
 /** The From a reply or forward sends from, so an answer to a masked or plus address never shows the
  *  primary. With the receipt's [delivered] addresses (native mail, Bcc included): the To/Cc address

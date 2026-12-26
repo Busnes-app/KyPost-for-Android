@@ -63,6 +63,17 @@ class AddressTextTest {
         assertEquals(listOf("bob@example.com", "carol@example.com"), recipients)
     }
 
+    @Test
+    fun replyAllDropsOwnAddressesWithTags_andThoseOnlyTheMessageShows() {
+        val from = ReplyFrom(null, own = OwnAddresses(listOf("me@example.com", "x7k2@mask.example.com"), listOf("x7k2@mask.example.com")), delivered = listOf("gone@mask.example.com"))
+        val to = listOf("me+shop@example.com", "X7K2+a@mask.example.com", "gone@mask.example.com", "login@example.com", "carol@example.com")
+        assertEquals(listOf("bob@example.com", "carol@example.com"),
+            replyAllRecipients("bob@example.com", to, emptyList(), from.allOwn("bob@example.com", listOf("login@example.com"))))
+        val sent = ReplyFrom(null, own = OwnAddresses(listOf("me@example.com")), unlistedSender = true)
+        assertEquals(listOf("carol@example.com"),
+            replyAllRecipients("gone@mask.example.com", listOf("carol@example.com"), emptyList(), sent.allOwn("gone@mask.example.com", emptyList())))
+    }
+
     /** Reply All on one's own sent mail goes to the people it was sent to. */
     @Test
     fun replyAllToOwnSentMailKeepsTheOtherRecipients() {
@@ -161,7 +172,12 @@ class AddressTextTest {
         for (mine in listOf("Me <ME@example.invalid>", "me+a@example.invalid", "x7k2@mask.example.invalid", "login@example.invalid")) {
             assertEquals(mine, null, forwardedSender(mine, ReplyFrom(null, own = own), account))
         }
-        assertEquals("Shop <s@other.invalid>", forwardedSender("Shop <s@other.invalid>", ReplyFrom(null, own = own), account))
+        // A name can hold any address: only the bare one is shown, or nothing.
+        val named = "\"me@example.invalid\" <s@other.invalid>"
+        assertEquals("s@other.invalid", forwardedSender(named, ReplyFrom("x7k2@mask.example.invalid", own = own), account))
+        assertEquals("From to be chosen", "s@other.invalid", forwardedSender(named, ReplyFrom(null, own = unmasked), account))
+        assertEquals(named, forwardedSender(named, ReplyFrom("", own = unmasked), account))
+        assertEquals("no plain address", null, forwardedSender("Me me@example.invalid s@other.invalid", ReplyFrom(null, own = own), account))
         assertEquals("me@example.invalid", forwardedSender("me@example.invalid", ReplyFrom("", own = unmasked), account))
         assertEquals("addresses unknown", null, forwardedSender("s@other.invalid", ReplyFrom(null, own = null), account))
         assertEquals("its own, listed no more", null, forwardedSender("gone@mask.example.invalid", ReplyFrom(null, own = unmasked, unlistedSender = true), account))

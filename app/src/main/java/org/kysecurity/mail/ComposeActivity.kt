@@ -188,6 +188,13 @@ class ComposeActivity : LockedActivity() {
      *  as just that is not content: cached, it hijacked the next Reply. */
     private var openedSignature: String? = null
 
+    /** The signature this composition was given, whatever the setting says by now. */
+    private var insertedSignature = ""
+
+    /** A masked From was chosen, and the signature in the text is not out or looked at yet.
+     *  Nothing is sent, saved or handed off until it is. */
+    private var signatureToGo = false
+
     /** What [ComposeDraftCache] handed this instance on the way in, so a test can assert that a
      *  teardown did not throw the draft away. Holds no plaintext the cache did not already hold. */
     @androidx.annotation.VisibleForTesting
@@ -480,6 +487,8 @@ class ComposeActivity : LockedActivity() {
         restored?.let {
             composeFrom = it.from
             fromRequired = it.fromRequired
+            insertedSignature = it.signature
+            signatureToGo = it.signatureToGo
             unanswered = it.unanswered
         }
         if (restored != null) {
@@ -514,6 +523,7 @@ class ComposeActivity : LockedActivity() {
             val bodyHtml = if ((intent.isExternalComposeIntent() && prefilledHtml.isNotBlank()) || sourceDraft != null) {
                 prefilledHtml
             } else {
+                insertedSignature = signature
                 withSignature(prefilledHtml, signature)
             }
             subjectField.setText(prefill.subject)
@@ -627,6 +637,7 @@ class ComposeActivity : LockedActivity() {
             }
         }
         renderFrom()
+        dropSignature()
         if (fromRow.isVisible) lifecycleScope.launch { loadOwnAddresses(quiet = true) }
         renderCcBcc()
         applyComposeTheme()
@@ -681,6 +692,7 @@ class ComposeActivity : LockedActivity() {
 
     /** The mailbox's addresses, plus the reply's tagged one (`you+tag@`) when it is one of them. */
     private fun pickFrom() {
+        if (sendUnderWay()) return
         lifecycleScope.launch {
             val own = loadOwnAddresses()?.addresses ?: return@launch
             if (isFinishing || isDestroyed) return@launch
@@ -708,34 +720,55 @@ class ComposeActivity : LockedActivity() {
     }
 
     private fun useFrom(address: String) {
+        // A send under way reads the From and the text after its checks: neither changes meanwhile.
+        if (sendUnderWay()) return
         val was = composeFrom
         composeFrom = address
         fromRequired = false
         renderFrom()
-        if (fromIsMasked() && !address.equals(was, ignoreCase = true)) dropSignature()
+        signatureToGo = fromIsMasked() && (signatureToGo || !address.equals(was, ignoreCase = true))
+        dropSignature()
     }
 
-    /** Takes out the signature this app put in, unless it was edited. Send waits for it. */
+    /** Takes out the signature this app put in. One that was edited, or that a reopened draft may
+     *  hold, is the user's to look at. Send waits for either. */
     private fun dropSignature() {
-        val text = MailSignature.read(this).text
-        if (text.isBlank() || sendUnderWay()) return
+        if (!signatureToGo || sendUnderWay()) return
         startSend()
         bodyEditor.exportHtml { html ->
-            val without = withoutSignature(html, text)
-            if (without != html && !isFinishing && !isDestroyed) {
-                mirroredBodyHtml = without
-                bodyEmpty.value = without.isEmpty()
-                bodyEditor.setHtml(without)
+            // Blank against the mirror: the editor may not hold the text yet. The next tap asks again.
+            if (!isFinishing && !isDestroyed && (html.isNotBlank() || mirroredBodyHtml.isBlank())) {
+                val (without, review) = takeSignatureOut(html, insertedSignature, MailSignature.read(this).text, sourceDraft != null)
+                if (without != html) {
+                    mirroredBodyHtml = without
+                    bodyEmpty.value = without.isEmpty()
+                    bodyEditor.setHtml(without)
+                }
+                if (review) askToCheckText() else signatureToGo = false
             }
             stopSend()
         }
+    }
+
+    private fun askToCheckText() {
+        activeDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.compose_from_check_text_title)
+            .setMessage(R.string.compose_from_check_text)
+            .setCancelable(false)
+            .setPositiveButton(android.R.string.ok) { _, _ -> signatureToGo = false }
+            .create()
+        activeDialog?.showSecurely()
     }
 
     /** False, with the picker open, while this composition still has to choose its From. */
     private fun fromChosen(): Boolean {
         ownAddresses?.let(::keepOrAskFrom)
         renderFrom()
-        if (!fromPickPending(fromRequired, composeFrom, ownAddresses?.addresses)) return true
+        if (!fromPickPending(fromRequired, composeFrom, ownAddresses?.addresses)) {
+            // The tap that finds it unsettled settles it; the next one goes on.
+            dropSignature()
+            return !signatureToGo
+        }
         Toast.makeText(this, R.string.compose_from_required, Toast.LENGTH_LONG).show()
         pickFrom()
         return false
@@ -2218,6 +2251,8 @@ class ComposeActivity : LockedActivity() {
         sourceDraft = sourceDraft,
         from = composeFrom,
         fromRequired = fromRequired && composeFrom.isBlank(),
+        signature = insertedSignature,
+        signatureToGo = signatureToGo,
         unanswered = unanswered,
     ).withBody(bodyHtml)
 

@@ -107,6 +107,9 @@ data class CachedDraft(
     /** From, and whether it must still be chosen: a restore never turns "choose" into the primary. */
     val from: String = "",
     val fromRequired: Boolean = false,
+    /** The signature it was given, and whether that still has to go for a masked From. */
+    val signature: String = "",
+    val signatureToGo: Boolean = false,
     /** An earlier send of it got no answer, so the next one asks first. */
     val unanswered: org.kysecurity.mail.mail.MailOutcome.SendUnanswered? = null,
 ) {

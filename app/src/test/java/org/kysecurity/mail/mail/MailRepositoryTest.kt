@@ -289,6 +289,7 @@ class MailRepositoryTest {
         val masked = replyFromWith(bodyDeliveredTo(listOf("x7k2@mask.example.invalid")), own)
         assertEquals("x7k2@mask.example.invalid", masked.address)
         assertTrue(masked.masked)
+        assertEquals(listOf("gone@mask.example.invalid"), replyFromWith(bodyDeliveredTo(listOf("gone@mask.example.invalid")), own).delivered)
         assertFalse(replyFromWith(bodyDeliveredTo(listOf("me@example.invalid")), own).masked)
     }
 

@@ -312,8 +312,11 @@ Owns production Android app code and resources.
   `/api/mail/send` and as the From of client-encrypted deliveries and drafts. `EXTRA_FROM*` are read
   from in-app launches only. A masked From (`EXTRA_FROM_MASKED` until the addresses are loaded, then
   `OwnAddresses.isMasked`) hides Sign, which then counts as off, and gets no signature text; a From still
-  to be chosen gets none either, and switching to a masked one takes out an unedited one
-  (`withoutSignature`). `/api/mail/send-pgp` carries `signed`, which must be what the deliveries,
+  to be chosen gets none either. Switching to a masked one takes out the signature the draft was given
+  (`CachedDraft.signature`, whatever the setting says by now) or the current one (`takeSignatureOut`).
+  An edited one, and any text of a reopened draft without a known one, raises "Check your text"; Send,
+  Save draft and webmail wait until that is answered (`signatureToGo`, kept through a lock). The From
+  can't be changed while a send is under way. `/api/mail/send-pgp` carries `signed`, which must be what the deliveries,
   `sentCopy` and `draftCopy` are: the server refuses a signed message from a masked address.
   Masked-address management is not in this app.
 - Send delay (KyPost-Server #668): Compose reads `GET /api/mail/send-delay` as it opens (404 or a
@@ -778,8 +781,8 @@ Owns production Android app code and resources.
   - `accountAddress` is bootstrap's `suggestedUserIDs[0]` and nothing else — the server derives it
     from the same expression `handleMailSendPGP` feeds to `resolveMailFrom`. Do not derive it from
     the public key's User ID or the self-contact. The account's own addresses are `addresses`
-    (`accountAddresses()`), which Reply All (`replyAllRecipients`) leaves out together with the
-    mailbox's addresses from `ReplyFrom.own`: bootstrap's
+    (`accountAddresses()`), which Reply All (`replyAllRecipients`) leaves out, tagged or not, together with
+    those of `ReplyFrom.allOwn`: bootstrap's
     `accountAddresses` (KyPost-Server #453, real sending address first, then verified aliases) when
     the key is present, even as an empty array, else `suggestedUserIDs` for older relays. Never
     repurpose `suggestedUserIDs`: it drives key User IDs and puts a non-address login first.
