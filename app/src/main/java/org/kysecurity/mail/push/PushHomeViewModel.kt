@@ -11,9 +11,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -34,6 +36,10 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
     /** One element per registration that succeeded; conflated, so a stopped screen still gets it. */
     private val pairedChannel = Channel<Unit>(Channel.CONFLATED)
     val paired: Flow<Unit> = pairedChannel.receiveAsFlow()
+
+    /** An unpair has finished. Not kept for a stopped screen, which looks again when it is resumed. */
+    private val unpairedEvents = MutableSharedFlow<Unit>()
+    val unpaired: Flow<Unit> = unpairedEvents.asSharedFlow()
 
     val uiState: StateFlow<PushHomeUiState> = combine(
         graph.repository.state,
@@ -218,7 +224,11 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
                 if (result.cleanupIncomplete) {
                     android.util.Log.e("PushHome", "Wiping: unpair could not purge ${result.residue}")
                     org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(getApplication())
+                    return@withContext
                 }
+                // The unpair dropped the endpoint too, and the next pairing needs a new one.
+                autoRegistrationStarted = false
+                unpairedEvents.emit(Unit)
             }
         }
     }

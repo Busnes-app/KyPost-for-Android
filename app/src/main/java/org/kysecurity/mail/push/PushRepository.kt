@@ -584,14 +584,13 @@ class PushRepository(
         }
         val stillDelivering = mutableSetOf<String>()
         if (only == null || UNIFIED_PUSH_TRANSPORT in only) {
-            // Unregister before deleting the connector's state, or the device stays subscribed. It needs
+            // Unregister before clearing the connector's state, or the device stays subscribed. It needs
             // no server: from here on the library drops what the distributor still sends.
             runCatching { UnifiedPushRegistrar.unregister(context) }.onFailure {
                 android.util.Log.e(TAG, "Could not unregister from UnifiedPush", it)
                 stillDelivering += UNIFIED_PUSH_TRANSPORT
             }
-            // Holds the WebPush ECDH private key and auth secret.
-            runCatching { context.deleteDatabase("unifiedpush-connector") }
+            UnifiedPushRegistrar.clearConnectorStore(context)
             // UnifiedPush.unregister keeps the distributor selection on purpose so a later re-register
             // reuses it; after an unpair that record should not outlive the pairing.
             runCatching { context.deleteSharedPreferences("unifiedpush.connector") }
