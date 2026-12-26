@@ -1,9 +1,11 @@
 package org.kysecurity.mail.security
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.view.View
 import android.widget.ListView
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,6 +26,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -153,6 +156,43 @@ class PausedAccessTest {
             }
             onMain { assertEquals(View.VISIBLE, screen.window.decorView.visibility) }
             assertEquals(null, store.access.value.pause)
+        }
+    }
+
+    @Test
+    fun anOpenDialogIsHiddenWithItsScreenAndComesBack() {
+        val access = returnsAfterSixMinutes(coverMs = 100)
+        ActivityScenario.launch(ComposeActivity::class.java).use { scenario ->
+            lateinit var screen: Activity
+            lateinit var dialog: AlertDialog
+            scenario.onActivity {
+                screen = it
+                dialog = AlertDialog.Builder(it).setMessage("jane@example.org").show()
+            }
+            fun dialogShown(): Boolean {
+                var shown = false
+                onMain { shown = dialog.window!!.decorView.isShown }
+                return shown
+            }
+            waitFor { dialogShown() }
+
+            scenario.moveToState(Lifecycle.State.CREATED)
+            access.returnCoverMs = 5_000
+            access.onLeft()
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            assertFalse("shown before the server answered", dialogShown())
+            waitFor { dialogShown() }
+
+            scenario.moveToState(Lifecycle.State.CREATED)
+            access.returnCoverMs = 60_000
+            access.onLeft()
+            val asking = CoroutineScope(Dispatchers.IO).launch { access.recheckOnReturn() }
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            serverAnswers.countDown()
+            waitFor { resumed() is PausedActivity }
+            assertFalse("shown behind the paused screen", dialogShown())
+            runBlocking { asking.join() }
+            onMain { dialog.dismiss() }
         }
     }
 

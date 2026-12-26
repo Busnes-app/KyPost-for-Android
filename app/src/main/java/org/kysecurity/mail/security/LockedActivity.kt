@@ -1,9 +1,12 @@
 package org.kysecurity.mail.security
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
+import android.view.inspector.WindowInspector
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
@@ -54,10 +57,12 @@ abstract class LockedActivity : AppCompatActivity() {
         if (paused && !covered) {
             covered = true
             window.decorView.visibility = View.INVISIBLE
+            hideDialogs()
             startActivity(Intent(this, PausedActivity::class.java))
         } else if (!paused && covered) {
             covered = false
             window.decorView.visibility = View.VISIBLE
+            showDialogs()
             if (startOwed) {
                 startOwed = false
                 onStartUnlocked()
@@ -78,6 +83,7 @@ abstract class LockedActivity : AppCompatActivity() {
         if (!waits) return uncover()
         focusBefore = currentFocus ?: focusBefore
         content.visibility = View.INVISIBLE
+        hideDialogs()
     }
 
     private suspend fun uncoverWhenAnswered() {
@@ -91,8 +97,35 @@ abstract class LockedActivity : AppCompatActivity() {
     private fun uncover() {
         if (content.visibility == View.VISIBLE) return
         content.visibility = View.VISIBLE
+        showDialogs()
         focusBefore?.requestFocus()
         focusBefore = null
+    }
+
+    /** What [hideDialogs] hid. */
+    private val hiddenDialogs = mutableListOf<View>()
+
+    /** Dialogs and menus are windows of their own, and some show addresses. Hidden, not closed: what was
+     *  typed there stays. */
+    private fun hideDialogs() {
+        for (view in WindowInspector.getGlobalWindowViews()) {
+            if (view === window.decorView || view.visibility != View.VISIBLE || !view.context.belongsHere()) continue
+            view.visibility = View.INVISIBLE
+            hiddenDialogs += view
+        }
+    }
+
+    /** Only once neither a pause nor a return hides the screen. */
+    private fun showDialogs() {
+        if (covered || content.visibility != View.VISIBLE) return
+        hiddenDialogs.forEach { it.visibility = View.VISIBLE }
+        hiddenDialogs.clear()
+    }
+
+    private tailrec fun Context.belongsHere(): Boolean = when {
+        this === this@LockedActivity -> true
+        this is ContextWrapper && baseContext != null -> baseContext.belongsHere()
+        else -> false
     }
 
     /** While the screen is open: without a connection no request goes out that would find the day over. In
