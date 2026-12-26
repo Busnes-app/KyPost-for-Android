@@ -77,6 +77,9 @@ internal class Calculated(val key: AddressKey?)
  */
 internal class AddressKeys(val secrets: Map<String, PGPSecretKeyRing>) {
     @Volatile var records: List<AddressRecord> = emptyList()
+
+    /** Newer than those, and more than are kept. */
+    @Volatile var unkept: List<AddressRecord> = emptyList()
     @Volatile var readKept = false
     @Volatile var loadedAt: Long? = null
     val calculated = ConcurrentHashMap<Calculation, Calculated>()
@@ -86,6 +89,7 @@ internal class AddressKeys(val secrets: Map<String, PGPSecretKeyRing>) {
 
     fun clear() {
         records = emptyList()
+        unkept = emptyList()
         readKept = false
         loadedAt = null
         calculated.clear()
@@ -112,7 +116,8 @@ internal sealed class AddressSearch {
  *  keys it calculates when it does. */
 internal const val ADDRESS_KEY_LIMIT = 20
 
-/** How many records are kept. The server's answer comes before what only this device has. */
+/** How many records are kept. A kept one never makes room: what comes after them lasts as long as
+ *  the ring is held. */
 internal const val ADDRESS_RECORD_LIMIT = 10_000
 private const val LIST_FRESH_MS = 60_000L
 
@@ -185,7 +190,7 @@ internal class AddressKeySearch(
                 return AddressSearch.Ended(ReadOutcome.DecryptFailed(NOT_ANSWERED, noKey = true, tryAgain = true))
             }
             problem?.let { return AddressSearch.Ended(it) }
-            val newer = keys.records.filterNot { it.isOurs }
+            val newer = (keys.records + keys.unkept).filterNot { it.isOurs }
             if (newer.any { it.address in written || versions.isNotEmpty() || names(4, it.v4?.subkey) || names(6, it.v6?.subkey) }) {
                 return AddressSearch.Ended(ReadOutcome.DecryptFailed(NEWER_VERSION))
             }
@@ -195,7 +200,7 @@ internal class AddressKeySearch(
         private fun locked() = EnrollmentSession.epoch != epoch
 
         /** Newest first. */
-        private fun usable() = keys.records.filter { it.isOurs }.asReversed()
+        private fun usable() = (keys.records + keys.unkept).filter { it.isOurs }.asReversed()
 
         private fun names(version: Int, subkey: String?) = subkey != null && wanted.any { it.names(version, subkey) }
 
@@ -205,7 +210,8 @@ internal class AddressKeySearch(
                 val prints = record.prints(version) ?: continue
                 val calculation = Calculation(record.secret, record.address, version)
                 if (!names(version, prints.subkey) || !tried.add(calculation to prints.primary)) continue
-                if (!keys.calculated.containsKey(calculation) && left-- <= 0) {
+                // A record without its secret costs no calculation, so it doesn't count.
+                if (record.secret in keys.secrets && !keys.calculated.containsKey(calculation) && left-- <= 0) {
                     more = true
                     return null
                 }
@@ -278,16 +284,14 @@ internal class AddressKeySearch(
             return true
         }
 
-        /** Adds what is new and takes nothing away while there is room: an answer that is empty or
-         *  shorter never makes old mail unreadable. True: something was added. */
+        /** Adds what is new and takes no kept record away: no answer makes old mail unreadable.
+         *  True: there is more to keep. */
         private fun merge(answer: List<AddressRecordDto>): Boolean {
-            val kept = LinkedHashSet(keys.records)
-            val answered = answer.mapNotNullTo(LinkedHashSet(), ::readAddressRecord)
-            val added = answered - kept
-            if (added.isEmpty()) return false
-            keys.records = if (kept.size + added.size <= ADDRESS_RECORD_LIMIT) (kept + added).toList()
-            else ((kept - answered) + answered).toList().takeLast(ADDRESS_RECORD_LIMIT)
-            return true
+            val added = answer.mapNotNullTo(LinkedHashSet(), ::readAddressRecord) - (keys.records + keys.unkept).toSet()
+            val fits = added.take(ADDRESS_RECORD_LIMIT - keys.records.size)
+            keys.records += fits
+            keys.unkept = (keys.unkept + added.drop(fits.size)).takeLast(ADDRESS_RECORD_LIMIT)
+            return fits.isNotEmpty()
         }
     }
 

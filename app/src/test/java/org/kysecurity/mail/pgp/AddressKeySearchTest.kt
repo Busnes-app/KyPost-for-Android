@@ -284,18 +284,28 @@ class AddressKeySearchTest {
         assertOpened(read(message, list))
     }
 
-    @Test fun theKeptListIsLimitedAndTheServersAnswerComesFirst() {
+    @Test fun recordsWithoutTheirSecretDoNotEndTheSearch() {
+        val mine = recordJson(address(1))
+        val others = (1..ADDRESS_KEY_LIMIT + 3).map { dto(JsonObject(mine + ("secret" to JsonPrimitive(it.toString(16).padStart(64, '0'))))) }
+        assertOpened(read(messageTo(address(1)), FakeList(listOf(dto(mine)) + others)))
+    }
+
+    @Test fun theKeptListIsLimitedAndNoAnswerPushesAKeptRecordOut() {
         val mine = recordJson(address(1))
         val list = FakeList(listOf(record(address(2))))
         assertOpened(read(messageTo(address(2)), list))
         clock += 60_000
-        list.answer = listOf(dto(mine)) + (1 until ADDRESS_RECORD_LIMIT).map { n ->
+        // Full with others, the right one is last: it opens mail now, but isn't kept.
+        list.answer = (1..ADDRESS_RECORD_LIMIT).map { n ->
             val print = JsonPrimitive(n.toString(16).padStart(40, '0'))
             dto(JsonObject(mine + ("address" to JsonPrimitive("box.$n@example.test")) + ("v4" to JsonObject(mapOf("fingerprint" to print, "subkey" to print)))))
-        }
+        } + dto(mine)
         assertOpened(read(messageTo(address(1)), list))
         assertEquals(ADDRESS_RECORD_LIMIT, requireNotNull(EnrollmentSession.withKeyring { it.addressKeys }).records.size)
-        assertTrue(failure(read(messageTo(address(2)), list)).noKey)
+        hold()
+        list.answer = null
+        assertOpened(read(messageTo(address(2)), list))
+        assertTrue(failure(read(messageTo(address(1)), list)).message.contains("could not be loaded"))
     }
 
     @Test fun aRecordOfALaterVersionIsNeverReadAsOurs() {
