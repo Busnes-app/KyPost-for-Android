@@ -38,6 +38,7 @@ import org.kysecurity.mail.mail.replyAllRecipients
 import org.kysecurity.mail.mail.userFacingMessage
 import org.kysecurity.mail.pgp.AddressKeyClient
 import org.kysecurity.mail.pgp.AddressKeySearch
+import org.kysecurity.mail.pgp.EnrollmentTurn
 import org.kysecurity.mail.pgp.AddressKeyStore
 import org.kysecurity.mail.pgp.AndroidVaultOpener
 import org.kysecurity.mail.pgp.EncryptedMessageReader
@@ -769,7 +770,7 @@ class EmailDetailActivity : LockedActivity() {
 
     /** Built lazily: constructing it needs the pairing credential, which is a disk read — so this
      *  itself must only ever run off Main; see [attemptDecrypt]'s `Dispatchers.IO` hop. */
-    private suspend fun encryptedReader(): EncryptedMessageReader? {
+    private suspend fun encryptedReader(turn: EnrollmentTurn): EncryptedMessageReader? {
         val pairing = PushRuntime.graph(this).repository.pairingForAuthenticatedCall() ?: return null
         val deviceId = pairing.deviceId ?: return null
         val deviceSecret = pairing.deviceSecret ?: return null
@@ -786,7 +787,7 @@ class EmailDetailActivity : LockedActivity() {
             localSignerKeys = org.kysecurity.mail.pgp.RoomLocalSignerKeys(applicationContext),
             refuseLegacy = org.kysecurity.mail.security.CryptoPolicySettings(applicationContext)::refuseLegacy,
             addressKeys = AddressKeySearch(
-                PairedAddressKeyList(AddressKeyStore(applicationContext)) {
+                PairedAddressKeyList(AddressKeyStore(applicationContext), turn) {
                     AddressKeyClient(callFactory).fetch(pairing.serverUrl, deviceId, deviceSecret)
                 },
             ),
@@ -806,8 +807,10 @@ class EmailDetailActivity : LockedActivity() {
         btnRetryPayload.isEnabled = false
         btnMoreAddresses.isEnabled = false
         val writtenTo = (toRecipients + ccRecipients).map(::addressFromHeader)
+        // Before the pairing is read: a message opened for an account that was left is not shown.
+        val turn = EnrollmentTurn()
         decryptJob = lifecycleScope.launch {
-            val reader = withContext(Dispatchers.IO) { encryptedReader() }
+            val reader = withContext(Dispatchers.IO) { encryptedReader(turn) }
             if (reader == null) {
                 renderReadOutcome(ReadOutcome.NotEnrolled)
                 return@launch
@@ -817,6 +820,7 @@ class EmailDetailActivity : LockedActivity() {
                     reader.read(mailbox, messageId, sender, unlockIfNeeded, writtenTo, addressesFrom)
                         .orKeysChanged { org.kysecurity.mail.pgp.accountKeysChanged(applicationContext) }
                 },
+                accountStays = turn::isCurrent,
                 render = ::renderReadOutcome,
             )
         }

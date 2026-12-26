@@ -123,7 +123,7 @@ class EnrollmentKeyringRecordTest {
     /** The list names the account's private addresses: kept across starts, gone with the keys. */
     @Test
     fun theListOfPrivateAddressesIsKeptEncryptedAndGoesWithTheKeys() {
-        val list = PairedAddressKeyList(AddressKeyStore(context)) { null }
+        val list = PairedAddressKeyList(AddressKeyStore(context), EnrollmentTurn()) { null }
         assertNull(list.kept())
         list.keep("private.1@example.test")
         assertEquals("private.1@example.test", AddressKeyStore(context).read())

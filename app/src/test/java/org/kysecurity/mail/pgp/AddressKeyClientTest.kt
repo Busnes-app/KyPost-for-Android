@@ -1,5 +1,6 @@
 package org.kysecurity.mail.pgp
 
+import android.content.ContextWrapper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -35,6 +36,15 @@ class AddressKeyClientTest {
 
     @Test fun aServerWithoutTheRouteHasNoSuchKeys() {
         assertEquals(emptyList<AddressRecordDto>(), fetch("not found", 404))
+    }
+
+    /** What was asked with the pairing of an account that was left says nothing about the next one. */
+    @Test fun anAnswerForAnAccountThatWasLeftIsNone() = runBlocking {
+        val store = AddressKeyStore(ContextWrapper(null))
+        assertEquals(emptyList<AddressRecordDto>(), PairedAddressKeyList(store, EnrollmentTurn()) { emptyList() }.fetch())
+        val list = PairedAddressKeyList(store, EnrollmentTurn()) { emptyList<AddressRecordDto>().also { EnrollmentTurn.erase { } } }
+        assertNull(list.fetch())
+        list.keep("[]") // Would fail on this store if it wrote.
     }
 
     @Test fun anythingElseIsNoAnswer() {

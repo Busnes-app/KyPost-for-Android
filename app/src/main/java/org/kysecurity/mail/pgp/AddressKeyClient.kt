@@ -57,14 +57,14 @@ internal class AddressKeyStore(private val context: Context) {
     }
 }
 
-/** For one read. The turn is taken before it starts: after an unpair or a removal nothing of the
- *  old account is written any more. */
+/** For one read. [turn] is taken before the pairing that [fetchList] asks with is read: after an
+ *  unpair or a removal nothing of the old account is used or written any more. */
 internal class PairedAddressKeyList(
     private val store: AddressKeyStore,
-    private val turn: EnrollmentTurn = EnrollmentTurn(),
+    private val turn: EnrollmentTurn,
     private val fetchList: suspend () -> List<AddressRecordDto>?,
 ) : AddressKeyList {
-    override suspend fun fetch() = fetchList()
+    override suspend fun fetch() = fetchList().takeIf { turn.isCurrent() }
     override fun kept() = store.read()
     override fun keep(records: String) {
         turn.take { store.write(records) }

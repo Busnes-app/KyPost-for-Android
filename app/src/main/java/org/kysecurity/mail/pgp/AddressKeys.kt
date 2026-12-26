@@ -12,7 +12,6 @@ import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters
 import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator
-import java.math.BigInteger
 import java.nio.ByteBuffer
 
 /** One calculated key: only the two secret-key packets, with no user ID and no signature, because
@@ -57,15 +56,15 @@ internal object AddressKeyV1 {
         return String(CharArray(address.length) { i -> address[i].let { if (it in 'A'..'Z') it + 32 else it } })
     }
 
-    fun v4(secret: ByteArray, address: String): AddressKey {
+    fun v4(secret: ByteArray, address: String): AddressKey = wiping {
         val name = checked(secret, address)
-        val sign = derive(secret, "v4-sign", name, 32)
-        val encrypt = derive(secret, "v4-encrypt", name, 32)
+        val sign = own(derive(secret, "v4-sign", name, 32))
+        val encrypt = own(derive(secret, "v4-encrypt", name, 32))
         // RFC 9580 section 5.5.5.6.1.1 stores the X25519 secret clamped and with its bytes reversed.
-        val stored = encrypt.reversedArray()
+        val stored = own(encrypt.reversedArray())
         stored[0] = (stored[0].toInt() and 0x7f or 0x40).toByte()
         stored[31] = (stored[31].toInt() and 0xf8).toByte()
-        return key(
+        key(
             v4Packet(
                 SECRET_KEY, PublicKeyAlgorithmTags.EDDSA_LEGACY,
                 ED25519_LEGACY_OID + mpi(PREFIX + Ed25519PrivateKeyParameters(sign, 0).generatePublicKey().encoded), sign,
@@ -74,16 +73,16 @@ internal object AddressKeyV1 {
                 SECRET_SUBKEY, PublicKeyAlgorithmTags.ECDH,
                 CURVE25519_LEGACY_OID + mpi(PREFIX + X25519PrivateKeyParameters(encrypt, 0).generatePublicKey().encoded) + ECDH_KDF, stored,
             ),
-        ).also { listOf(sign, encrypt, stored).forEach { it.fill(0) } }
+        )
     }
 
-    fun v6(secret: ByteArray, address: String): AddressKey {
+    fun v6(secret: ByteArray, address: String): AddressKey = wiping {
         val name = checked(secret, address)
-        val sign = derive(secret, "v6-sign", name, 32 + 32)
-        val encrypt = derive(secret, "v6-encrypt", name, 32 + 64)
-        val mldsa = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_65, sign.copyOfRange(32, 64))
-        val mlkem = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, encrypt.copyOfRange(32, 96))
-        return key(
+        val sign = own(derive(secret, "v6-sign", name, 32 + 32))
+        val encrypt = own(derive(secret, "v6-encrypt", name, 32 + 64))
+        val mldsa = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_65, own(sign.copyOfRange(32, 64)))
+        val mlkem = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, own(encrypt.copyOfRange(32, 96)))
+        key(
             v6Packet(
                 SECRET_KEY, PublicKeyAlgorithmTags.MLDSA65_Ed25519,
                 Ed25519PrivateKeyParameters(sign, 0).generatePublicKey().encoded + mldsa.publicKey, sign,
@@ -92,7 +91,7 @@ internal object AddressKeyV1 {
                 SECRET_SUBKEY, PublicKeyAlgorithmTags.MLKEM768_X25519,
                 X25519PrivateKeyParameters(encrypt, 0).generatePublicKey().encoded + mlkem.publicKey, encrypt,
             ),
-        ).also { listOf(sign, encrypt).forEach { it.fill(0) } }
+        )
     }
 
     private fun checked(secret: ByteArray, address: String): String {
@@ -108,37 +107,60 @@ internal object AddressKeyV1 {
             }
         }
 
-    private fun key(primary: ByteArray, subkey: ByteArray): AddressKey {
-        val packets = primary + subkey
-        return AddressKey(PGPSecretKeyRing(packets, BcKeyFingerprintCalculator())).also {
-            listOf(primary, subkey, packets).forEach { it.fill(0) }
-        }
-    }
+    private fun PrivateArrays.key(primary: ByteArray, subkey: ByteArray): AddressKey =
+        AddressKey(PGPSecretKeyRing(own(concat(primary, subkey)), BcKeyFingerprintCalculator()))
 
-    private fun v4Packet(tag: Int, algorithm: Int, public: ByteArray, secret: ByteArray): ByteArray {
-        val value = mpi(secret)
+    private fun PrivateArrays.v4Packet(tag: Int, algorithm: Int, public: ByteArray, secret: ByteArray): ByteArray {
+        val value = own(mpi(secret))
         val sum = value.sumOf { it.toInt() and 0xff }
-        return packet(tag, bytes(4) + int(CREATED_AT) + bytes(algorithm) + public + bytes(0) + value + bytes(sum shr 8, sum))
+        return packet(tag, bytes(4), int(CREATED_AT), bytes(algorithm), public, bytes(0), value, bytes(sum shr 8, sum))
     }
 
-    private fun v6Packet(tag: Int, algorithm: Int, public: ByteArray, secret: ByteArray): ByteArray =
-        packet(tag, bytes(6) + int(CREATED_AT) + bytes(algorithm) + int(public.size) + public + bytes(0) + secret)
+    private fun PrivateArrays.v6Packet(tag: Int, algorithm: Int, public: ByteArray, secret: ByteArray): ByteArray =
+        packet(tag, bytes(6), int(CREATED_AT), bytes(algorithm), int(public.size), public, bytes(0), secret)
 
-    private fun packet(tag: Int, body: ByteArray): ByteArray {
-        val length = if (body.size < 192) bytes(body.size) else (body.size - 192).let { bytes((it shr 8) + 192, it) }
-        return bytes(0xc0 or tag) + length + body
+    private fun PrivateArrays.packet(tag: Int, vararg body: ByteArray): ByteArray {
+        val size = body.sumOf { it.size }
+        val length = if (size < 192) bytes(size) else (size - 192).let { bytes((it shr 8) + 192, it) }
+        return own(concat(bytes(0xc0 or tag), length, *body))
     }
+
+    /** In one array: `+` would leave a copy of the secret at every step. */
+    private fun concat(vararg parts: ByteArray): ByteArray =
+        ByteBuffer.allocate(parts.sumOf { it.size }).also { all -> parts.forEach { all.put(it) } }.array()
 
     /** RFC 9580 section 3.2: the length in bits, then the bytes without leading zeros. */
     private fun mpi(value: ByteArray): ByteArray {
         val start = value.indexOfFirst { it != 0.toByte() }.let { if (it < 0) value.size else it }
-        val bits = BigInteger(1, value).bitLength()
-        return bytes(bits shr 8, bits) + value.copyOfRange(start, value.size)
+        val size = value.size - start
+        val bits = if (size == 0) 0 else size * 8 - (value[start].toInt() and 0xff).countLeadingZeroBits() + 24
+        return ByteArray(2 + size).also {
+            it[0] = (bits shr 8).toByte()
+            it[1] = bits.toByte()
+            value.copyInto(it, 2, start)
+        }
     }
 
     private val PREFIX = bytes(0x40)
     private fun int(value: Int): ByteArray = ByteBuffer.allocate(4).putInt(value).array()
     private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+}
+
+/** The arrays of one calculation that hold a private key. */
+internal class PrivateArrays {
+    private val arrays = mutableListOf<ByteArray>()
+    fun own(array: ByteArray): ByteArray = array.also { arrays += it }
+    fun wipe() = arrays.forEach { it.fill(0) }
+}
+
+/** Clears them all when [calculate] ends, also when it fails. What Bouncy Castle copies into its own
+ *  objects can't be cleared. */
+internal fun <T> wiping(calculate: PrivateArrays.() -> T): T = PrivateArrays().run {
+    try {
+        calculate()
+    } finally {
+        wipe()
+    }
 }
 
 internal fun hexUpper(bytes: ByteArray): String = bytes.joinToString("") { "%02X".format(it) }

@@ -68,8 +68,9 @@ internal data class Calculation(val secret: String, val address: String, val ver
     override fun toString() = "Calculation(redacted)"
 }
 
-/** Null when there is no key for it. */
-internal class Calculated(val key: AddressKey?)
+/** [prints] is null when there is no key for it, and [key] when the key didn't match the list: of one
+ *  that isn't used only the fingerprints stay. */
+internal class Calculated(val prints: AddressKeyPrints?, val key: AddressKey?)
 
 /**
  * What one held ring needs to open mail to private addresses: the secrets, and what was calculated
@@ -231,6 +232,10 @@ internal class AddressKeySearch(
             if (locked()) return AddressSearch.Ended(ReadOutcome.NeedsUnlock)
             if (rings.isEmpty()) return null
             val result = decrypt(PGPSecretKeyRingCollection(rings.values))
+            if (locked()) {
+                (result as? DecryptResult.Ok)?.plaintext?.fill(0)
+                return AddressSearch.Ended(ReadOutcome.NeedsUnlock)
+            }
             return if (result is DecryptResult.Failed && result.noKey) null else AddressSearch.Tried(result)
         }
 
@@ -243,13 +248,15 @@ internal class AddressKeySearch(
                 "the key for ${record.address} is not among the keys on this device",
                 noKey = true,
             )
-            val key = keys.calculated.getOrPut(Calculation(record.secret, record.address, version)) {
-                Calculated(calculate(member, record.address, version))
-            }.key ?: return refuse("the key for ${record.address} could not be calculated")
-            if (key.fingerprint != expected.primary || key.subkey != expected.subkey) {
-                return refuse("the key for ${record.address} does not match the one in the account's list, so it was not used")
-            }
-            return key
+            val calculation = Calculation(record.secret, record.address, version)
+            val calculated = keys.calculated[calculation]?.takeUnless { it.key == null && it.prints == expected }
+                ?: calculate(member, record.address, version).let { key ->
+                    val prints = key?.let { AddressKeyPrints(it.fingerprint, it.subkey) }
+                    Calculated(prints, key.takeIf { prints == expected }).also { keys.calculated[calculation] = it }
+                }
+            if (calculated.prints == null) return refuse("the key for ${record.address} could not be calculated")
+            return calculated.key?.takeIf { calculated.prints == expected }
+                ?: refuse("the key for ${record.address} does not match the one in the account's list, so it was not used")
         }
 
         private fun calculate(member: PGPSecretKeyRing, address: String, version: Int): AddressKey? = runCatching {
@@ -276,7 +283,8 @@ internal class AddressKeySearch(
         /** False: the server did not answer. */
         private suspend fun refresh(): Boolean {
             keys.loadedAt?.let { if (now() - it < LIST_FRESH_MS) return true }
-            val answer = list.fetch() ?: return false
+            // One with more than can be held is refused as a whole, so none is left out unsaid.
+            val answer = list.fetch()?.takeIf { it.size <= 2 * ADDRESS_RECORD_LIMIT } ?: return false
             // The keys went while the list was on its way: nothing of this account stays behind.
             if (locked()) return true
             keys.loadedAt = now()

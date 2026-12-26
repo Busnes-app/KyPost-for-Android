@@ -354,6 +354,37 @@ class AddressKeySearchTest {
         assertNull(list.stored)
     }
 
+    @Test fun aMessageOpenedWhileTheKeysGoIsWipedAndNotShown() = runBlocking<Unit> {
+        val plaintext = TEXT.toByteArray()
+        val search = AddressKeySearch(FakeList(listOf(record(address(1))))) { clock }
+        val ended = search.open(messageTo(address(1)), emptyList(), 0, refusedKey = false) {
+            EnrollmentSession.clear()
+            DecryptResult.Ok(plaintext, RawSignature.Absent)
+        }
+        assertEquals(ReadOutcome.NeedsUnlock, (ended as AddressSearch.Ended).outcome)
+        assertTrue(plaintext.all { it == 0.toByte() })
+    }
+
+    @Test fun anAnswerWithMoreRecordsThanCanBeHeldIsRefusedWhole() {
+        val others = List(2 * ADDRESS_RECORD_LIMIT) { AddressRecordDto() }
+        val list = FakeList(others + record(address(1)))
+        assertTrue(failure(read(messageTo(address(1)), list)).message.contains("could not be loaded"))
+        list.answer = others.drop(1) + record(address(1))
+        assertOpened(read(messageTo(address(1)), list))
+    }
+
+    @Test fun aKeyThatDoesNotMatchIsNotHeldAndStillServesARecordItMatches() {
+        val mine = recordJson(address(1))
+        val wrong = JsonObject(mine.getValue("v4").jsonObject + ("fingerprint" to JsonPrimitive("0".repeat(40))))
+        val list = FakeList(listOf(dto(JsonObject(mine + ("v4" to wrong)))))
+        assertTrue(failure(read(messageTo(address(1)), list)).message.contains("does not match"))
+        val calculated = requireNotNull(EnrollmentSession.withKeyring { it.addressKeys }).calculated
+        assertTrue(calculated.size == 1 && calculated.values.all { it.key == null })
+        clock += 60_000
+        list.answer = listOf(dto(mine))
+        assertOpened(read(messageTo(address(1)), list))
+    }
+
     @Test fun whatWasCalculatedGoesWithTheRing() {
         assertOpened(read(messageTo(address(1)), FakeList(listOf(record(address(1))))))
         val keys = requireNotNull(EnrollmentSession.withKeyring { it.addressKeys })

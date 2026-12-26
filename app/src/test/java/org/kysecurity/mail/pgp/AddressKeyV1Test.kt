@@ -63,4 +63,13 @@ class AddressKeyV1Test {
     }
 
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
+
+    @Test fun whatHoldsAPrivateKeyIsClearedAlsoWhenTheCalculationFails() {
+        for (fails in listOf(false, true)) {
+            val held = ByteArray(32) { 7 }
+            val result = runCatching { wiping { own(held).also { if (fails) error("failed") } } }
+            assertEquals(fails, result.isFailure)
+            assertArrayEquals(ByteArray(32), held)
+        }
+    }
 }
