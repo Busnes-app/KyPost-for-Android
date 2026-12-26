@@ -960,7 +960,7 @@ Owns production Android app code and resources.
   (`standInForBlockedImage`); a hidden or tracking-size one is removed. "Show images" restores the
   sender's URL. At most 300 boxes per message, because each is far longer than the tag it fills. The
   mismatched-link check covers the alt text of every image that cannot load, also after "Show
-  images" (an unresolved `cid:`).
+  images" (an unresolved `cid:`), but not of an inline picture that is already shown.
 - A tapped http(s) link in a message never opens directly. `mail/LinkTarget.kt` parses it once with
   OkHttp's `HttpUrl`, which parses like a browser: userinfo is not the host, a backslash ends the
   authority, and IDNs come out as `xn--` punycode. The confirm dialog shows that host, and the

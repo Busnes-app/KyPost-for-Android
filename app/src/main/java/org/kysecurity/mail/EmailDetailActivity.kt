@@ -2100,10 +2100,10 @@ internal fun blockExternalResources(
     // Text naming one address over an href to another is the oldest phish in mail. Advisory: the
     // tap still goes through the confirm dialog, which shows the real host either way.
     document.select("a[href]").forEach { anchor ->
-        // An image that cannot load shows its alt text, so that is held to the same. After "Show
-        // images" that is every one without a remote or an inline picture; a box of ours is SVG.
+        // An image that cannot load shows its alt text, so that is held to the same. Whatever still
+        // has a picture to load was let through above, before "Show images" too; a box of ours is SVG.
         val shown = listOf(anchor.text()) + anchor.select("img[alt]")
-            .filter { !keepImages || !LOADABLE_IMAGE.containsMatchIn(it.attr("src")) }
+            .filter { !LOADABLE_IMAGE.containsMatchIn(it.attr("src")) }
             .map { it.attr("alt") }
         val real = shown.firstNotNullOfOrNull { org.kysecurity.mail.mail.linkTextMismatch(it, anchor.attr("href")) }
             ?: return@forEach
