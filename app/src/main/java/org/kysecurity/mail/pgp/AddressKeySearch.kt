@@ -34,8 +34,9 @@ internal data class AddressRecordDto(
 @Serializable
 internal data class AddressKeyPrints(@SerialName("fingerprint") val primary: String, val subkey: String)
 
-/** A record never changes. [v4] and [v6] are null in one a newer version of the app made: that one
- *  is known only by its address and never read as if it were ours. */
+/** A record never changes. One that a newer version of the app made is never read as if it were
+ *  ours: its address, and its prints if they are where ours are, only serve to say that a message
+ *  needs an update. */
 @Serializable
 internal data class AddressRecord(
     val version: String,
@@ -45,6 +46,7 @@ internal data class AddressRecord(
     val v4: AddressKeyPrints? = null,
     val v6: AddressKeyPrints? = null,
 ) {
+    val isOurs get() = version == VERSION
     fun prints(keyVersion: Int): AddressKeyPrints? = if (keyVersion == 4) v4 else v6
 
     /** Redacted: it names a private address. */
@@ -61,6 +63,14 @@ internal interface AddressKeyList {
     fun keep(records: String)
 }
 
+internal data class Calculation(val secret: String, val address: String, val version: Int) {
+    /** Redacted: it names a private address. */
+    override fun toString() = "Calculation(redacted)"
+}
+
+/** Null when there is no key for it. */
+internal class Calculated(val key: AddressKey?)
+
 /**
  * What one held ring needs to open mail to private addresses: the secrets, and what was calculated
  * and read so far. It belongs to the ring and goes with it, see [PgpKeyring.wipe].
@@ -69,7 +79,7 @@ internal class AddressKeys(val secrets: Map<String, PGPSecretKeyRing>) {
     @Volatile var records: List<AddressRecord> = emptyList()
     @Volatile var readKept = false
     @Volatile var loadedAt: Long? = null
-    val calculated = ConcurrentHashMap<String, AddressKey>()
+    val calculated = ConcurrentHashMap<Calculation, Calculated>()
 
     /** One search at a time: the next one finds the list and the keys the first one got. */
     val turn = Mutex()
@@ -98,8 +108,12 @@ internal sealed class AddressSearch {
     object NoKey : AddressSearch()
 }
 
-/** How many records one opening tries when the message doesn't say whose key it needs. */
+/** How many records one opening tries when the message doesn't say whose key it needs, and how many
+ *  keys it calculates when it does. */
 internal const val ADDRESS_KEY_LIMIT = 20
+
+/** How many records are kept. The server's answer comes before what only this device has. */
+internal const val ADDRESS_RECORD_LIMIT = 10_000
 private const val LIST_FRESH_MS = 60_000L
 
 private val JSON = Json { ignoreUnknownKeys = true; explicitNulls = false }
@@ -134,17 +148,21 @@ internal class AddressKeySearch(
     ) {
         private var problem: ReadOutcome.DecryptFailed? = null
 
+        /** Keys that may still be calculated for a message that names the one it needs. */
+        private var left = ADDRESS_KEY_LIMIT
+        private var more = false
+        private val tried = mutableSetOf<Pair<Calculation, String>>()
+
         suspend fun run(writtenTo: List<String>, from: Int): AddressSearch {
             openKept()
 
-            // Named: a kept record is enough, so old mail opens without the server.
-            var found = named()
-            var answered = true
-            if (found.isEmpty()) {
-                answered = refresh()
-                found = named()
-            }
-            tryKeys(found)?.let { return it }
+            // Named: a kept record is enough, so old mail opens without the server. When none is
+            // right, the server may have a better one.
+            tryNamed()?.let { return it }
+            val answered = refresh()
+            if (locked()) return AddressSearch.Ended(ReadOutcome.NeedsUnlock)
+            tryNamed()?.let { return it }
+            if (more) return AddressSearch.Ended(ReadOutcome.MoreAddresses(from))
 
             val versions = listOf(4, 6).filter { version ->
                 val algorithm = if (version == 4) PublicKeyAlgorithmTags.ECDH else PublicKeyAlgorithmTags.MLKEM768_X25519
@@ -153,15 +171,16 @@ internal class AddressKeySearch(
             val written = writtenTo.map(::spelling).toSet()
             if (versions.isNotEmpty()) {
                 // The addresses it is written to first. A blind copy is written to none of them.
-                val (likely, others) = usable().asReversed().partition { it.address in written }
+                val (likely, others) = usable().partition { it.address in written }
                 val order = likely + others
                 tryKeys(order.drop(from).take(ADDRESS_KEY_LIMIT).flatMap { r -> versions.map { r to it } })?.let { return it }
                 if (order.size > from + ADDRESS_KEY_LIMIT) return AddressSearch.Ended(ReadOutcome.MoreAddresses(from + ADDRESS_KEY_LIMIT))
             }
 
-            problem?.let { return AddressSearch.Ended(it) }
             if (!answered) return AddressSearch.Ended(ReadOutcome.DecryptFailed(NOT_ANSWERED, tryAgain = true))
-            if (keys.records.any { it.v4 == null && (it.address in written || versions.isNotEmpty()) }) {
+            problem?.let { return AddressSearch.Ended(it) }
+            val newer = keys.records.filterNot { it.isOurs }
+            if (newer.any { it.address in written || versions.isNotEmpty() || names(4, it.v4?.subkey) || names(6, it.v6?.subkey) }) {
                 return AddressSearch.Ended(ReadOutcome.DecryptFailed(NEWER_VERSION))
             }
             return AddressSearch.NoKey
@@ -169,11 +188,24 @@ internal class AddressKeySearch(
 
         private fun locked() = EnrollmentSession.epoch != epoch
 
-        private fun usable() = keys.records.filter { it.v4 != null }
+        /** Newest first. */
+        private fun usable() = keys.records.filter { it.isOurs }.asReversed()
 
-        private fun named(): List<Pair<AddressRecord, Int>> = usable().flatMap { record ->
-            listOf(4, 6).filter { version -> record.prints(version)?.let { p -> wanted.any { it.names(version, p.subkey) } } == true }
-                .map { record to it }
+        private fun names(version: Int, subkey: String?) = subkey != null && wanted.any { it.names(version, subkey) }
+
+        /** One key at a time, so the right one ends the search. Only a wrong list has many that fail. */
+        private suspend fun tryNamed(): AddressSearch? {
+            for (record in usable()) for (version in listOf(4, 6)) {
+                val prints = record.prints(version) ?: continue
+                val calculation = Calculation(record.secret, record.address, version)
+                if (!names(version, prints.subkey) || !tried.add(calculation to prints.primary)) continue
+                if (!keys.calculated.containsKey(calculation) && left-- <= 0) {
+                    more = true
+                    return null
+                }
+                tryKeys(listOf(record to version))?.let { return it }
+            }
+            return null
         }
 
         /** Null when none of [candidates] is the right key. */
@@ -190,29 +222,32 @@ internal class AddressKeySearch(
             return if (result is DecryptResult.Failed && result.noKey) null else AddressSearch.Tried(result)
         }
 
-        /** Null when the key can't be used; [problem] then says why. */
+        /** Null when the key can't be used; [problem] then says why. What the record says is checked
+         *  every time, also when the key was calculated before. */
         private fun calculate(record: AddressRecord, version: Int): AddressKey? {
             val expected = record.prints(version) ?: return null
-            keys.calculated[expected.primary]?.let { return it }
             // Exactly the member the record names. Another secret would give another key.
             val member = keys.secrets[record.secret] ?: return refuse(
                 "the key for ${record.address} is not among the keys on this device",
                 noKey = true,
             )
-            val key = runCatching {
-                val secret = member.secretKey.extractPrivateKey(null).privateKeyDataPacket.encoded
-                try {
-                    if (version == 4) AddressKeyV1.v4(secret, record.address) else AddressKeyV1.v6(secret, record.address)
-                } finally {
-                    secret.fill(0)
-                }
-            }.getOrNull() ?: return refuse("the key for ${record.address} could not be calculated")
+            val key = keys.calculated.getOrPut(Calculation(record.secret, record.address, version)) {
+                Calculated(calculate(member, record.address, version))
+            }.key ?: return refuse("the key for ${record.address} could not be calculated")
             if (key.fingerprint != expected.primary || key.subkey != expected.subkey) {
                 return refuse("the key for ${record.address} does not match the one in the account's list, so it was not used")
             }
-            keys.calculated[expected.primary] = key
             return key
         }
+
+        private fun calculate(member: PGPSecretKeyRing, address: String, version: Int): AddressKey? = runCatching {
+            val secret = member.secretKey.extractPrivateKey(null).privateKeyDataPacket.encoded
+            try {
+                if (version == 4) AddressKeyV1.v4(secret, address) else AddressKeyV1.v6(secret, address)
+            } finally {
+                secret.fill(0)
+            }
+        }.getOrNull()
 
         private fun refuse(message: String, noKey: Boolean = false): AddressKey? {
             if (problem == null) problem = ReadOutcome.DecryptFailed(message, noKey)
@@ -237,13 +272,15 @@ internal class AddressKeySearch(
             return true
         }
 
-        /** Adds what is new and takes nothing away: an answer that is empty or shorter never makes
-         *  old mail unreadable. True: something was added. */
+        /** Adds what is new and takes nothing away while there is room: an answer that is empty or
+         *  shorter never makes old mail unreadable. True: something was added. */
         private fun merge(answer: List<AddressRecordDto>): Boolean {
-            val merged = LinkedHashSet(keys.records)
-            answer.forEach { dto -> readAddressRecord(dto)?.let(merged::add) }
-            if (merged.size == keys.records.size) return false
-            keys.records = merged.toList()
+            val kept = LinkedHashSet(keys.records)
+            val answered = answer.mapNotNullTo(LinkedHashSet(), ::readAddressRecord)
+            val added = answered - kept
+            if (added.isEmpty()) return false
+            keys.records = if (kept.size + added.size <= ADDRESS_RECORD_LIMIT) (kept + added).toList()
+            else ((kept - answered) + answered).toList().takeLast(ADDRESS_RECORD_LIMIT)
             return true
         }
     }
@@ -260,7 +297,8 @@ internal class AddressKeySearch(
 internal fun readAddressRecord(dto: AddressRecordDto): AddressRecord? {
     val version = dto.version.text() ?: return null
     val address = spelling(dto.address.text() ?: return null)
-    if (version != VERSION) return AddressRecord(version, address)
+    if (version.length > 32 || address.length > 254) return null
+    if (version != VERSION) return AddressRecord(version, address, v4 = prints(dto.v4, 40), v6 = prints(dto.v6, 64))
     return AddressRecord(
         version = version,
         address = address,

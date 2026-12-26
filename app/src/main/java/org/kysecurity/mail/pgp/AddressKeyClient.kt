@@ -30,7 +30,7 @@ internal class AddressKeyClient(private val callFactory: Call.Factory) {
             callFactory.executeDecoding(request, JSON, AddressKeysDto.serializer())
         }.getOrNull() ?: return null
         return when (response.code) {
-            200 -> response.decoded?.let { it.records.orEmpty() }
+            200 -> response.decoded?.records
             // A server without this route has no such keys.
             404 -> emptyList()
             else -> null

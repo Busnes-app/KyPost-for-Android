@@ -232,12 +232,72 @@ class AddressKeySearchTest {
         }
     }
 
+    @Test fun theServerIsAskedAgainWhenNoKeptRecordIsRight() {
+        val wrong = dto(JsonObject(recordJson(address(1)) + ("address" to JsonPrimitive(address(2)))))
+        val list = FakeList(listOf(wrong))
+        val message = messageTo(address(1))
+        assertTrue(failure(read(message, list)).message.contains("does not match"))
+        hold() // A new unlock: the wrong record is still kept.
+        list.answer = listOf(record(address(1)))
+        assertOpened(read(message, list))
+        assertEquals(2, list.fetched)
+        hold()
+        assertOpened(read(message, FakeList(answer = null, stored = list.stored)))
+    }
+
+    @Test fun aRecordIsCheckedAlsoWhenItsKeyWasCalculatedBefore() {
+        val mine = recordJson(address(1))
+        val claimed = JsonObject(mine.getValue("v4").jsonObject + ("subkey" to recordJson(address(2)).getValue("v4").jsonObject.getValue("subkey")))
+        for ((change, why) in listOf(
+            mapOf("v4" to claimed) to "does not match",
+            mapOf("v4" to claimed, "secret" to JsonPrimitive("0".repeat(64))) to "is not among the keys",
+        )) {
+            hold()
+            val list = FakeList(listOf(record(address(1))))
+            assertOpened(read(messageTo(address(1)), list))
+            clock += 60_000
+            list.answer = listOf(dto(JsonObject(mine + change)))
+            val outcome = failure(read(messageTo(address(2)), list))
+            assertTrue(outcome.message, outcome.message.contains(why))
+        }
+    }
+
+    @Test fun namedKeysAreCalculatedInSteps() {
+        val mine = recordJson(address(1))
+        // The right record is the oldest, so it comes last.
+        val list = FakeList(listOf(dto(mine)) + (2..24).map { dto(JsonObject(mine + ("address" to JsonPrimitive(address(it))))) })
+        val message = messageTo(address(1))
+        assertEquals(0, (read(message, list) as ReadOutcome.MoreAddresses).next)
+        assertEquals(ADDRESS_KEY_LIMIT, requireNotNull(EnrollmentSession.withKeyring { it.addressKeys }).calculated.size)
+        assertOpened(read(message, list))
+    }
+
+    @Test fun theKeptListIsLimitedAndTheServersAnswerComesFirst() {
+        val mine = recordJson(address(1))
+        val list = FakeList(listOf(record(address(2))))
+        assertOpened(read(messageTo(address(2)), list))
+        clock += 60_000
+        list.answer = listOf(dto(mine)) + (1 until ADDRESS_RECORD_LIMIT).map { n ->
+            val print = JsonPrimitive(n.toString(16).padStart(40, '0'))
+            dto(JsonObject(mine + ("address" to JsonPrimitive("box.$n@example.test")) + ("v4" to JsonObject(mapOf("fingerprint" to print, "subkey" to print)))))
+        }
+        assertOpened(read(messageTo(address(1)), list))
+        assertEquals(ADDRESS_RECORD_LIMIT, requireNotNull(EnrollmentSession.withKeyring { it.addressKeys }).records.size)
+        assertTrue(failure(read(messageTo(address(2)), list)).noKey)
+    }
+
     @Test fun aRecordOfALaterVersionIsNeverReadAsOurs() {
         val later = JsonObject(recordJson(address(1)) + ("version" to JsonPrimitive("v2")))
         for ((message, to) in listOf(messageTo(address(1)) to listOf(address(1)), messageTo(address(1), hidden = true) to emptyList())) {
             hold()
             val outcome = failure(read(message, FakeList(listOf(dto(later))), to))
             assertFalse(outcome.noKey)
+            assertTrue(outcome.message, outcome.message.contains("newer version"))
+        }
+        // A blind copy is written to someone else, but names the key.
+        for (version in listOf(4, 6)) {
+            hold()
+            val outcome = failure(read(messageTo(address(1), version), FakeList(listOf(dto(later))), listOf("other@example.test")))
             assertTrue(outcome.message, outcome.message.contains("newer version"))
         }
         // Mail to another address is not affected by it.
@@ -253,7 +313,12 @@ class AddressKeySearchTest {
             assertNull(field, readAddressRecord(dto(JsonObject(good + (field to JsonPrimitive(7))))))
         }
         assertNull(readAddressRecord(dto(JsonObject(good + ("secret" to JsonPrimitive("xyz"))))))
-        assertEquals(AddressRecord("v2", address(1)), readAddressRecord(dto(JsonObject(good + ("version" to JsonPrimitive("v2")) + ("v4" to JsonPrimitive(7))))))
+        assertNull(readAddressRecord(dto(JsonObject(good + ("address" to JsonPrimitive("a".repeat(255)))))))
+        assertNull(readAddressRecord(dto(JsonObject(good + ("version" to JsonPrimitive("v".repeat(33)))))))
+        assertEquals(
+            AddressRecord("v2", address(1), v6 = readAddressRecord(dto(good))?.v6),
+            readAddressRecord(dto(JsonObject(good + ("version" to JsonPrimitive("v2")) + ("v4" to JsonPrimitive(7))))),
+        )
     }
 
     @Test fun aKeptListThatCanNotBeReadIsLikeNone() {

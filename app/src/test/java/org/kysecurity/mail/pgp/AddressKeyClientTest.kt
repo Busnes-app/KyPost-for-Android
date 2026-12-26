@@ -35,13 +35,14 @@ class AddressKeyClientTest {
 
     @Test fun aServerWithoutTheRouteHasNoSuchKeys() {
         assertEquals(emptyList<AddressRecordDto>(), fetch("not found", 404))
-        assertEquals(emptyList<AddressRecordDto>(), fetch("{}"))
     }
 
     @Test fun anythingElseIsNoAnswer() {
         assertNull(fetch("""{"records":[]}""", 401))
         assertNull(fetch("""{"records":[]}""", 503))
         assertNull(fetch("<html>"))
+        assertNull(fetch("{}"))
+        assertNull(fetch("""{"records":null}"""))
         assertNull(runBlocking { AddressKeyClient(ThrowingCallFactory(IOException())).fetch("https://mail.example.test", "d", "s") })
     }
 }

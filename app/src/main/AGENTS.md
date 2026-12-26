@@ -474,9 +474,11 @@ Owns production Android app code and resources.
   ring's own keys first; only when none fits does `AddressKeySearch` look for a record in `GET /api/addresses/keys`
   and calculate that address's key (`AddressKeyV1`, frozen, vectors in `address-key-v1.json`). Rules: use exactly the
   member a record names by fingerprint, never another one; use a key only when both its fingerprints equal the
-  record's; never read a record of an unknown version as v1, but say that the app needs an update. A message that
-  hides its recipient tries the addresses it is written to, then the newest others, 20 per tap. The list only
-  grows: an empty or shorter answer removes nothing. It is kept encrypted (`AddressKeyStore`) so old mail opens
+  record's, also when it was calculated before; never read a record of an unknown version as v1, but say that the app needs an update. A message that
+  names its key tries the records with that subkey, newest first and one at a time, and asks the server again when no
+  kept one is right. One that hides its recipient tries the addresses it is written to, then the newest others. One
+  tap tries 20 records and calculates 20 named keys. The list only grows, up to 10,000 records: an empty or shorter
+  answer removes nothing, and a 200 without `records` is no answer. It is kept encrypted (`AddressKeyStore`) so old mail opens
   offline, is written only through `EnrollmentTurn`, and goes in `EnrollmentTeardown.destroy`. Records, calculated
   keys and the time of the last answer live in the held ring and go with it (`PgpKeyring.wipe`).
   An unlock takes `EnrollmentSession.epoch` before it reads the record, and installs only if nothing
