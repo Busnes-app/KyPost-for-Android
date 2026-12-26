@@ -153,6 +153,8 @@ class KyPostApp : Application(), DefaultLifecycleObserver {
     /** Locking is deferred by [AppLockSettings.graceMillis] so a file-picker trip cannot lock. */
     override fun onStop(owner: LifecycleOwner) {
         val lock = lockIfOpen() ?: return
+        runCatching { PushRuntime.graph(this).access.onLeft() }
+            .onFailure { android.util.Log.e("KyPostApp", "Could not note that the app was left", it) }
         val grace = AppLockSettings(this).graceMillis()
         if (grace <= 0L) {
             lockHandler.removeCallbacks(engageLock)

@@ -160,6 +160,9 @@ class PushPairingActivity : LockedActivity() {
                     }
                 }
                 launch {
+                    viewModel.unpaired.collect { registerWithPushApp() }
+                }
+                launch {
                     // A pause that starts or ends while this screen is open hides or shows its mail.
                     PushRuntime.graph(this@PushPairingActivity).access.state.collect { render(viewModel.uiState.value) }
                 }
@@ -186,7 +189,7 @@ class PushPairingActivity : LockedActivity() {
         applyThemeToActivity(this)
         firebaseAvailable = ChannelPush.firebaseAvailable(this)
         render(viewModel.uiState.value)
-        viewModel.autoRegisterUnifiedPush(this, firebaseAvailable, ::showPushAppError)
+        registerWithPushApp()
         applyKyPostTopBar(this, getString(R.string.menu_pairing))
         // One filled button per group: Krotri unpaired highlights Krotri Account sign-in; Ky
         // highlights Scan QR. Other ways in and maintenance actions stay secondary.
@@ -219,6 +222,11 @@ class PushPairingActivity : LockedActivity() {
         applySectionEyebrowLabel(this, findViewById(R.id.pushPairingLatestTitle))
         applySectionEyebrowLabel(this, findViewById(R.id.pushPairingHistoryTitle))
         paintLegalFooter(legalFooter)
+    }
+
+    private fun registerWithPushApp() {
+        if (redirectedToUnlock || isFinishing) return
+        viewModel.autoRegisterUnifiedPush(this, firebaseAvailable, ::showPushAppError)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

@@ -10,8 +10,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -45,6 +55,11 @@ class PausedAccessTest {
 
     @After
     fun resume() = runBlocking {
+        serverAnswers.countDown()
+        if (PushRuntime.callFactoryForTest != null) {
+            PushRuntime.callFactoryForTest = null
+            AppRestart.invalidateGraphs()
+        }
         store.saveAccess(AccessState())
         PushNotificationDispatcher.cancelMail(context)
         store.clearPairing()
@@ -52,7 +67,7 @@ class PausedAccessTest {
     }
 
     /** No secret, so nothing is asked of the real server. */
-    private fun pairedWithTheHostedServer() = runBlocking {
+    private fun pairedWithTheHostedServer(secret: String? = null) = runBlocking {
         store.saveAccess(AccessState(PhoneTime.now(context)))
         store.savePairing(
             PairingData(
@@ -61,7 +76,7 @@ class PausedAccessTest {
                 registrationUrl = "https://mail.krotri.app/api/notifications/native/register",
                 pairingToken = "token",
                 deviceId = "device-1",
-                deviceSecret = null,
+                deviceSecret = secret,
                 pairedAtEpochMs = 1L,
             ),
             gateEnabled = false,
@@ -83,6 +98,61 @@ class PausedAccessTest {
                     cover.findViewById<TextView>(R.id.pausedMessage).text.toString(),
                 )
             }
+        }
+    }
+
+    private val serverAnswers = CountDownLatch(1)
+
+    /** Last confirmed six minutes ago and just opened, with a server that answers once [serverAnswers] is down. */
+    private fun returnsAfterSixMinutes(coverMs: Long): AccountAccess {
+        PushRuntime.callFactoryForTest = OkHttpClient.Builder().addInterceptor { chain ->
+            serverAnswers.await(60, TimeUnit.SECONDS)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(401).message("no")
+                .body("""{"code":"session_expired"}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        AppRestart.invalidateGraphs()
+        pairedWithTheHostedServer(secret = "secret")
+        val now = PhoneTime.now(context)
+        store.saveAccess(AccessState(now.copy(elapsedMs = now.elapsedMs - 6 * 60 * 1000L)))
+        return PushRuntime.graph(context).access.apply {
+            returnCoverMs = coverMs
+            onLeft()
+        }
+    }
+
+    private fun Activity.contentVisibility() = findViewById<View>(android.R.id.content).visibility
+
+    @Test
+    fun aReturnShowsNoMailBeforeTheServerAnswers() {
+        val access = returnsAfterSixMinutes(coverMs = 60_000)
+        ActivityScenario.launch(ComposeActivity::class.java).use { scenario ->
+            lateinit var screen: Activity
+            scenario.onActivity { screen = it }
+            val asking = CoroutineScope(Dispatchers.IO).launch { access.recheckOnReturn() }
+            waitFor { resumed() === screen }
+            onMain { assertEquals(View.INVISIBLE, screen.contentVisibility()) }
+
+            serverAnswers.countDown()
+            waitFor { resumed() is PausedActivity }
+            onMain { assertEquals("covered before it was uncovered", View.INVISIBLE, screen.window.decorView.visibility) }
+            runBlocking { asking.join() }
+        }
+    }
+
+    @Test
+    fun aReturnWithoutAnAnswerShowsTheMailAgain() {
+        returnsAfterSixMinutes(coverMs = 500)
+        ActivityScenario.launch(ComposeActivity::class.java).use { scenario ->
+            lateinit var screen: Activity
+            scenario.onActivity { screen = it }
+            waitFor { resumed() === screen }
+            waitFor {
+                var shown = false
+                onMain { shown = screen.contentVisibility() == View.VISIBLE }
+                shown
+            }
+            onMain { assertEquals(View.VISIBLE, screen.window.decorView.visibility) }
+            assertEquals(null, store.access.value.pause)
         }
     }
 

@@ -1,15 +1,20 @@
 package org.kysecurity.mail.push
 
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -103,6 +108,13 @@ class AccountAccess internal constructor(
     /** When [recheck] last asked, on [PhoneTime.elapsedMs]. */
     @Volatile
     private var askedAtMs: Long? = null
+
+    /** How often the app was left, and the last of these returns that was answered or given up on. */
+    private val timesLeft = AtomicInteger()
+    private val answeredReturn = MutableStateFlow(-1)
+
+    /** How long [awaitReturn] keeps a screen covered at most: without a connection the mail stays readable. */
+    internal var returnCoverMs = 3_000L
 
     init {
         // Mail posted just before the process ended may still be on the lock screen.
@@ -231,8 +243,35 @@ class AccountAccess internal constructor(
 
     /** At the start and on each return to the app, for self-hosted accounts too: with push on, no other
      *  request may go out for hours that would learn of a removal. */
-    suspend fun recheckOnReturn(): Unit = rechecks.withLock {
-        recheckLocked(if (hosted()) CONFIRM_EVERY_MS else ASK_SELF_HOSTED_MS, selfHosted = true)
+    suspend fun recheckOnReturn() {
+        val thisReturn = timesLeft.get()
+        try {
+            rechecks.withLock {
+                recheckLocked(if (hosted()) CONFIRM_EVERY_MS else ASK_SELF_HOSTED_MS, selfHosted = true)
+            }
+        } finally {
+            answeredReturn.value = thisReturn
+        }
+    }
+
+    /** The app went to the background: the next return waits for an answer of its own. */
+    fun onLeft() {
+        timesLeft.incrementAndGet()
+    }
+
+    /** Whether a screen must stay covered: the app was just opened, the last confirmation of its hosted
+     *  account is older than [CONFIRM_EVERY_MS], and [recheckOnReturn] has no answer yet. Not while paused;
+     *  [isPaused] covers the screen then. */
+    val awaitsReturn: Boolean
+        get() = answeredReturn.value != timesLeft.get() && state.value.pause == null && hosted() &&
+            !state.value.confirmedWithin(CONFIRM_EVERY_MS, clock())
+
+    /** Until [awaitsReturn] is over, by an answer of any kind, a failure or [returnCoverMs]. */
+    suspend fun awaitReturn() {
+        val thisReturn = timesLeft.get()
+        val inTime = withTimeoutOrNull(returnCoverMs) { merge(answeredReturn, state).first { !awaitsReturn } }
+        // For the screens opened after this one too.
+        if (inTime == null) answeredReturn.value = thisReturn
     }
 
     /** [waited]: this is the one that was [waiting]. The next may wait only once this one's time is
@@ -258,10 +297,12 @@ class AccountAccess internal constructor(
         }
         if (missed) recheckAsync()
         if (asked == null) return
-        val answers = PROBES.map { probe(asked, it) }
+        val answers = PROBES.map { probe ->
+            // One such answer pauses at once: the other may take longer than [awaitReturn] waits.
+            probe(asked, probe).also { if (it == ServerAnswer.REVOKED && isStored(asked)) keepPaused(PauseReason.REVOKED) }
+        }
         // The device was paired again, or locked, while the answers were on their way.
-        val now = credentials() ?: return
-        if (now.deviceId != asked.deviceId || now.deviceSecret != asked.deviceSecret) return
+        if (!isStored(asked)) return
         val pause = state.value.pause
         when {
             answers.all { it == ServerAnswer.REVOKED } -> {
@@ -285,6 +326,9 @@ class AccountAccess internal constructor(
             else -> Unit
         }
     }
+
+    private suspend fun isStored(asked: PairingData): Boolean =
+        credentials()?.let { it.deviceId == asked.deviceId && it.deviceSecret == asked.deviceSecret } == true
 
     /** Saves even an unchanged reason, so a pause the disk refused earlier is written now. */
     private fun keepPaused(reason: PauseReason) {
