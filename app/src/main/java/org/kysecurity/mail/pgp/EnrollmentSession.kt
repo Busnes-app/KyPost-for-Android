@@ -72,14 +72,15 @@ internal object EnrollmentSession : ProcessScopedState {
     /**
      * Every private key that may decrypt, as a provider so legacy armor is parsed inside the
      * decryptor's own failure handling. A keyring yields all members: history is retained for old
-     * mail, and a hidden recipient can only be found by trying them.
+     * mail, and a hidden recipient can only be found by trying them. The secret of the private
+     * addresses is no such key: keys are calculated from it, see [AddressKeySearch].
      */
     fun <T> withDecryptionKeys(block: (() -> PGPSecretKeyRingCollection) -> T): T? = when (val h = held) {
         null -> null
         is Held.Legacy -> block {
             h.armor.useArmoredStream { PGPSecretKeyRingCollection(PGPUtil.getDecoderStream(it), BcKeyFingerprintCalculator()) }
         }
-        is Held.Keyring -> block { PGPSecretKeyRingCollection(h.ring.members.map { it.ring }) }
+        is Held.Keyring -> block { PGPSecretKeyRingCollection(h.ring.members.filterNot { it.isAddressSecret }.map { it.ring }) }
     }
 
     /**

@@ -201,6 +201,8 @@
     <string name="email_pgp_no_encrypted_content">This message doesn\'t carry any encrypted content. Open it in webmail if you expected something here.</string>
     <string name="email_pgp_no_readable_content">This signed message doesn\'t carry any readable content. Open it in webmail if you expected something here.</string>
     <string name="email_pgp_decrypt_here_failed">This message couldn\'t be decrypted on this device: %1$s</string>
+    <string name="email_pgp_more_addresses">This message doesn\'t say which key it needs. The most likely ones did not fit.</string>
+    <string name="email_pgp_more_addresses_button">Try more addresses</string>
     <string name="email_pgp_not_client_protected">Your key is held by the server, not this device, so this message can\'t be opened here. Open it in webmail.</string>
     <string name="email_pgp_reply_disabled">Replying to encrypted mail isn\'t available in the app yet — use webmail.</string>
     <string name="email_pgp_decrypt_failed">This message is encrypted and couldn\'t be decrypted: %1$s</string>

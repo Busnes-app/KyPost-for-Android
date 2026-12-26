@@ -53,8 +53,17 @@ internal sealed class ReadOutcome {
 
     data class UnsealFailed(val message: String) : ReadOutcome()
     data class FetchFailed(val message: String) : ReadOutcome()
-    /** [noKey]: see [DecryptResult.Failed]. */
-    data class DecryptFailed(val message: String, val noKey: Boolean = false) : ReadOutcome()
+
+    /** [noKey]: see [DecryptResult.Failed]. [tryAgain]: the same message may open on another try. */
+    data class DecryptFailed(
+        val message: String,
+        val noKey: Boolean = false,
+        val tryAgain: Boolean = false,
+    ) : ReadOutcome()
+
+    /** The message hides whose key it needs and the most likely private addresses did not fit. There
+     *  are more, from [next] on, tried when the reader asks for it. */
+    data class MoreAddresses(val next: Int) : ReadOutcome()
 
     /** No key here opens it, and the server said the account's keys are newer than this device's. */
     object KeysChanged : ReadOutcome()
@@ -68,6 +77,8 @@ internal class EncryptedMessageReader(
     private val localSignerKeys: LocalSignerKeyLookup = LocalSignerKeyLookup { emptyList() },
     /** The user's "Refuse legacy encryption" setting, read per message; see [PgpDecryptor.decrypt]. */
     private val refuseLegacy: () -> Boolean = { false },
+    /** The keys of the account's private addresses; null reads with the ring's own keys only. */
+    private val addressKeys: AddressKeySearch? = null,
 ) {
 
     suspend fun read(
@@ -78,6 +89,10 @@ internal class EncryptedMessageReader(
         /** False on an automatic attempt when the screen opens; true when the user tapped Decrypt.
          *  This is what keeps the biometric sheet tied to a deliberate action. */
         unlockIfNeeded: Boolean,
+        /** The message's To and Cc: whose private address to try first when it doesn't say. */
+        writtenTo: List<String> = emptyList(),
+        /** [ReadOutcome.MoreAddresses.next] of the try before, else 0. */
+        addressesFrom: Int = 0,
     ): ReadOutcome {
         if (!EnrollmentSession.isHeld()) {
             if (!unlockIfNeeded) return ReadOutcome.NeedsUnlock
@@ -181,9 +196,23 @@ internal class EncryptedMessageReader(
         // The keys never leave the holder: withDecryptionKeys scopes them to this one call. Null
         // means the app locked between the check above and here, which is NeedsUnlock, not a
         // decryption failure.
-        val result = EnrollmentSession.withDecryptionKeys { key ->
+        val own = EnrollmentSession.withDecryptionKeys { key ->
             PgpDecryptor.decrypt(key, payload.encryptedPayload, offeredKeys, refuseLegacy())
         } ?: return ReadOutcome.NeedsUnlock
+
+        // A refused key is not the end either: with a hidden recipient it was only a candidate.
+        val result = if (own is DecryptResult.Failed && (own.noKey || own.message == PgpDecryptor.REFUSED_KEY)) {
+            val search = addressKeys?.open(payload.encryptedPayload, writtenTo, addressesFrom) { keys ->
+                PgpDecryptor.decrypt({ keys }, payload.encryptedPayload, offeredKeys, refuseLegacy())
+            }
+            when (search) {
+                is AddressSearch.Tried -> search.result
+                is AddressSearch.Ended -> return search.outcome
+                AddressSearch.NoKey, null -> own
+            }
+        } else {
+            own
+        }
 
         val decrypted = when (result) {
             is DecryptResult.Ok -> result

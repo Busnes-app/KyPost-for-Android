@@ -329,6 +329,14 @@
                     android:visibility="gone"
                     android:text="@string/email_pgp_retry_button" />
 
+                <Button
+                    android:id="@+id/btnMoreAddresses"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="72dp"
+                    android:visibility="gone"
+                    android:text="@string/email_pgp_more_addresses_button" />
+
             </LinearLayout>
 
             <LinearLayout

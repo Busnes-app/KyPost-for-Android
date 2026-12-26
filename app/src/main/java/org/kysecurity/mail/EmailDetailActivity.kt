@@ -36,8 +36,12 @@ import org.kysecurity.mail.mail.addressFromHeader
 import org.kysecurity.mail.mail.splitHeaderList
 import org.kysecurity.mail.mail.replyAllRecipients
 import org.kysecurity.mail.mail.userFacingMessage
+import org.kysecurity.mail.pgp.AddressKeyClient
+import org.kysecurity.mail.pgp.AddressKeySearch
+import org.kysecurity.mail.pgp.AddressKeyStore
 import org.kysecurity.mail.pgp.AndroidVaultOpener
 import org.kysecurity.mail.pgp.EncryptedMessageReader
+import org.kysecurity.mail.pgp.PairedAddressKeyList
 import org.kysecurity.mail.pgp.PayloadSource
 import org.kysecurity.mail.pgp.PgpMessageState
 import org.kysecurity.mail.pgp.PgpPayloadClient
@@ -95,6 +99,7 @@ class EmailDetailActivity : LockedActivity() {
     private lateinit var btnDecryptHere: Button
     private lateinit var btnRetryPayload: Button
     private lateinit var btnSetUpKeysAgain: Button
+    private lateinit var btnMoreAddresses: Button
     private var lastAppliedTheme: ThemeChoice? = null
     private var lastRenderedHtml: String? = null
 
@@ -103,6 +108,9 @@ class EmailDetailActivity : LockedActivity() {
 
     /** Guards a second [attemptDecrypt] mid-flight from regressing the screen to the padlock. */
     private var decryptJob: Job? = null
+
+    /** Where "Try more addresses" goes on. */
+    private var nextAddresses = 0
 
     /** The message's real body, once the background fetch has answered. Reply/Forward quote this;
      *  see [quoteForReply] for why the 140-character preview was never an acceptable substitute. */
@@ -252,6 +260,7 @@ class EmailDetailActivity : LockedActivity() {
         btnDecryptHere = findViewById(R.id.btnDecryptHere)
         btnRetryPayload = findViewById(R.id.btnRetryPayload)
         btnSetUpKeysAgain = findViewById(R.id.btnSetUpKeysAgain)
+        btnMoreAddresses = findViewById(R.id.btnMoreAddresses)
         btnSetUpKeysAgain.setOnClickListener {
             startActivity(Intent(this, org.kysecurity.mail.pgp.DeviceEnrollmentActivity::class.java))
         }
@@ -491,14 +500,15 @@ class EmailDetailActivity : LockedActivity() {
             }
             loading.visibility = android.view.View.GONE
             imagesBlockedBar.visibility = if (hasRemoteImages) View.VISIBLE else View.GONE
-            renderPgpBar(pgpState, pgpDecryptError, serverUrl, webmailUrl, nothingToRender, fetchFailure, emailFolder, emailId, emailSender)
-            renderEncryptionBadge(org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(pgpState)?.let { org.kysecurity.mail.pgp.OpenedBadge(it) })
-            applyReplyForwardAvailability(pgpState)
+            // Before renderPgpBar, which may start a decrypt that looks at whom the message is written to.
             if (content != null) {
                 toRecipients = content.toAddresses
                 ccRecipients = content.ccAddresses
                 showRecipients(toRecipients, ccRecipients)
             }
+            renderPgpBar(pgpState, pgpDecryptError, serverUrl, webmailUrl, nothingToRender, fetchFailure, emailFolder, emailId, emailSender)
+            renderEncryptionBadge(org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(pgpState)?.let { org.kysecurity.mail.pgp.OpenedBadge(it) })
+            applyReplyForwardAvailability(pgpState)
         }
     }
 
@@ -668,6 +678,9 @@ class EmailDetailActivity : LockedActivity() {
                 btnRetryPayload.setOnClickListener {
                     attemptDecrypt(mailbox, messageId, sender, unlockIfNeeded = true)
                 }
+                btnMoreAddresses.setOnClickListener {
+                    attemptDecrypt(mailbox, messageId, sender, unlockIfNeeded = true, addressesFrom = nextAddresses)
+                }
                 // Automatic only when the key is already held: unlockIfNeeded = false means this
                 // never raises a biometric sheet on a message the user simply opened.
                 attemptDecrypt(mailbox, messageId, sender, unlockIfNeeded = false)
@@ -760,7 +773,8 @@ class EmailDetailActivity : LockedActivity() {
         val pairing = PushRuntime.graph(this).repository.pairingForAuthenticatedCall() ?: return null
         val deviceId = pairing.deviceId ?: return null
         val deviceSecret = pairing.deviceSecret ?: return null
-        val client = PgpPayloadClient(callFactory = pinnedPairingCallFactory(this))
+        val callFactory = pinnedPairingCallFactory(this)
+        val client = PgpPayloadClient(callFactory = callFactory)
         return EncryptedMessageReader(
             // No wrapper: AndroidVaultOpener.open() owns its own dispatching. See VaultOpenerAndroid.kt.
             opener = AndroidVaultOpener(this@EmailDetailActivity),
@@ -771,14 +785,27 @@ class EmailDetailActivity : LockedActivity() {
             // Load-bearing: without it the signature verdict is only whatever the relay says it is.
             localSignerKeys = org.kysecurity.mail.pgp.RoomLocalSignerKeys(applicationContext),
             refuseLegacy = org.kysecurity.mail.security.CryptoPolicySettings(applicationContext)::refuseLegacy,
+            addressKeys = AddressKeySearch(
+                PairedAddressKeyList(AddressKeyStore(applicationContext)) {
+                    AddressKeyClient(callFactory).fetch(pairing.serverUrl, deviceId, deviceSecret)
+                },
+            ),
         )
     }
 
     /** [EncryptedMessageReader.read] is Android-free: dispatching it off Main is the caller's job. */
-    private fun attemptDecrypt(mailbox: String, messageId: String, sender: String, unlockIfNeeded: Boolean) {
+    private fun attemptDecrypt(
+        mailbox: String,
+        messageId: String,
+        sender: String,
+        unlockIfNeeded: Boolean,
+        addressesFrom: Int = 0,
+    ) {
         if (decryptJob?.isActive == true) return
         btnDecryptHere.isEnabled = false
         btnRetryPayload.isEnabled = false
+        btnMoreAddresses.isEnabled = false
+        val writtenTo = (toRecipients + ccRecipients).map(::addressFromHeader)
         decryptJob = lifecycleScope.launch {
             val reader = withContext(Dispatchers.IO) { encryptedReader() }
             if (reader == null) {
@@ -787,7 +814,7 @@ class EmailDetailActivity : LockedActivity() {
             }
             org.kysecurity.mail.pgp.deliverReadOutcome(
                 read = {
-                    reader.read(mailbox, messageId, sender, unlockIfNeeded)
+                    reader.read(mailbox, messageId, sender, unlockIfNeeded, writtenTo, addressesFrom)
                         .orKeysChanged { org.kysecurity.mail.pgp.accountKeysChanged(applicationContext) }
                 },
                 render = ::renderReadOutcome,
@@ -800,7 +827,10 @@ class EmailDetailActivity : LockedActivity() {
         btnDecryptHere.visibility = View.GONE
         btnDecryptHere.isEnabled = true
         btnRetryPayload.visibility = View.GONE
+        btnMoreAddresses.visibility = View.GONE
         btnRetryPayload.isEnabled = true
+        btnMoreAddresses.isEnabled = true
+        nextAddresses = (outcome as? ReadOutcome.MoreAddresses)?.next ?: 0
 
         when (outcome) {
             is ReadOutcome.Decrypted -> {
@@ -887,6 +917,7 @@ class EmailDetailActivity : LockedActivity() {
             is ReadOutcome.UnsealFailed,
             is ReadOutcome.FetchFailed,
             is ReadOutcome.DecryptFailed,
+            is ReadOutcome.MoreAddresses,
             ReadOutcome.KeysChanged,
             -> {
                 showLocked(noticeTextFor(outcome))
@@ -896,6 +927,7 @@ class EmailDetailActivity : LockedActivity() {
         // Routed through the pure decision below so NoEncryptedContent cannot drift into offering Retry.
         btnRetryPayload.visibility = if (showsRetryButton(outcome)) View.VISIBLE else View.GONE
         btnSetUpKeysAgain.visibility = if (outcome is ReadOutcome.KeysChanged) View.VISIBLE else View.GONE
+        btnMoreAddresses.visibility = if (outcome is ReadOutcome.MoreAddresses) View.VISIBLE else View.GONE
         return true
     }
 
@@ -2244,10 +2276,11 @@ private fun escapeEmailText(text: String): String = text
 /** A plain body quoted into a reply: escaped text with its line breaks, never parsed as HTML. */
 internal fun quotedPlainText(body: String): String = escapeEmailText(body).replace("\n", "<br>")
 
-/** True for [ReadOutcome.FetchFailed], and for [ReadOutcome.KeysChanged], which reads once the keys
- *  were set up again. NoEncryptedContent is terminal, so no Retry. */
+/** True for [ReadOutcome.FetchFailed], for [ReadOutcome.KeysChanged], which reads once the keys
+ *  were set up again, and for a decrypt that says another try may work. NoEncryptedContent is terminal, so no Retry. */
 internal fun showsRetryButton(outcome: ReadOutcome): Boolean =
-    outcome is ReadOutcome.FetchFailed || outcome is ReadOutcome.KeysChanged
+    outcome is ReadOutcome.FetchFailed || outcome is ReadOutcome.KeysChanged ||
+        (outcome is ReadOutcome.DecryptFailed && outcome.tryAgain)
 
 /** Why a read left the message unread: a string resource and its format argument, or null for an
  *  outcome that is not a failure.
@@ -2277,6 +2310,7 @@ internal fun readFailureNotice(outcome: ReadOutcome): Pair<Int, String?>? = when
     // by renderPgpBar. A reader who cannot tell which machine failed cannot act on either.
     is ReadOutcome.DecryptFailed -> R.string.email_pgp_decrypt_here_failed to outcome.message
     ReadOutcome.KeysChanged -> R.string.encryption_keys_changed to null
+    is ReadOutcome.MoreAddresses -> R.string.email_pgp_more_addresses to null
     // Not failures: the screen goes on offering Decrypt, and a notice there would be an error
     // message for the user's own choice.
     is ReadOutcome.Decrypted, ReadOutcome.NeedsUnlock, ReadOutcome.Cancelled -> null
