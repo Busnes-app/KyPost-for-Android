@@ -22,6 +22,10 @@ against that upstream file as the only matching entry, unmodified, on 2026-10-27
 `recipient-addresses.json` (SHA-256 `471cb88235c5792f50137d416b38887a64896e2f44c17ea9808652572c1171a9`) is PR #1042's with the
 cases of its follow-up, which carries the same bytes. A second copy is in `src/androidTest/resources/kypost-server`.
 
+`address-key-v1.json` (SHA-256 `f86620df19b1e7d8d302d2d817a7ab097a0e739cc711e3edaedb7aa55b03cc85`) is
+`addresskey/testdata/address-key-v1.json` of https://github.com/Busnes-app/ky-primitives at commit
+`a308d5f7041a1fa114d3bbb83a5bbef9491ae4a2` (PR #125).
+
 Independent framing references at the same commit, not copied:
 `backend/internal/cryptutil/device_envelope_v3_test.go` and
 `frontend/src/lib/deviceEnvelopeV3.test.ts`. `FixtureProvenanceTest` pins the checksums.

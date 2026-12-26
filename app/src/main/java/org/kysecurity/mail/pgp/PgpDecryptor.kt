@@ -68,6 +68,19 @@ internal sealed class DecryptResult {
     data class Failed(val message: String, val noKey: Boolean = false) : DecryptResult()
 }
 
+/** One recipient of a message, as the message names it. [fingerprint] is uppercase, and null where
+ *  the message has only a key ID. */
+internal class MessageKey(val keyId: Long, val fingerprint: String?, val algorithm: Int) {
+    val hidden: Boolean get() = keyId == 0L && fingerprint == null
+
+    /** Whether this is the key with [print]: by its whole fingerprint, or by the ID taken from it. */
+    fun names(version: Int, print: String): Boolean = when {
+        fingerprint != null -> fingerprint == print
+        hidden -> false
+        else -> "%016X".format(keyId) == if (version == 4) print.takeLast(16) else print.take(16)
+    }
+}
+
 /** Bc* operators, never Jce*: Android's stripped "BC" JCE provider makes the Jce path differ. */
 internal object PgpDecryptor {
     internal const val REFUSED_CIPHER = "this message uses a cipher ${BuildConfig.BRAND_NAME} refuses"
@@ -108,10 +121,7 @@ internal object PgpDecryptor {
         val factory = org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory(
             PGPUtil.getDecoderStream(armoredMessage.byteInputStream(Charsets.UTF_8)),
         )
-        var obj = factory.nextObject()
-        val encryptedList = (obj as? PGPEncryptedDataList)
-            ?: (factory.nextObject() as? PGPEncryptedDataList)
-            ?: return DecryptResult.Failed("not an encrypted OpenPGP message")
+        val encryptedList = encryptedDataOf(factory) ?: return DecryptResult.Failed("not an encrypted OpenPGP message")
 
         // Try every recipient packet: a message may be encrypted to several keys, only one of
         // which is ours, and the packet order is the sender's choice.
@@ -182,6 +192,21 @@ internal object PgpDecryptor {
 
         DecryptResult.Ok(plaintext, signature)
     }.getOrElse { DecryptResult.Failed(it.message ?: "could not decrypt this message") }
+
+    /** Whom [armoredMessage] is encrypted to. Empty for anything that is not an encrypted message. */
+    fun messageKeys(armoredMessage: String): List<MessageKey> = runCatching {
+        val factory = org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory(
+            PGPUtil.getDecoderStream(armoredMessage.byteInputStream(Charsets.UTF_8)),
+        )
+        encryptedDataOf(factory)?.encryptedDataObjects?.asSequence().orEmpty()
+            .filterIsInstance<PGPPublicKeyEncryptedData>()
+            .map { MessageKey(it.keyIdentifier.keyId, it.keyIdentifier.fingerprint?.takeIf { f -> f.isNotEmpty() }?.let(::hexUpper), it.algorithm) }
+            .toList()
+    }.getOrDefault(emptyList())
+
+    /** The encrypted data, which one marker packet may precede. */
+    private fun encryptedDataOf(factory: org.bouncycastle.openpgp.PGPObjectFactory): PGPEncryptedDataList? =
+        (factory.nextObject() as? PGPEncryptedDataList) ?: (factory.nextObject() as? PGPEncryptedDataList)
 
     /** A signature that fails to parse is ABSENT; one that fails to verify is INVALID.
      *  [heldKeys]: fingerprints of every key this device holds, see [heldKeyFingerprints]. */

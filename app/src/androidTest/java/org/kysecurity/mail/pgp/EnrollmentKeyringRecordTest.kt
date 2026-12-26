@@ -120,6 +120,22 @@ class EnrollmentKeyringRecordTest {
         assertNull("destroy removes it", vault.keyringAck())
     }
 
+    /** The list names the account's private addresses: kept across starts, gone with the keys. */
+    @Test
+    fun theListOfPrivateAddressesIsKeptEncryptedAndGoesWithTheKeys() {
+        val list = PairedAddressKeyList(AddressKeyStore(context)) { null }
+        assertNull(list.kept())
+        list.keep("private.1@example.test")
+        assertEquals("private.1@example.test", AddressKeyStore(context).read())
+        val file = File(context.dataDir, "shared_prefs/address_keys.xml")
+        assertFalse("not readable on disk", file.readText().contains("example.test"))
+
+        assertTrue(EnrollmentTeardown.destroy(context).isEmpty())
+        assertFalse(file.exists())
+        list.keep("private.1@example.test")
+        assertNull("a read that began before the teardown keeps nothing", AddressKeyStore(context).read())
+    }
+
     /** A deliberate teardown is the one thing that may tell the server "not enrolled"; the marker
      *  survives until the worker has said it, and a new record supersedes it. */
     @Test

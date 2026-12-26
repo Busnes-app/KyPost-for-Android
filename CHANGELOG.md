@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Encrypted mail to one of your private addresses can be opened here, once your server gives such addresses
+  a key. The app keeps the list of these addresses encrypted, so mail you could open before also opens
+  offline. If a message doesn't say which address it is for, the app tries 20 of them, and a button tries more.
 - HTML mail that brings its own colours is shown in them, on a white page or the page colour it asks for,
   in light and dark. The dark theme no longer repaints it. Mail without colours follows the theme as
   before. HTML mail uses the system font; plain text and code stay in IBM Plex Mono.
