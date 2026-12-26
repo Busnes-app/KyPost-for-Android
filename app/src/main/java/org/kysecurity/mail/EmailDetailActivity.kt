@@ -2083,15 +2083,19 @@ internal fun blockExternalResources(
             }
         if (keepsInline) inlineImageCharsLeft -= src.length
         // Allow explicit remote images on opt-in; other schemes cannot bypass the data budget.
-        val keepsSrc = keepsInline || (keepImages && element.tagName() == "img" &&
-            (src.startsWith("https://", ignoreCase = true) ||
-                src.startsWith("http://", ignoreCase = true) || src.startsWith("//")))
+        val keepsSrc = keepsInline || (keepImages && element.tagName() == "img" && isRemoteUrl(src))
         val blocksImage = !keepsSrc && element.tagName() == "img" && (src.isNotBlank() || element.hasAttr("srcset"))
         if (!keepsSrc) element.removeAttr("src")
         element.removeAttr("srcset")
         if (blocksImage && standInsLeft-- > 0 && !org.kysecurity.mail.mail.standInForBlockedImage(element)) element.remove()
         element.removeAttr("poster")
         element.removeAttr("data")
+    }
+    // The old way to put a picture behind a table: an image like any other, so it goes and comes
+    // back with them. Only a remote one on an element that shows it, or the bar would offer nothing.
+    document.select("[background]").forEach { element ->
+        val shows = element.tagName() in BACKGROUND_PICTURE_TAGS && isRemoteUrl(element.attr("background"))
+        if (!keepImages || !shows) element.removeAttr("background")
     }
     // Text naming one address over an href to another is the oldest phish in mail. Advisory: the
     // tap still goes through the confirm dialog, which shows the real host either way.
@@ -2121,6 +2125,11 @@ internal fun blockExternalResources(
     document.outputSettings().prettyPrint(false)
     return document.body().html()
 }
+
+private val BACKGROUND_PICTURE_TAGS = setOf("table", "thead", "tbody", "tfoot", "tr", "td", "th")
+
+private fun isRemoteUrl(url: String): Boolean =
+    url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true) || url.startsWith("//")
 
 private val LOADABLE_IMAGE = Regex("""^(?:(?:https?:)?//|data:image/(?!svg))""", RegexOption.IGNORE_CASE)
 
