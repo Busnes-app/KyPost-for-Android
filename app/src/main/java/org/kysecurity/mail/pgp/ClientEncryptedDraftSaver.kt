@@ -105,8 +105,8 @@ internal class ClientEncryptedDraftSaver(
     }
 }
 
-/** [draft] as Drafts holds it: encrypted to the account's own key only, signed, and with its
- *  recipients in the protected headers, since the envelope names only To. Null when the own key
+/** [draft] as Drafts holds it: encrypted to the account's own key only, signed unless
+ *  [sign] is false, and with its recipients in the protected headers, since the envelope names only To. Null when the own key
  *  cannot be derived or encryption fails. */
 internal fun encryptDraftCopy(
     signer: PGPSecretKeyRing,
@@ -114,6 +114,7 @@ internal fun encryptDraftCopy(
     fields: RecipientFields,
     from: String,
     date: String,
+    sign: Boolean = true,
 ): String? {
     val ownKey = PgpEncryptor.ownPublicKey(signer) ?: return null
     val content = buildProtectedContent(
@@ -123,7 +124,7 @@ internal fun encryptDraftCopy(
         attachments = draft.attachments.map { OutgoingMimeAttachment(it.name, it.mimeType, it.bytes) },
     ).toByteArray(Charsets.UTF_8)
     try {
-        val result = PgpEncryptor.encrypt(content, listOf(ownKey), signer)
+        val result = PgpEncryptor.encrypt(content, listOf(ownKey), signer.takeIf { sign })
         if (result !is EncryptResult.Ok) return null
         return wrapAsPgpMime(OutgoingEnvelope(from, fields.to, emptyList(), date), result.armored)
     } finally {

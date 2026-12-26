@@ -137,4 +137,44 @@ class MailSignatureTest {
         assertFalse(isUntouchedSignatureBody("Hi<br>$opened", sig))
         assertFalse(isUntouchedSignatureBody("<img src=x>$opened", sig))
     }
+
+    // --- Taken out again when the From becomes a masked address ---
+
+    private val reply = "<br><br><div>bob wrote:</div><blockquote>hi<br><br>Ada<br>Analyst</blockquote>"
+    private val forward = "<br><br><div>$FORWARD_LINE</div><div>From: bob</div><br>hi<br><br>Ada<br>Analyst"
+
+    @Test
+    fun anUneditedSignatureIsTakenOut() {
+        val sig = "Ada\nAnalyst"
+        assertEquals("", withoutSignature(withSignature("", sig), sig))
+        assertEquals("Hello", withoutSignature(withSignature("Hello", sig), sig))
+        assertEquals("<div>Hello</div>", withoutSignature("<div>Hello</div><br><br>Ada<br>Analyst", sig))
+        assertEquals("nothing to take out", "Hello", withoutSignature("Hello", ""))
+    }
+
+    /** What the other side wrote stays, even where it holds the same lines. */
+    @Test
+    fun onlyTheSignatureAboveTheQuoteIsTakenOut() {
+        val sig = "Ada\nAnalyst"
+        for (quote in listOf(reply, forward)) {
+            assertEquals(quote, withoutSignature(withSignature(quote, sig), sig))
+            assertEquals(quote, withoutSignature(quote, sig))
+        }
+    }
+
+    @Test
+    fun anEditedSignatureOrAWordInATextStays() {
+        for (body in listOf("<br><br>Ada L.<br>Analyst", "<br><br>Dr Ada<br>Analyst", "<br><br>Ada<br>Analyst, London")) {
+            assertEquals(body, withoutSignature(body, "Ada\nAnalyst"))
+        }
+    }
+
+    /** The editor writes quotes back unescaped; attributes elsewhere must not change with them. */
+    @Test
+    fun aSignatureWithQuotesIsFoundInBothForms() {
+        val sig = "\"Ada\" O'Neil & <co>"
+        val typed = "<div title=\"a &quot;b&quot;\">Hi</div>"
+        assertEquals(typed, withoutSignature(withSignature(typed, sig), sig))
+        assertEquals(typed, withoutSignature("$typed<br><br>\"Ada\" O'Neil &amp; &lt;co&gt;", sig))
+    }
 }

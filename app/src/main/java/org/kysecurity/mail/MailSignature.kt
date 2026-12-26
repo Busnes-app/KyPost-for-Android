@@ -88,6 +88,25 @@ internal fun withSignature(bodyHtml: String, signatureText: String): String {
     return if (bodyHtml.isBlank() || bodyHtml.startsWith("<br>")) block + bodyHtml else bodyHtml + block
 }
 
+/** [bodyHtml] without the signature [withSignature] put in, if its lines still stand there unedited;
+ *  otherwise unchanged. Looks only above the quoted or forwarded message, which stays as it is. */
+internal fun withoutSignature(bodyHtml: String, signatureText: String): String {
+    if (signatureText.isBlank()) return bodyHtml
+    val end = listOf("<blockquote", FORWARD_LINE).map { bodyHtml.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: bodyHtml.length
+    val own = bodyHtml.substring(0, end)
+    // As inserted, and as the editor writes it back: with quotes and apostrophes as they are.
+    val inserted = normalizeSignature(signatureText).split('\n').joinToString("<br>", transform = ::escapeHtml)
+    for (lines in listOf(inserted, inserted.replace("&quot;", "\"").replace("&#39;", "'"))) {
+        val whole = Regex("(?:(?:<br>){1,2}|^|(?<=>))" + Regex.escape(lines) + "(?=<|$)")
+        val found = whole.findAll(own).lastOrNull() ?: continue
+        return own.removeRange(found.range) + bodyHtml.substring(end)
+    }
+    return bodyHtml
+}
+
+/** Opens the header block of a forwarded message. */
+internal const val FORWARD_LINE = "---------- Forwarded message ----------"
+
 private fun escapeHtml(text: String): String = buildString {
     for (c in text) {
         when (c) {

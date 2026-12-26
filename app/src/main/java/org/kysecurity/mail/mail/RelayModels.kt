@@ -189,6 +189,9 @@ data class RelayClientEncryptedDeliveryDto(
 data class RelayClientEncryptedRequestDto(
     val from: String,
     val subject: String,
+    /** Whether this message is signed. No default, so `false` is written too: from a masked address
+     *  the server takes only mail that says so. */
+    val signed: Boolean,
     val mode: String = "html",
     val to: List<String> = emptyList(),
     val cc: List<String> = emptyList(),
@@ -345,4 +348,4 @@ data class RelayMailboxesDto(val mailboxes: List<RelayMailboxDto> = emptyList())
 data class RelayMailboxDto(val id: String = "", val kind: String = "", val addresses: List<RelayMailboxAddressDto> = emptyList())
 
 @Serializable
-data class RelayMailboxAddressDto(val address: String = "", val kind: String = "")
+data class RelayMailboxAddressDto(val address: String = "", val kind: String = "", val masked: Boolean = false)

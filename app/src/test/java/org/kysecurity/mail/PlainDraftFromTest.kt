@@ -41,4 +41,15 @@ class PlainDraftFromTest {
         assertFalse(fromPickPending(required = true, from = "me@example.invalid", own = own))
         assertFalse(fromPickPending(required = false, from = "", own = own))
     }
+
+    /** A paused or deleted address can't send any more, and the default must not take its place. */
+    @Test
+    fun aFromTheMailboxNoLongerHas_isNotKept() {
+        val now = org.kysecurity.mail.mail.OwnAddresses(own)
+        assertTrue(fromStillOurs("X7K2@mask.example.invalid", now))
+        assertTrue(fromStillOurs("me+shop@example.invalid", now))
+        assertTrue("the default", fromStillOurs("", now))
+        assertFalse(fromStillOurs("gone@mask.example.invalid", now))
+        assertTrue("no native mailboxes", fromStillOurs("me@example.invalid", org.kysecurity.mail.mail.OwnAddresses()))
+    }
 }

@@ -371,6 +371,7 @@ class RelayMailSource(
             RelayClientEncryptedRequestDto(
                 from = message.from,
                 subject = OUTER_PLACEHOLDER_SUBJECT,
+                signed = message.signed,
                 mode = message.mode,
                 to = message.to,
                 cc = message.cc,
@@ -510,21 +511,24 @@ class RelayMailSource(
         }
     }
 
-    override fun ownAddresses(): MailOutcome<List<String>> = mailboxes(null) { mailboxes ->
+    override fun ownAddresses(): MailOutcome<OwnAddresses> = mailboxes(null) { mailboxes ->
         // This app reads and sends as the primary mailbox only.
         val primary = mailboxes.firstOrNull { it.kind == "primary" } ?: mailboxes.firstOrNull()
         // The primary address first: a plaintext draft can keep no other (see plainDraftKeepsFrom).
-        primary?.addresses.orEmpty().sortedBy { it.kind != "primary" }
+        val own = primary?.addresses.orEmpty().sortedBy { it.kind != "primary" }
+        OwnAddresses(usable(own), usable(own.filter { it.masked }))
     }
 
     override fun mailboxAddresses(account: MailAccount): MailOutcome<List<String>> =
-        mailboxes(account) { mailboxes -> mailboxes.flatMap { it.addresses } }
+        mailboxes(account) { mailboxes -> usable(mailboxes.flatMap { it.addresses }) }
 
-    /** The [pick]ed addresses of `GET /api/mailboxes`. */
-    private fun mailboxes(
+    private fun usable(addresses: List<RelayMailboxAddressDto>) = addresses.map { it.address.trim() }.filter { it.contains('@') }
+
+    /** What [pick] reads from `GET /api/mailboxes`. */
+    private fun <T> mailboxes(
         account: MailAccount?,
-        pick: (List<RelayMailboxDto>) -> List<RelayMailboxAddressDto>,
-    ): MailOutcome<List<String>> {
+        pick: (List<RelayMailboxDto>) -> T,
+    ): MailOutcome<T> {
         val pairing = pairingProvider() ?: return MailOutcome.Unauthorized("Device is not paired")
         if (account != null && account != pairing.mailAccount()) {
             return MailOutcome.Unauthorized("The mailboxes belong to a different account")
@@ -533,11 +537,11 @@ class RelayMailSource(
         val request = Request.Builder().url(base).get().authed(pairing).build()
         return execute(request) { code, body ->
             // A relay without native mailboxes (older than KyPost-Server #665's base) has none.
-            if (code == 404 && account == null) return@execute MailOutcome.Success(emptyList())
+            if (code == 404 && account == null) return@execute MailOutcome.Success(pick(emptyList()))
             if (code != 200) return@execute mapErrorCode(code, body)
             val parsed = runCatching { json.decodeFromString<RelayMailboxesDto>(body) }.getOrNull()
                 ?: return@execute MailOutcome.UpstreamFailure("Malformed mailboxes response")
-            MailOutcome.Success(pick(parsed.mailboxes).map { it.address.trim() }.filter { it.contains('@') })
+            MailOutcome.Success(pick(parsed.mailboxes))
         }
     }
 

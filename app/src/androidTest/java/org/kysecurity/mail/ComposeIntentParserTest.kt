@@ -49,14 +49,19 @@ class ComposeIntentParserTest {
         val intent = Intent(Intent.ACTION_SEND)
             .putExtra(ComposeActivity.EXTRA_FROM, "me+shop@example.com")
             .putExtra(ComposeActivity.EXTRA_FROM_REQUIRED, true)
+            .putExtra(ComposeActivity.EXTRA_FROM_MASKED, true)
         val outside = parse(intent)
         assertEquals("", outside.from)
         assertEquals(false, outside.fromRequired)
+        assertEquals(false, outside.fromMasked)
 
         val inApp = parseComposeIntent(Intent().putExtra(ComposeActivity.EXTRA_FROM, " me+shop@example.com "), internal = true) { it }
         assertEquals("me+shop@example.com", inApp.from)
         assertEquals(false, inApp.fromRequired)
         val mustChoose = parseComposeIntent(Intent().putExtra(ComposeActivity.EXTRA_FROM_REQUIRED, true), internal = true) { it }
         assertEquals(true, mustChoose.fromRequired)
+        assertEquals(false, mustChoose.fromMasked)
+        val masked = parseComposeIntent(Intent().putExtra(ComposeActivity.EXTRA_FROM_MASKED, true), internal = true) { it }
+        assertEquals(true, masked.fromMasked)
     }
 }

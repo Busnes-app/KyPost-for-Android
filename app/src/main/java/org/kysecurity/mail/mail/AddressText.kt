@@ -78,16 +78,60 @@ fun plusBase(address: String): String {
     return if (plus < 0) address else address.substring(0, plus) + address.substring(at)
 }
 
-/** The From a reply sends from, so a reply to a masked or plus address never shows the primary.
- *  With the receipt's [delivered] addresses (native mail, Bcc included): the To/Cc address that
- *  names one keeps its tag, else the delivered own address; null when none is the user's, so they
- *  must choose. Without a receipt (external IMAP, Sent) the user's own To/Cc address is used, and
- *  "" keeps the account default. The web client's rule (frontend/src/pages/read/compose.ts). */
-fun replyFromAddress(sentTo: String, cc: String, own: List<String>, delivered: List<String>?): String? {
-    val mine = own.mapTo(HashSet()) { it.lowercase() }
-    fun isMine(address: String) = address in mine || plusBase(address) in mine
+/** The user's own [addresses], the primary first, and which of them are [masked]. */
+class OwnAddresses(val addresses: List<String> = emptyList(), masked: List<String> = emptyList()) {
+    private val lowered = addresses.mapTo(HashSet()) { it.lowercase() }
+    private val hidden = masked.mapTo(HashSet()) { it.lowercase() }
+
+    val hasMasked: Boolean get() = hidden.isNotEmpty()
+
+    /** [address], or what is left of it without its tag, is one of these. */
+    fun has(address: String): Boolean = address.lowercase().let { it in lowered || plusBase(it) in lowered }
+    fun isMasked(address: String): Boolean = address.lowercase().let { it in hidden || plusBase(it) in hidden }
+}
+
+/** Whose message it is ([own]) and where it was [delivered], null without a receipt. */
+class Delivery(val own: OwnAddresses, val delivered: List<String>?)
+
+/** The From a new composition opens with: null must be chosen, blank is the account default.
+ *  [own] is null when the user's addresses cannot be told; [unlistedSender] as in [sentFromUnlisted]. */
+class ReplyFrom(
+    val address: String?,
+    val masked: Boolean = false,
+    val own: OwnAddresses? = OwnAddresses(),
+    val unlistedSender: Boolean = false,
+)
+
+/** Whether the [sender] of a message in Sent is an address of the user's that is listed no more: a masked
+ *  one since paused or deleted. An account without a list has nothing to compare with. */
+fun sentFromUnlisted(sender: String, own: OwnAddresses, account: List<String>): Boolean {
+    val address = addressFromHeader(sender)
+    return own.addresses.isNotEmpty() && !own.has(address) && !OwnAddresses(account).has(address)
+}
+
+/** The sender a forward quotes, or null to leave the line out: for whoever has masked addresses it
+ *  never names one of their own or of the [account]'s, nor one of theirs listed no more, and when
+ *  their addresses cannot be told none can be ruled out. The web client's rule. */
+fun forwardedSender(sender: String, from: ReplyFrom, account: List<String>): String? {
+    val own = from.own
+    if (own == null || from.unlistedSender) return null
+    val address = addressFromHeader(sender)
+    return sender.takeUnless { own.hasMasked && (own.has(address) || OwnAddresses(account).has(address)) }
+}
+
+/** The From a reply or forward sends from, so an answer to a masked or plus address never shows the
+ *  primary. With the receipt's [delivered] addresses (native mail, Bcc included): the To/Cc address
+ *  that names one keeps its tag, else the delivered own address; null when none is the user's, so
+ *  they must choose. Without a receipt (external IMAP, Sent) the user's own address among [sender],
+ *  To and Cc; with none, "" keeps the account default, but whoever has masked addresses must choose.
+ *  The web client's rule (frontend/src/pages/read/compose.ts). */
+fun replyFromAddress(sender: String, sentTo: String, cc: String, own: OwnAddresses, delivered: List<String>?): String? {
     val headers = splitHeaderList(sentTo, cc).map { addressFromHeader(it).lowercase() }.filter { it.isNotBlank() }
-    if (delivered == null) return headers.firstOrNull(::isMine) ?: ""
+    if (delivered == null) {
+        return (listOf(addressFromHeader(sender).lowercase()) + headers).firstOrNull(own::has)
+            ?: if (own.hasMasked) null else ""
+    }
     val got = delivered.mapTo(LinkedHashSet()) { it.lowercase() }
-    return headers.firstOrNull { (it in got || plusBase(it) in got) && isMine(it) } ?: got.firstOrNull { it in mine }
+    val mine = own.addresses.mapTo(HashSet()) { it.lowercase() }
+    return headers.firstOrNull { (it in got || plusBase(it) in got) && own.has(it) } ?: got.firstOrNull { it in mine }
 }

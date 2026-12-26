@@ -652,7 +652,7 @@ class ComposeHostedRuleTest {
                 },
                 // Hands a message over without a key: this is about whose it is.
                 resolver = { to ->
-                    transport.send(ClientEncryptedMessage(from = "me@krotri.example", to = to, cc = emptyList(), bcc = emptyList(), deliveries = emptyList(), sentCopy = "", mode = "html"))
+                    transport.send(ClientEncryptedMessage(from = "me@krotri.example", to = to, cc = emptyList(), bcc = emptyList(), deliveries = emptyList(), sentCopy = "", signed = false, mode = "html"))
                     ResolveResult.Failed("test relay")
                 },
                 transport = transport, localKeys = { emptyList() }, accountAddress = "me@krotri.example", accountFingerprint = { "AA" },

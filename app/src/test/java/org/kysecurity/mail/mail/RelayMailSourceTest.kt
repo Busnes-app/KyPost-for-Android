@@ -883,7 +883,7 @@ class RelayMailSourceTest {
             val draft = MailDraft(to = "a@example.com", subject = "s", body = "b")
             val encrypted = ClientEncryptedMessage(
                 from = "me@example.com", to = listOf("a@example.com"), cc = emptyList(), bcc = emptyList(),
-                deliveries = emptyList(), sentCopy = "x",
+                deliveries = emptyList(), sentCopy = "x", signed = false,
             )
             return listOf(source.sendMail(draft), source.sendMail(draft.copy(sendDelay = true)), source.sendClientEncrypted(encrypted))
         }
@@ -935,7 +935,7 @@ class RelayMailSourceTest {
         source.sendClientEncrypted(
             ClientEncryptedMessage(
                 from = "me@example.com", to = listOf("a@example.com"), cc = emptyList(), bcc = emptyList(),
-                deliveries = emptyList(), sentCopy = "x",
+                deliveries = emptyList(), sentCopy = "x", signed = false,
             ),
         )
         source.saveDraft(draft)
@@ -1465,6 +1465,7 @@ class RelayMailSourceTest {
                     ClientEncryptedDelivery(listOf("carol@example.com"), "MIME-B"),
                 ),
                 sentCopy = "MIME-SENT",
+                signed = false,
             ),
         )
 
@@ -1476,6 +1477,8 @@ class RelayMailSourceTest {
         assertEquals("MIME-SENT", sent.sentCopy)
         assertEquals(true, sent.sentCopyEncrypted)
         assertEquals(OUTER_PLACEHOLDER_SUBJECT, sent.subject)
+        // From a masked address the server takes only mail that says it is unsigned: never left out.
+        assertTrue(callFactory.bodies.single(), "\"signed\":false" in callFactory.bodies.single())
     }
 
     private fun clientEncrypted(materialGeneration: Long? = null) = ClientEncryptedMessage(
@@ -1485,6 +1488,7 @@ class RelayMailSourceTest {
         bcc = emptyList(),
         deliveries = listOf(ClientEncryptedDelivery(listOf("alice@example.com"), "MIME")),
         sentCopy = "SENT",
+        signed = true,
         materialGeneration = materialGeneration,
     )
 
@@ -1549,6 +1553,7 @@ class RelayMailSourceTest {
                 bcc = emptyList(),
                 deliveries = listOf(ClientEncryptedDelivery(listOf("alice@example.com"), "MIME")),
                 sentCopy = "SENT",
+                signed = true,
             ),
         )
 
@@ -1957,10 +1962,13 @@ class RelayMailSourceTest {
         ).ownAddresses()
 
         val both = """{"mailboxes":[{"id":"b","kind":"extra","addresses":[{"address":"team@example.invalid"}]},
-            {"id":"a","kind":"primary","addresses":[{"address":"x7k2@mask.example.invalid","kind":"masked"},{"address":"me@example.invalid","kind":"primary"}]}]}"""
-        assertEquals("primary first", listOf("me@example.invalid", "x7k2@mask.example.invalid"), (addressesAnswering(200, both) as MailOutcome.Success).value)
-        assertEquals(emptyList<String>(), (addressesAnswering(200, """{"mailboxes":[]}""") as MailOutcome.Success).value)
-        assertEquals(emptyList<String>(), (addressesAnswering(404, "404 page not found") as MailOutcome.Success).value)
+            {"id":"a","kind":"primary","addresses":[{"address":"x7k2@mask.example.invalid","kind":"alias","masked":true},{"address":"me@example.invalid","kind":"primary"}]}]}"""
+        val own = (addressesAnswering(200, both) as MailOutcome.Success).value
+        assertEquals("primary first", listOf("me@example.invalid", "x7k2@mask.example.invalid"), own.addresses)
+        assertTrue(own.isMasked("X7K2+a@mask.example.invalid"))
+        assertFalse(own.isMasked("me@example.invalid"))
+        assertEquals(emptyList<String>(), (addressesAnswering(200, """{"mailboxes":[]}""") as MailOutcome.Success).value.addresses)
+        assertEquals(emptyList<String>(), (addressesAnswering(404, "404 page not found") as MailOutcome.Success).value.addresses)
         assertFalse(addressesAnswering(503, "mailbox authority is unavailable") is MailOutcome.Success)
     }
 
@@ -2411,7 +2419,7 @@ class RelayMailSourceTest {
     fun anEncryptedMessageLeavesOnlyAsTheAccountItWasCheckedFor() {
         val factory = FakeCallFactory { request -> jsonResponse(request, """{"sentSaved":true}""") }
         val source = RelayMailSource({ testPairing() }, FakeMailCursorProvider(), callFactory = factory)
-        val message = ClientEncryptedMessage("me@example.invalid", listOf("a@example.invalid"), emptyList(), emptyList(), emptyList(), "")
+        val message = ClientEncryptedMessage("me@example.invalid", listOf("a@example.invalid"), emptyList(), emptyList(), emptyList(), "", signed = true)
         val another = message.copy(account = testPairing().mailAccount().copy(serverUrl = "https://another.example.com"))
         assertTrue(source.sendClientEncrypted(another) is MailOutcome.Unauthorized)
         assertEquals(0, factory.requests.size)

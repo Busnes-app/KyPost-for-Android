@@ -597,6 +597,29 @@ class ClientEncryptedSenderTest {
         }
     }
 
+    /** What the message says about itself holds for every part, the copy for Drafts too. */
+    @Test
+    fun theSignedFlagSaysWhatEveryPartIs() = runBlocking {
+        for (sign in listOf(false, true)) {
+            val transport = FakeClientEncryptedTransport()
+            sender(
+                resolver = FakeRecipientKeyResolver(resolvedAll(listOf("alice@example.invalid"), TestPgpPrivateKey.ARMORED_PUBLIC)),
+                transport = transport,
+            ).send(draft().copy(sendDelay = true), sign = sign)
+
+            val message = transport.sent.single()
+            assertEquals(sign, message.signed)
+            val parts = message.deliveries.map { it.ciphertext } + message.sentCopy + requireNotNull(message.draftCopy)
+            parts.forEach { part ->
+                val opened = PgpDecryptor.decrypt(
+                    TestPgpPrivateKey.ARMORED_PRIVATE.toCharArray(), armorOf(part), listOf(TestPgpPrivateKey.ARMORED_PUBLIC),
+                ) as DecryptResult.Ok
+                opened.plaintext.fill(0)
+                assertEquals(sign, opened.signature.present)
+            }
+        }
+    }
+
     /** Held for the Send delay: dated now like any send, with the copy a Cancel returns to Drafts. */
     @Test
     fun aDelayedSendIsDatedNow_andCarriesTheFlagAndADraftCopy() = runBlocking {

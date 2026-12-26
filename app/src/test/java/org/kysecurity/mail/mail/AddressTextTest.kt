@@ -103,31 +103,58 @@ class AddressTextTest {
     }
 
     // The web client's replyFromAddress vectors (frontend/src/pages/read/compose.ts).
-    private val own = listOf("me@example.invalid", "x7k2@mask.example.invalid")
+    private val own = OwnAddresses(listOf("me@example.invalid", "x7k2@mask.example.invalid"), listOf("x7k2@mask.example.invalid"))
+    private val unmasked = OwnAddresses(listOf("me@example.invalid", "team@example.invalid"))
 
     @Test
     fun replyFrom_keepsThePlusTagTheSenderUsed() {
         assertEquals(
             "me+shop@example.invalid",
-            replyFromAddress("Shop <me+shop@example.invalid>", "", own, listOf("me@example.invalid")),
+            replyFromAddress("s@other.invalid", "Shop <me+shop@example.invalid>", "", own, listOf("me@example.invalid")),
         )
     }
 
     @Test
     fun replyFrom_usesTheMaskedAddressItWasDeliveredTo_evenAsBcc() {
-        assertEquals("x7k2@mask.example.invalid", replyFromAddress("list@other.invalid", "", own, listOf("X7K2@mask.example.invalid")))
+        assertEquals("x7k2@mask.example.invalid", replyFromAddress("s@other.invalid", "list@other.invalid", "", own, listOf("X7K2@mask.example.invalid")))
     }
 
     @Test
     fun replyFrom_isNullWhenNoDeliveredAddressIsTheUsers_neverThePrimary() {
-        assertEquals(null, replyFromAddress("me@example.invalid", "", own, listOf("someone@else.invalid")))
-        assertEquals(null, replyFromAddress("me@example.invalid", "", own, emptyList()))
+        assertEquals(null, replyFromAddress("s@other.invalid", "me@example.invalid", "", own, listOf("someone@else.invalid")))
+        assertEquals(null, replyFromAddress("s@other.invalid", "me@example.invalid", "", own, emptyList()))
     }
 
     @Test
     fun replyFrom_withoutAReceipt_takesTheUsersOwnHeaderAddress_elseTheDefault() {
-        assertEquals("me+a@example.invalid", replyFromAddress("a@b.invalid", "Me <me+a@example.invalid>", own, null))
-        assertEquals("", replyFromAddress("a@b.invalid", "", own, null))
+        assertEquals("me+a@example.invalid", replyFromAddress("s@other.invalid", "a@b.invalid", "Me <me+a@example.invalid>", own, null))
+        assertEquals("", replyFromAddress("s@other.invalid", "a@b.invalid", "", unmasked, null))
+    }
+
+    /** Nothing in the headers names a masked address it came to, so the default could be wrong. */
+    @Test
+    fun replyFrom_withoutAReceipt_mustBeChosenByWhoeverHasMaskedAddresses() {
+        assertEquals(null, replyFromAddress("s@other.invalid", "a@b.invalid", "", own, null))
+    }
+
+    /** An answer to mail in Sent keeps the address that mail went out as. */
+    @Test
+    fun replyFrom_withoutAReceipt_countsTheSender() {
+        assertEquals("x7k2@mask.example.invalid", replyFromAddress("Me <X7K2@mask.example.invalid>", "me@example.invalid", "", own, null))
+        // With a receipt it does not: anybody can write the user's address into From.
+        assertEquals("me@example.invalid", replyFromAddress("x7k2@mask.example.invalid", "", "", own, listOf("me@example.invalid")))
+    }
+
+    @Test
+    fun aForwardNeverQuotesAnOwnSenderOfWhoeverHasMaskedAddresses() {
+        val account = listOf("login@example.invalid")
+        for (mine in listOf("Me <ME@example.invalid>", "me+a@example.invalid", "x7k2@mask.example.invalid", "login@example.invalid")) {
+            assertEquals(mine, null, forwardedSender(mine, ReplyFrom(null, own = own), account))
+        }
+        assertEquals("Shop <s@other.invalid>", forwardedSender("Shop <s@other.invalid>", ReplyFrom(null, own = own), account))
+        assertEquals("me@example.invalid", forwardedSender("me@example.invalid", ReplyFrom("", own = unmasked), account))
+        assertEquals("addresses unknown", null, forwardedSender("s@other.invalid", ReplyFrom(null, own = null), account))
+        assertEquals("its own, listed no more", null, forwardedSender("gone@mask.example.invalid", ReplyFrom(null, own = unmasked, unlistedSender = true), account))
     }
 
     @Test

@@ -21,6 +21,8 @@ internal data class ComposePrefill(
     /** A reply whose receiving address is unknown: [from] is blank and the user must pick one,
      *  never the primary by default. In-app only. */
     val fromRequired: Boolean = false,
+    /** [from] is a masked address, as far as the message being answered told. In-app only. */
+    val fromMasked: Boolean = false,
 )
 
 internal fun Intent.isExternalComposeIntent(): Boolean =
@@ -71,6 +73,7 @@ internal fun parseComposeIntent(
             sourceDraftAttachments = intent.getIntExtra(ComposeActivity.EXTRA_SOURCE_DRAFT_ATTACHMENTS, 0),
             from = intent.getStringExtra(ComposeActivity.EXTRA_FROM).orEmpty().trim(),
             fromRequired = intent.getBooleanExtra(ComposeActivity.EXTRA_FROM_REQUIRED, false),
+            fromMasked = intent.getBooleanExtra(ComposeActivity.EXTRA_FROM_MASKED, false),
             kind = ComposeKind.entries.firstOrNull { it.name == intent.getStringExtra(ComposeActivity.EXTRA_KIND) }
                 ?: ComposeKind.NEW,
         )

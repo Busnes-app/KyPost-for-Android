@@ -334,9 +334,9 @@ class EmailDetailActivity : LockedActivity() {
                 return@setOnClickListener
             }
             lifecycleScope.launch {
-                val recipients =
-                    replyAllRecipients(emailSender, toRecipients, ccRecipients, pgpController.accountAddresses())
                 val from = replyFrom()
+                val own = pgpController.accountAddresses() + from.own?.addresses.orEmpty()
+                val recipients = replyAllRecipients(emailSender, toRecipients, ccRecipients, own)
                 quotedBodyHtmlAsync(emailPreview) { quoted ->
                     openCompose(
                         to = recipients.joinToString(", "),
@@ -519,15 +519,7 @@ class EmailDetailActivity : LockedActivity() {
         }
         val missing = attachmentInfos.filter { it.index !in downloadedAttachments }
         if (missing.isEmpty()) {
-            quotedBodyHtmlAsync(emailPreview) { quoted ->
-                openCompose(
-                    to = "",
-                    subject = withPrefix(emailSubject, "Fwd:"),
-                    bodyHtml = quoteForForward(emailSender, emailSubject, quoted),
-                    attachments = orderedForwardAttachments(),
-                    kind = ComposeKind.FORWARD,
-                )
-            }
+            openForward(emailSender, emailSubject, emailPreview)
             return
         }
 
@@ -563,16 +555,25 @@ class EmailDetailActivity : LockedActivity() {
                         Toast.LENGTH_LONG,
                     ).show()
                 }
-                // Same sanitize-or-escape hop as the branch above; never interpolate raw sender HTML.
-                quotedBodyHtmlAsync(emailPreview) { quoted ->
-                    openCompose(
-                        to = "",
-                        subject = withPrefix(emailSubject, "Fwd:"),
-                        bodyHtml = quoteForForward(emailSender, emailSubject, quoted),
-                        attachments = orderedForwardAttachments(),
-                        kind = ComposeKind.FORWARD,
-                    )
-                }
+                openForward(emailSender, emailSubject, emailPreview)
+            }
+        }
+    }
+
+    /** Sends from the same address a reply would; the quote is sanitized or escaped, never raw. */
+    private fun openForward(emailSender: String, emailSubject: String, emailPreview: String) {
+        lifecycleScope.launch {
+            val from = replyFrom()
+            val sender = org.kysecurity.mail.mail.forwardedSender(emailSender, from, pgpController.accountAddresses())
+            quotedBodyHtmlAsync(emailPreview) { quoted ->
+                openCompose(
+                    to = "",
+                    subject = withPrefix(emailSubject, "Fwd:"),
+                    bodyHtml = quoteForForward(sender, emailSubject, quoted),
+                    attachments = orderedForwardAttachments(),
+                    kind = ComposeKind.FORWARD,
+                    from = from,
+                )
             }
         }
     }
@@ -1005,7 +1006,7 @@ class EmailDetailActivity : LockedActivity() {
 
     /** What this device remembers answering for an earlier revision; None under Hostile Location Protection. */
     private suspend fun priorAnswer(event: CalendarEvent): org.kysecurity.mail.mail.PriorAnswer {
-        val attendee = org.kysecurity.mail.mail.rsvpAttendee(event, ComposePgpController.from(this).accountAddresses())
+        val attendee = rememberedAttendee(event)
             ?: return org.kysecurity.mail.mail.PriorAnswer.None
         return withContext(Dispatchers.IO) {
             if (org.kysecurity.mail.security.SecurityRuntime.graph(this@EmailDetailActivity).hostileLocationSettings.isEnabled()) {
@@ -1015,6 +1016,13 @@ class EmailDetailActivity : LockedActivity() {
             }
         }
     }
+
+    /** Whose answer this device remembers. Only a key for that memory: what an answer by mail goes out
+     *  as is decided in [showRsvpDialog]. */
+    private suspend fun rememberedAttendee(event: CalendarEvent): String? = org.kysecurity.mail.mail.rsvpAttendee(
+        event,
+        org.kysecurity.mail.mail.OwnAddresses(ComposePgpController.from(this).accountAddresses()),
+    )
 
     private fun answeredText(answer: Rsvp): String = getString(
         when (answer) {
@@ -1093,7 +1101,7 @@ class EmailDetailActivity : LockedActivity() {
                     return@launch
                 }
                 // Only to remember the answer; KyCalendar works out the attendee itself.
-                val attendee = org.kysecurity.mail.mail.rsvpAttendee(event, ComposePgpController.from(this@EmailDetailActivity).accountAddresses())
+                val attendee = rememberedAttendee(event)
                 submitted = true
                 answerThroughKyCalendar(key, event, answer, part, account, attendee, session)
             } finally {
@@ -1156,6 +1164,15 @@ class EmailDetailActivity : LockedActivity() {
         }
     }
 
+    /** The address an answer by mail goes out as; null when it can't be told, and nothing is mailed. */
+    private suspend fun mailAttendee(event: CalendarEvent, pgp: ComposePgpController): String? {
+        val part = invitePart ?: return null
+        val delivery = withContext(Dispatchers.IO) { mailRepository.delivery(part.messageId, part.folder) } ?: return null
+        // An account without native mailboxes has only the addresses it signs in and sends with.
+        val own = delivery.own.takeIf { it.addresses.isNotEmpty() } ?: org.kysecurity.mail.mail.OwnAddresses(pgp.accountAddresses())
+        return org.kysecurity.mail.mail.rsvpAttendee(event, own, delivery.delivered)
+    }
+
     /** True once the dialog is up; from then on its dismiss listener owns [key]. */
     private suspend fun showRsvpDialog(event: CalendarEvent, fallback: org.kysecurity.mail.mail.MailFallback, key: String): Boolean {
         // The send is bound to the session and account it is confirmed under, read before the
@@ -1163,11 +1180,12 @@ class EmailDetailActivity : LockedActivity() {
         val session = ProcessState.generation()
         val account = withContext(Dispatchers.IO) { mailRepository.currentAccount() }
         val pgp = ComposePgpController.from(this)
-        val attendee = account?.let { org.kysecurity.mail.mail.rsvpAttendee(event, pgp.accountAddresses()) }
+        val attendee = account?.let { mailAttendee(event, pgp) }
         if (attendee == null) {
             Toast.makeText(this, R.string.rsvp_no_address, Toast.LENGTH_LONG).show()
             return false
         }
+        val rememberAs = rememberedAttendee(event) ?: attendee
         // The reply is readable, so nobody on this server may get it. Nothing else has asked yet.
         val checked = pgp.hostedCheck(listOf(event.organizer))
         val permitted = if (checked.account == account) org.kysecurity.mail.pgp.readableReply(checked.check) else org.kysecurity.mail.pgp.ReadableReply.UNKNOWN
@@ -1197,7 +1215,7 @@ class EmailDetailActivity : LockedActivity() {
                 sending = true
                 val draft = org.kysecurity.mail.mail.rsvpDraft(event, attendee, answer, java.time.Instant.now(), sendAs)
                     .let { if (checked.check == org.kysecurity.mail.pgp.HostedCheck.NotHosted) it else it.copy(to = oneFormOf(it.to)) }
-                sendRsvp(key, draft, account, session) { rememberAnswer(applicationContext, event, attendee, answer) }
+                sendRsvp(key, draft, account, session) { rememberAnswer(applicationContext, event, rememberAs, answer) }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .setOnDismissListener {
@@ -1622,12 +1640,18 @@ class EmailDetailActivity : LockedActivity() {
         finish()
     }
 
-    /** Where this message was delivered, as the server reports it; null when it cannot tell. */
-    private suspend fun replyFrom(): String? = withContext(Dispatchers.IO) {
-        mailRepository.replyFrom(emailId(), emailFolder(), toRecipients.joinToString(", "), ccRecipients.joinToString(", "))
+    /** The From an answer to this message opens with, from where the server says it was delivered. */
+    private suspend fun replyFrom(): org.kysecurity.mail.mail.ReplyFrom {
+        val inSent = specialFolderOf(emailFolder()) == SpecialFolder.SENT
+        val account = if (inSent) pgpController.accountAddresses() else emptyList()
+        return withContext(Dispatchers.IO) {
+            mailRepository.replyFrom(
+                emailId(), emailFolder(), senderHeader, toRecipients.joinToString(", "), ccRecipients.joinToString(", "),
+                inSent, account,
+            )
+        }
     }
 
-    /** [from] null means the reply must choose its From; blank is the account default. */
     private fun openCompose(
         to: String,
         subject: String,
@@ -1638,12 +1662,13 @@ class EmailDetailActivity : LockedActivity() {
         bcc: String = "",
         sourceDraft: ReplyRef? = null,
         kind: ComposeKind = ComposeKind.NEW,
-        from: String? = "",
+        from: org.kysecurity.mail.mail.ReplyFrom = org.kysecurity.mail.mail.ReplyFrom(""),
     ) {
         val intent = ComposeActivity.internalIntent(this)
         intent.putExtra(ComposeActivity.EXTRA_KIND, kind.name)
-        intent.putExtra(ComposeActivity.EXTRA_FROM, from.orEmpty())
-        intent.putExtra(ComposeActivity.EXTRA_FROM_REQUIRED, from == null)
+        intent.putExtra(ComposeActivity.EXTRA_FROM, from.address.orEmpty())
+        intent.putExtra(ComposeActivity.EXTRA_FROM_REQUIRED, from.address == null)
+        intent.putExtra(ComposeActivity.EXTRA_FROM_MASKED, from.masked)
         intent.putExtra(ComposeActivity.EXTRA_TO, to)
         intent.putExtra(ComposeActivity.EXTRA_SUBJECT, subject)
         intent.putExtra(ComposeActivity.EXTRA_BODY_HTML, bodyHtml)
@@ -1753,7 +1778,7 @@ class EmailDetailActivity : LockedActivity() {
                     attachments = attachments, cc = draft.protectedCc, bcc = draft.protectedBcc,
                     sourceDraft = source,
                     // The draft's own From; without one it must be chosen again.
-                    from = extractAddress(intent.getStringExtra("email_sender").orEmpty()).ifBlank { null },
+                    from = org.kysecurity.mail.mail.ReplyFrom(extractAddress(intent.getStringExtra("email_sender").orEmpty()).ifBlank { null }),
                 )
                 finish()
             }
@@ -1766,9 +1791,9 @@ class EmailDetailActivity : LockedActivity() {
             quoted +
             "</blockquote>"
 
-    private fun quoteForForward(sender: String, subject: String, quoted: String): String =
-        "<br><br><div>---------- Forwarded message ----------</div>" +
-            "<div>From: ${TextUtils.htmlEncode(sender)}</div>" +
+    private fun quoteForForward(sender: String?, subject: String, quoted: String): String =
+        "<br><br><div>$FORWARD_LINE</div>" +
+            sender?.let { "<div>From: ${TextUtils.htmlEncode(it)}</div>" }.orEmpty() +
             "<div>Subject: ${TextUtils.htmlEncode(subject)}</div><br>" +
             quoted
 

@@ -88,6 +88,16 @@ class ComposeSignatureTest {
         assertEquals("<br><br>Ada", openedBody(Intent(context, ComposeActivity::class.java)))
     }
 
+    /** A signature usually names its author. */
+    @Test
+    fun aMaskedOrStillOpenFromGetsNoSignature() {
+        MailSignature.save(context, MailSignature(enabled = true, text = "Ada"))
+        val from = quoted(ComposeKind.REPLY).putExtra(ComposeActivity.EXTRA_FROM, "shop@example.com")
+        assertEquals("<br><br>Ada$quote", openedBody(from))
+        assertEquals(quote, openedBody(from.putExtra(ComposeActivity.EXTRA_FROM_MASKED, true)))
+        assertEquals(quote, openedBody(quoted(ComposeKind.REPLY).putExtra(ComposeActivity.EXTRA_FROM_REQUIRED, true)))
+    }
+
     /** The draft already holds whatever its author left, signature or not. */
     @Test
     fun aRestoredDraftGetsNothing() {

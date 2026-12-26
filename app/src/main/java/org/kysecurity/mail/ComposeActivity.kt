@@ -158,7 +158,11 @@ class ComposeActivity : LockedActivity() {
     private var composeFrom = ""
     private var fromRequired = false
     /** The primary mailbox's addresses, the From choices; null until loaded. */
-    private var ownAddresses: List<String>? = null
+    private var ownAddresses: org.kysecurity.mail.mail.OwnAddresses? = null
+    /** The From this screen opened with, if it is a masked address: known before [ownAddresses] is. */
+    private var openedMaskedFrom: String? = null
+    /** The account can sign here; [renderSign] still hides Sign for a masked From. */
+    private var canSign = false
     private lateinit var fromRow: View
     private lateinit var fromValue: android.widget.TextView
     /** The user's Send delay in seconds, read as this screen opens; 0 when unknown or Off. */
@@ -469,6 +473,9 @@ class ComposeActivity : LockedActivity() {
         val handedOff = ReplyThreadHandoff.take(intent.getStringExtra(EXTRA_REPLY_TOKEN))
         replyTo = if (restored != null) restored.replyTo else handedOff.takeUnless { intent.isExternalComposeIntent() }
         sourceDraft = restored?.sourceDraft
+        if (intent.component?.className == INTERNAL_COMPOSE && intent.getBooleanExtra(EXTRA_FROM_MASKED, false)) {
+            openedMaskedFrom = intent.getStringExtra(EXTRA_FROM)
+        }
         restoredDraftForTest = restored
         restored?.let {
             composeFrom = it.from
@@ -501,11 +508,13 @@ class ComposeActivity : LockedActivity() {
             fromRequired = prefill.fromRequired
             composeFrom = if (prefill.fromRequired) "" else prefill.from
             // Not above text another app asked to send, nor again on a draft that already has one.
-            // A restored draft (the branch above) never gets one either.
+            // A restored draft (the branch above) never gets one either. A signature usually names
+            // its author: none for a masked address, or while the From is still to be chosen.
+            val signature = if (prefill.fromMasked || prefill.fromRequired) "" else MailSignature.read(this).textFor(prefill.kind)
             val bodyHtml = if ((intent.isExternalComposeIntent() && prefilledHtml.isNotBlank()) || sourceDraft != null) {
                 prefilledHtml
             } else {
-                withSignature(prefilledHtml, MailSignature.read(this).textFor(prefill.kind))
+                withSignature(prefilledHtml, signature)
             }
             subjectField.setText(prefill.subject)
             toInput.setInitialRecipients(prefill.to)
@@ -513,7 +522,7 @@ class ComposeActivity : LockedActivity() {
             bccInput.setInitialRecipients(prefill.bcc)
             mirroredBodyHtml = bodyHtml
             bodyEditor.setHtml(bodyHtml)
-            if (prefilledHtml.isBlank() && sourceDraft == null) openedSignature = MailSignature.read(this).textFor(prefill.kind)
+            if (prefilledHtml.isBlank() && sourceDraft == null) openedSignature = signature
 
             // A forward's attachments, handed over out-of-band because they are far too large for
             // an Intent extra — see [ForwardAttachmentHandoff].
@@ -628,10 +637,33 @@ class ComposeActivity : LockedActivity() {
         fromRow.isVisible = shown
         findViewById<View>(R.id.composeFromDivider).isVisible = shown
         fromValue.text = composeFrom.ifBlank { getString(R.string.compose_from_choose) }
+        renderSign()
+    }
+
+    private fun fromIsMasked(): Boolean = composeFrom.isNotBlank() &&
+        (ownAddresses?.isMasked(composeFrom) ?: composeFrom.equals(openedMaskedFrom, ignoreCase = true))
+
+    /** Hidden, Sign counts as off; the choice comes back with an ordinary From. */
+    private fun renderSign() {
+        val hides = canSign && fromIsMasked()
+        if (hides && signChip.isVisible && signChip.isChecked) {
+            Toast.makeText(this, R.string.compose_from_masked_unsigned, Toast.LENGTH_LONG).show()
+        }
+        signChip.isVisible = canSign && !hides
+        saveDraftMenuItem?.isVisible = draftSaveAllowed()
+    }
+
+    /** A From this account can't send from (an address since paused or deleted) must be chosen
+     *  again. An account without native mailboxes keeps its own. */
+    private fun keepOrAskFrom(own: org.kysecurity.mail.mail.OwnAddresses) {
+        // Never under a send: what it reads must not turn into the default. [fromChosen] asks again.
+        if (fromStillOurs(composeFrom, own) || sendUnderWay()) return
+        composeFrom = ""
+        fromRequired = true
     }
 
     /** Null on failure; the picker then says why and asks again on the next tap. */
-    private suspend fun loadOwnAddresses(quiet: Boolean = false): List<String>? {
+    private suspend fun loadOwnAddresses(quiet: Boolean = false): org.kysecurity.mail.mail.OwnAddresses? {
         ownAddresses?.let { return it }
         val app = applicationContext
         val outcome = withContext(Dispatchers.IO) { MailRuntime.graph(app).repository.ownAddresses() }
@@ -641,13 +673,16 @@ class ComposeActivity : LockedActivity() {
             }
             return null
         }
-        return outcome.value.also { ownAddresses = it }
+        ownAddresses = outcome.value
+        keepOrAskFrom(outcome.value)
+        if (!isFinishing && !isDestroyed) renderFrom()
+        return outcome.value
     }
 
     /** The mailbox's addresses, plus the reply's tagged one (`you+tag@`) when it is one of them. */
     private fun pickFrom() {
         lifecycleScope.launch {
-            val own = loadOwnAddresses() ?: return@launch
+            val own = loadOwnAddresses()?.addresses ?: return@launch
             if (isFinishing || isDestroyed) return@launch
             val lowered = own.map { it.lowercase() }
             val tagged = composeFrom.takeIf {
@@ -663,10 +698,8 @@ class ComposeActivity : LockedActivity() {
             activeDialog = AlertDialog.Builder(this@ComposeActivity)
                 .setTitle(R.string.compose_from_title)
                 .setSingleChoiceItems(choices.toTypedArray(), choices.indexOfFirst { it.equals(composeFrom, ignoreCase = true) }) { dialog, which ->
-                    composeFrom = choices[which]
-                    fromRequired = false
-                    renderFrom()
                     dialog.dismiss()
+                    useFrom(choices[which])
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .create()
@@ -674,9 +707,35 @@ class ComposeActivity : LockedActivity() {
         }
     }
 
+    private fun useFrom(address: String) {
+        val was = composeFrom
+        composeFrom = address
+        fromRequired = false
+        renderFrom()
+        if (fromIsMasked() && !address.equals(was, ignoreCase = true)) dropSignature()
+    }
+
+    /** Takes out the signature this app put in, unless it was edited. Send waits for it. */
+    private fun dropSignature() {
+        val text = MailSignature.read(this).text
+        if (text.isBlank() || sendUnderWay()) return
+        startSend()
+        bodyEditor.exportHtml { html ->
+            val without = withoutSignature(html, text)
+            if (without != html && !isFinishing && !isDestroyed) {
+                mirroredBodyHtml = without
+                bodyEmpty.value = without.isEmpty()
+                bodyEditor.setHtml(without)
+            }
+            stopSend()
+        }
+    }
+
     /** False, with the picker open, while this composition still has to choose its From. */
     private fun fromChosen(): Boolean {
-        if (!fromPickPending(fromRequired, composeFrom, ownAddresses)) return true
+        ownAddresses?.let(::keepOrAskFrom)
+        renderFrom()
+        if (!fromPickPending(fromRequired, composeFrom, ownAddresses?.addresses)) return true
         Toast.makeText(this, R.string.compose_from_required, Toast.LENGTH_LONG).show()
         pickFrom()
         return false
@@ -901,13 +960,14 @@ class ComposeActivity : LockedActivity() {
     /** Views only — the rule itself is [org.kysecurity.mail.pgp.pgpComposeStateOf], unit-tested. */
     private fun applyPgpComposeState(state: PgpComposeState) {
         encryptChip.visibility = if (state.canEncrypt) View.VISIBLE else View.GONE
-        signChip.visibility = if (state.canSign) View.VISIBLE else View.GONE
+        canSign = state.canSign
         webmailChip.visibility = if (state.handoffToWebmail) View.VISIBLE else View.GONE
         // Unenrolled client-custody: hidden chips send both flags false, a silent cleartext downgrade.
         handoffOnlyAccount = state.handoffToWebmail
         clientSideAccount = state.clientSide
         readableDrafts = state.readableDrafts
         custodyKnown = true
+        renderSign()
         applySendAvailability()
         pgpChips.visibility =
             if (state.canEncrypt || state.canSign || state.handoffToWebmail) View.VISIBLE else View.GONE
@@ -1714,7 +1774,7 @@ class ComposeActivity : LockedActivity() {
             lifecycleScope.launch { if (loadOwnAddresses() != null && !isFinishing && !isDestroyed) saveDraft() }
             return
         }
-        if (!clientSideAccount && !plainDraftKeepsFrom(composeFrom, ownAddresses)) {
+        if (!clientSideAccount && !plainDraftKeepsFrom(composeFrom, ownAddresses?.addresses)) {
             Toast.makeText(this, R.string.compose_from_not_kept_in_draft, Toast.LENGTH_LONG).show()
             return
         }
@@ -2273,6 +2333,7 @@ class ComposeActivity : LockedActivity() {
         /** In-app only, like the source draft: see [ComposePrefill.from]. */
         const val EXTRA_FROM = "compose_from"
         const val EXTRA_FROM_REQUIRED = "compose_from_required"
+        const val EXTRA_FROM_MASKED = "compose_from_masked"
         const val EXTRA_CC = "compose_cc"
         const val EXTRA_BCC = "compose_bcc"
         const val EXTRA_SOURCE_DRAFT_ID = "compose_source_draft_id"
@@ -2332,6 +2393,11 @@ internal enum class SendReadiness { READY, INCOMPLETE, CONFIRM_EMPTY_SUBJECT }
  *  the default as the only From; unknown refuses. */
 internal fun plainDraftKeepsFrom(from: String, own: List<String>?): Boolean =
     from.isBlank() || own?.let { it.isEmpty() || it.first().equals(from, ignoreCase = true) } == true
+
+/** Whether [from] may stay the From now that the mailbox's [own] addresses are known: blank is the
+ *  default, and none at all (no native mailboxes) leaves nothing to compare with. */
+internal fun fromStillOurs(from: String, own: org.kysecurity.mail.mail.OwnAddresses): Boolean =
+    from.isBlank() || own.addresses.isEmpty() || own.has(from)
 
 /** Whether Send, Save draft and the handoff still wait for the user's From pick. */
 internal fun fromPickPending(required: Boolean, from: String, own: List<String>?): Boolean =

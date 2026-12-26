@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A forward now goes out from the address the message came to, as a reply does. If the app can't tell which
+  of your addresses that is, or a draft's From address is no longer yours, it asks before anything is sent.
+- If your mailbox has masked addresses, a forward no longer quotes one of your own addresses as the sender.
+  It never quotes one that you have since paused or deleted.
+- Mail from a masked address is never signed and gets no signature text. If you switch to a masked address
+  while writing, an unedited signature is taken out.
+- Reply all leaves out every address of your mailbox, masked addresses included.
+- A calendar answer by mail comes from the address that was invited, masked and tagged addresses included.
 - HTML mail that brings its own colours is shown in them, on a white page or the page colour it asks for,
   in light and dark. The dark theme no longer repaints it. Mail without colours follows the theme as
   before. HTML mail uses the system font; plain text and code stay in IBM Plex Mono.

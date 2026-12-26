@@ -292,22 +292,30 @@ Owns production Android app code and resources.
   `sendOutcome` reads 200 as sent and 202 as held, each only where it was asked for, so a hold is
   never shown as sent. `ScheduledActivity` (folder picker, "Scheduled") lists `GET /api/scheduled`
   and cancels only a waiting row, after a confirm; the id is one escaped path segment.
-- Reply identity (KyPost-Server #665): Reply and Reply all ask `MailRepository.replyFrom`, which
+- Reply identity (KyPost-Server #665): Reply, Reply all and Forward ask `MailRepository.replyFrom`, which
   fetches the body fresh (`deliveredTo`, the receipt's addresses, Bcc included; a cached body has
   none) and the primary mailbox's addresses (`GET /api/mailboxes`, masked included), then applies
   `replyFromAddress`, the web client's rule: the To/Cc address naming a delivered one keeps its plus
-  tag, else the delivered own address, else null. Without a receipt (external IMAP) the user's own
-  To/Cc address or "" (account default). Null (including any failed fetch) opens Compose with
+  tag, else the delivered own address, else null. Without a receipt (external IMAP, Sent) the user's own
+  address among sender, To and Cc; with none, "" (account default), or null when the mailbox has a masked
+  address. An answer to mail in Sent from an address listed no more is null too (`unlistedSender`).
+  Null (including any failed fetch, of the addresses too) opens Compose with
   `EXTRA_FROM_REQUIRED`: From reads "Choose an address", and Send and Save draft refuse until the
   user picks one of the mailbox's addresses (`fromPickPending`). An empty list (no native mailboxes)
-  has nothing to pick, so the account default stands. Nothing ever substitutes the primary. The From and the
+  has nothing to pick, so the account default stands. Nothing ever substitutes the primary: a From the
+  mailbox no longer has (`fromStillOurs`: paused, deleted, an old draft's) is asked for again. The From and the
   requirement ride `CachedDraft` through a lock or rotation; a server draft is saved only once From
   is chosen, and Edit draft reopens with the draft's own From. A plaintext draft (`/api/mail/draft`,
   server-held key) stores no From, so `plainDraftKeepsFrom` refuses Save draft unless From is blank,
   the primary address (`ownAddresses` lists it first), or the list is empty; an unloaded list is
   loaded first. The chosen From goes as `from` on
   `/api/mail/send` and as the From of client-encrypted deliveries and drafts. `EXTRA_FROM*` are read
-  from in-app launches only. Masked-address management is not in this app.
+  from in-app launches only. A masked From (`EXTRA_FROM_MASKED` until the addresses are loaded, then
+  `OwnAddresses.isMasked`) hides Sign, which then counts as off, and gets no signature text; a From still
+  to be chosen gets none either, and switching to a masked one takes out an unedited one
+  (`withoutSignature`). `/api/mail/send-pgp` carries `signed`, which must be what the deliveries,
+  `sentCopy` and `draftCopy` are: the server refuses a signed message from a masked address.
+  Masked-address management is not in this app.
 - Send delay (KyPost-Server #668): Compose reads `GET /api/mail/send-delay` as it opens (404 or a
   failure reads as 0, Off). Above 0, a send without a chosen time carries `sendDelay: true`; on a
   client-custody account a plain one goes through `dispatchScheduledPlainSend` for its `pgpDraft`,
@@ -770,7 +778,8 @@ Owns production Android app code and resources.
   - `accountAddress` is bootstrap's `suggestedUserIDs[0]` and nothing else — the server derives it
     from the same expression `handleMailSendPGP` feeds to `resolveMailFrom`. Do not derive it from
     the public key's User ID or the self-contact. The account's own addresses are `addresses`
-    (`accountAddresses()`), which Reply All (`replyAllRecipients`) leaves out: bootstrap's
+    (`accountAddresses()`), which Reply All (`replyAllRecipients`) leaves out together with the
+    mailbox's addresses from `ReplyFrom.own`: bootstrap's
     `accountAddresses` (KyPost-Server #453, real sending address first, then verified aliases) when
     the key is present, even as an empty array, else `suggestedUserIDs` for older relays. Never
     repurpose `suggestedUserIDs`: it drives key User IDs and puts a non-address login first.
@@ -907,8 +916,10 @@ Owns production Android app code and resources.
   - `rsvpDraft` copies UID and SEQUENCE, restates RECURRENCE-ID without TZID (the REPLY has no
     VTIMEZONE), adds DTSTAMP, folds at 75 octets. An unreadable SEQUENCE or RECURRENCE-ID means
     no RSVP.
-  - ATTENDEE is the `addresses` entry the invite lists, else the first; one that is not
-    `accountAddress` (an alias) is also sent as `from`. No usable address means no RSVP.
+  - ATTENDEE (`rsvpAttendee`) is the user's own address the invite lists, its plus tag kept. With a
+    receipt only addresses the message was delivered to count, masked ones first; without one and with
+    none listed, the first address, or nobody when the mailbox has a masked address. One that is not
+    `accountAddress` is also sent as `from`. No attendee, or a failed lookup, means no RSVP.
   - **Always** unencrypted and unsigned (the relay 400s `calendarReply` beside either flag), so
     each mailed RSVP is confirmed in a dialog that says so. The draft never sets `sign`/`encrypt`.
   - Buttons need the part listed as `text/calendar` with `calendarMethod` REQUEST (#353): an older

@@ -268,6 +268,8 @@ data class ClientEncryptedMessage(
      *  refuses an unencrypted copy, and storing one would hand back in the clear exactly what the
      *  deliveries were protecting. */
     val sentCopy: String,
+    /** Whether [deliveries], [sentCopy] and [draftCopy] are signed. No default: every sender says it. */
+    val signed: Boolean,
     val mode: String = "html",
     /** The held keyring's generation; null for legacy armor. A converted account refuses a send
      *  that does not name its current generation (KyPost-Server #210). */
@@ -374,7 +376,7 @@ interface MailSource {
 
     /** The primary mailbox's active addresses (`GET /api/mailboxes`), masked and aliases included,
      *  its primary address first; empty for an account without a native mailbox. */
-    fun ownAddresses(): MailOutcome<List<String>> = MailOutcome.Success(emptyList())
+    fun ownAddresses(): MailOutcome<OwnAddresses> = MailOutcome.Success(OwnAddresses())
 
     /** The active addresses of every mailbox [account] has. Fails for another account than the
      *  paired one, and on a server without native mailboxes. */
