@@ -203,5 +203,12 @@ class MailPaperTest {
         val refused = html.replace("https://t.example/a.png", "cid:missing")
         assertTrue(blockExternalResources(refused, keepImages = true).contains("\u26A0 two.example"))
         assertTrue(blockExternalResources(refused, keepImages = true, keepInlineDataImages = true).contains("\u26A0 two.example"))
+        // An inline picture is on screen before "Show images" too, so its description is not.
+        val inline = html.replace(Regex("src=\"[^\"]*\""), "src=\"data:image/png;base64,iVBORw==\"")
+        assertTrue(inline, inline.contains("data:image/png"))
+        for (keepImages in listOf(false, true)) {
+            assertFalse(blockExternalResources(inline, keepImages, keepInlineDataImages = true).contains("\u26A0"))
+        }
+        assertTrue(blockExternalResources(inline).contains("\u26A0 two.example"))
     }
 }

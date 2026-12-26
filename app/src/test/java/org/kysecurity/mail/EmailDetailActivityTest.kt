@@ -917,6 +917,36 @@ class EmailDetailActivityTest {
     }
 
     @Test
+    fun renderableBody_backgroundPictureWaitsForShowImages() {
+        val palette = DEFAULT_THEME_CHOICE.pair.light
+        for (url in listOf("https://example.test/a.png", "http://example.test/a.png", "//example.test/a.png")) {
+            for (tag in listOf("table", "tr", "td", "th")) for (decrypted in listOf(false, true)) {
+                val cell = if (tag == "table") "<table background=\"$url\"><tr><td>Hi</td></tr></table>"
+                else if (tag == "tr") "<table><tr background=\"$url\"><td>Hi</td></tr></table>"
+                else "<table><tr><$tag background=\"$url\">Hi</$tag></tr></table>"
+                val body = renderableBody(cell, palette, "", isDark = false, keepInlineDataImages = decrypted)
+                assertFalse(body.stripped, body.stripped.contains("example.test"))
+                assertTrue(body.withImages, body.withImages.contains("background=\"$url\""))
+                assertTrue("the only picture must still offer Show images", body.hasRemoteImages)
+            }
+        }
+    }
+
+    @Test
+    fun renderableBody_backgroundThatShowsNoRemotePictureOffersNothing() {
+        val palette = DEFAULT_THEME_CHOICE.pair.light
+        val cells = listOf("data:image/png;base64,AAAA", "cid:a", "a.png", "file:///a.png", "content://a/b", "", " https://example.test/a")
+            .map { "<table><tr><td background=\"$it\">Hi</td></tr></table>" } +
+            """<div background="https://example.test/a">Hi</div>"""
+        for (html in cells) for (decrypted in listOf(false, true)) {
+            val body = renderableBody(html, palette, "", isDark = false, keepInlineDataImages = decrypted)
+            assertFalse(html, body.hasRemoteImages)
+            assertFalse(html, body.withImages.contains("background=\""))
+            assertTrue(html, body.withImages.contains("Hi"))
+        }
+    }
+
+    @Test
     fun blockExternalResources_dataPayloadCannotExpandThroughHtmlEscaping() {
         for (keepImages in listOf(false, true)) {
             val blocked = blockExternalResources(
