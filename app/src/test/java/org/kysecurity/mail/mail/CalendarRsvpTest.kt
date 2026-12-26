@@ -278,15 +278,19 @@ class CalendarRsvpTest {
     private val masked = "x7k2@mask.example.com"
     private val withMasked = OwnAddresses(listOf("primary@example.com", "alias@example.com", masked), listOf(masked))
 
-    /** What the invitation came to answers it, whoever else of the user's the list names. */
+    /** What the invitation came to answers it, whoever else of the user's the list names. Of several, the
+     *  one it names, a masked one first: its sender knows the named one already, maybe not the other. */
     @Test
     fun anInvitationToAMaskedAddressIsAnsweredAsThatAddress() {
         val event = invite(*request).primary
         assertEquals(masked, rsvpAttendee(event, withMasked, listOf(masked)))
-        assertEquals(masked, rsvpAttendee(event, withMasked, listOf("alias@example.com", masked.uppercase())))
+        assertEquals("alias@example.com", rsvpAttendee(event, withMasked, listOf("alias@example.com", masked.uppercase())))
+        val both = invite(*request, "ATTENDEE:mailto:$masked").primary
+        assertEquals(masked, rsvpAttendee(both, withMasked, listOf("alias@example.com", masked)))
+        assertEquals(masked, rsvpAttendee(event, withMasked, listOf("primary@example.com", masked.uppercase())))
         assertEquals("alias@example.com", rsvpAttendee(event, withMasked, listOf("primary@example.com", "alias@example.com")))
         val tagged = masked.replace("@", "+shop@")
-        assertEquals(masked, rsvpAttendee(event, withMasked, listOf("alias@example.com", tagged)))
+        assertEquals(masked, rsvpAttendee(event, withMasked, listOf("primary@example.com", tagged)))
         assertNull(rsvpAttendee(event, withMasked, listOf("someone@else.example.com")))
         assertNull(rsvpAttendee(event, withMasked, emptyList()))
     }

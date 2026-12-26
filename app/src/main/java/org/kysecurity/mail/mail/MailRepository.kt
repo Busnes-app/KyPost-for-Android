@@ -403,7 +403,7 @@ class MailRepository(
         if (inSent && delivery.delivered == null && sentFromUnlisted(sender, own, account)) {
             return ReplyFrom(null, own = own, unlistedSender = true)
         }
-        val from = replyFromAddress(sender, sentTo, cc, own, delivery.delivered)
+        val from = replyFromAddress(sender, sentTo, cc, own, delivery.delivered, inSent)
         return ReplyFrom(from, masked = from != null && own.isMasked(from), own = own)
     }
     fun sendDelaySeconds(): MailOutcome<Int> = relaySource.sendDelaySeconds()

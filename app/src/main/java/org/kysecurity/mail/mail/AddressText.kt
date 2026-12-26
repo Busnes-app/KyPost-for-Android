@@ -122,14 +122,20 @@ fun forwardedSender(sender: String, from: ReplyFrom, account: List<String>): Str
 /** The From a reply or forward sends from, so an answer to a masked or plus address never shows the
  *  primary. With the receipt's [delivered] addresses (native mail, Bcc included): the To/Cc address
  *  that names one keeps its tag, else the delivered own address; null when none is the user's, so
- *  they must choose. Without a receipt (external IMAP, Sent) the user's own address among [sender],
- *  To and Cc; with none, "" keeps the account default, but whoever has masked addresses must choose.
+ *  they must choose. Without a receipt (external IMAP, Sent) the user's own address in To and Cc;
+ *  with none, "" keeps the account default, but whoever has masked addresses must choose. [inSent] the
+ *  own [sender] comes first. Anywhere else a sender can be forged, so an own one that To and Cc don't
+ *  confirm leaves the choice to the user.
  *  The web client's rule (frontend/src/pages/read/compose.ts). */
-fun replyFromAddress(sender: String, sentTo: String, cc: String, own: OwnAddresses, delivered: List<String>?): String? {
+fun replyFromAddress(
+    sender: String, sentTo: String, cc: String, own: OwnAddresses, delivered: List<String>?, inSent: Boolean,
+): String? {
     val headers = splitHeaderList(sentTo, cc).map { addressFromHeader(it).lowercase() }.filter { it.isNotBlank() }
     if (delivered == null) {
-        return (listOf(addressFromHeader(sender).lowercase()) + headers).firstOrNull(own::has)
-            ?: if (own.hasMasked) null else ""
+        val wrote = addressFromHeader(sender).lowercase()
+        val to = headers.firstOrNull(own::has)
+        if (own.has(wrote)) return wrote.takeIf { inSent || it == to }
+        return to ?: if (own.hasMasked) null else ""
     }
     val got = delivered.mapTo(LinkedHashSet()) { it.lowercase() }
     val mine = own.addresses.mapTo(HashSet()) { it.lowercase() }

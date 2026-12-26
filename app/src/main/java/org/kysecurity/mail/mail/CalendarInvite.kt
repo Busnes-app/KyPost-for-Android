@@ -295,7 +295,7 @@ enum class Rsvp(val subjectPrefix: String, val verb: String) {
 
 /** The address an answer to [event] goes out as: the user's own one it lists (a listed plus address
  *  counts, and keeps its tag), else the first of [own]. With the receipt's [delivered] addresses
- *  only those count, the masked ones first. Null when none is usable, or when there is no receipt,
+ *  only those count: the one it lists, a masked one first. Null when none is usable, or when there is no receipt,
  *  nothing listed and a masked address that may be meant. The web client's rule. */
 fun rsvpAttendee(event: CalendarEvent, own: OwnAddresses, delivered: List<String>? = null): String? {
     val usable = own.addresses.map { it.trim() }.filter { ADDRESS.matches(it) }
@@ -306,8 +306,8 @@ fun rsvpAttendee(event: CalendarEvent, own: OwnAddresses, delivered: List<String
             }
     if (delivered == null) return named(usable) ?: usable.firstOrNull().takeUnless { own.hasMasked }
     val got = usable.filter { mine -> delivered.any { it.equals(mine, ignoreCase = true) || plusBase(it).equals(mine, ignoreCase = true) } }
-    val from = got.filter(own::isMasked).ifEmpty { got }
-    return named(from) ?: from.firstOrNull()
+    val masked = got.filter(own::isMasked)
+    return named(masked) ?: named(got) ?: masked.firstOrNull() ?: got.firstOrNull()
 }
 
 /** RFC 5546 §3.2.3 REPLY: same UID, SEQUENCE and RECURRENCE-ID, this attendee's PARTSTAT, a fresh

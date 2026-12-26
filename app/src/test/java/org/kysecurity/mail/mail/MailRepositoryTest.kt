@@ -304,6 +304,8 @@ class MailRepositoryTest {
         assertTrue(replyFrom("Me <$gone>").unlistedSender)
         assertEquals("me@example.invalid", replyFrom(gone, inSent = false).address)
         assertFalse(replyFrom("me+a@example.invalid").unlistedSender)
+        assertEquals("me+a@example.invalid", replyFrom("me+a@example.invalid").address)
+        assertNull("not in Sent anybody can write it", replyFrom("me+a@example.invalid", inSent = false).address)
         assertFalse("the account's own", replyFrom("Login@example.invalid").unlistedSender)
         assertFalse("no list to compare with", replyFrom(gone, own = emptyList()).unlistedSender)
         assertFalse("the receipt says it", replyFrom(gone, delivered = listOf("me@example.invalid")).unlistedSender)
