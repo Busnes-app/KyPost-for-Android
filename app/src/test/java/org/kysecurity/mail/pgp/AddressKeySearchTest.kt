@@ -171,6 +171,18 @@ class AddressKeySearchTest {
         assertOpened(read(messageTo(address(1)), list))
     }
 
+    /** What is known about the message stays, whether or not the list could be loaded. */
+    @Test fun withoutAListAnOwnReasonStays() = runBlocking<Unit> {
+        val refused = DecryptResult.Failed(PgpDecryptor.REFUSED_KEY)
+        val search = AddressKeySearch(FakeList(answer = null)) { clock }
+        assertEquals(AddressSearch.NoKey, search.open(messageTo(address(1)), emptyList(), 0, refusedKey = true) { refused })
+        // With a hidden recipient the refused key was only a candidate.
+        val hidden = search.open(messageTo(address(1), hidden = true), emptyList(), 0, refusedKey = true) { refused }
+        assertTrue(failure((hidden as AddressSearch.Ended).outcome).tryAgain)
+        // Newer keys of the account may be the reason too, so the app still asks about them.
+        assertEquals(ReadOutcome.KeysChanged, read(messageTo(address(1)), FakeList(answer = null)).orKeysChanged { true })
+    }
+
     @Test fun anEmptyOrShorterAnswerTakesNothingAway() {
         val list = FakeList(listOf(record(address(1)), record(address(2))))
         assertOpened(read(messageTo(address(1), hidden = true), list))

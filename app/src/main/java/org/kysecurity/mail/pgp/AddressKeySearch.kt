@@ -126,18 +126,20 @@ internal class AddressKeySearch(
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     /** [writtenTo]: the message's To and Cc. [from]: where an earlier try stopped, see
-     *  [ReadOutcome.MoreAddresses]. [decrypt] tries the keys it is given. */
+     *  [ReadOutcome.MoreAddresses]. [refusedKey]: a key of the ring fits, but is too weak to use.
+     *  [decrypt] tries the keys it is given. */
     suspend fun open(
         armoredMessage: String,
         writtenTo: List<String>,
         from: Int,
+        refusedKey: Boolean,
         decrypt: (PGPSecretKeyRingCollection) -> DecryptResult,
     ): AddressSearch {
         val epoch = EnrollmentSession.epoch
         val keys = EnrollmentSession.withKeyring { it.addressKeys } ?: return AddressSearch.NoKey
         if (keys.secrets.isEmpty()) return AddressSearch.NoKey
         val wanted = PgpDecryptor.messageKeys(armoredMessage)
-        return keys.turn.withLock { Attempt(keys, epoch, wanted, decrypt).run(writtenTo, from) }
+        return keys.turn.withLock { Attempt(keys, epoch, wanted, decrypt).run(writtenTo, from, refusedKey) }
     }
 
     private inner class Attempt(
@@ -153,7 +155,7 @@ internal class AddressKeySearch(
         private var more = false
         private val tried = mutableSetOf<Pair<Calculation, String>>()
 
-        suspend fun run(writtenTo: List<String>, from: Int): AddressSearch {
+        suspend fun run(writtenTo: List<String>, from: Int, refusedKey: Boolean): AddressSearch {
             openKept()
 
             // Named: a kept record is enough, so old mail opens without the server. When none is
@@ -177,7 +179,11 @@ internal class AddressKeySearch(
                 if (order.size > from + ADDRESS_KEY_LIMIT) return AddressSearch.Ended(ReadOutcome.MoreAddresses(from + ADDRESS_KEY_LIMIT))
             }
 
-            if (!answered) return AddressSearch.Ended(ReadOutcome.DecryptFailed(NOT_ANSWERED, tryAgain = true))
+            if (!answered) {
+                // The message names the refused key, so the list would not help.
+                if (refusedKey && versions.isEmpty()) return AddressSearch.NoKey
+                return AddressSearch.Ended(ReadOutcome.DecryptFailed(NOT_ANSWERED, noKey = true, tryAgain = true))
+            }
             problem?.let { return AddressSearch.Ended(it) }
             val newer = keys.records.filterNot { it.isOurs }
             if (newer.any { it.address in written || versions.isNotEmpty() || names(4, it.v4?.subkey) || names(6, it.v6?.subkey) }) {

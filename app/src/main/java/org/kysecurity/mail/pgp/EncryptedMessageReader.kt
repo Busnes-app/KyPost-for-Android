@@ -202,7 +202,7 @@ internal class EncryptedMessageReader(
 
         // A refused key is not the end either: with a hidden recipient it was only a candidate.
         val result = if (own is DecryptResult.Failed && (own.noKey || own.message == PgpDecryptor.REFUSED_KEY)) {
-            val search = addressKeys?.open(payload.encryptedPayload, writtenTo, addressesFrom) { keys ->
+            val search = addressKeys?.open(payload.encryptedPayload, writtenTo, addressesFrom, refusedKey = !own.noKey) { keys ->
                 PgpDecryptor.decrypt({ keys }, payload.encryptedPayload, offeredKeys, refuseLegacy())
             }
             when (search) {
