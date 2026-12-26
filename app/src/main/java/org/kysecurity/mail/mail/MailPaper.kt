@@ -27,9 +27,13 @@ internal fun mailPaperOf(html: String): MailPaper? {
     if (!own) return null
     val body = document.body()
     val css = declarations(body.attr("style")).toMap()
-    val ground = colourIn(css["background-color"] ?: css["background"]) ?: attributeColour(body.attr("bgcolor"))
+    val ground = (colourIn(css["background-color"] ?: css["background"]) ?: attributeColour(body.attr("bgcolor")))
+        ?.takeIf(::isSolid)
     val ink = colourIn(css["color"]) ?: attributeColour(body.attr("text"))
-    return MailPaper(ground?.takeIf(::isSolid) ?: PAPER, ink ?: INK)
+    // Without a page of its own its ink may be meant for a dark one, and would be lost on ours. A
+    // page set in `<style>` is one too: that rule comes after the reader's and takes over.
+    val keepsInk = ground != null || document.select("style").any { setsPage(it.data()) }
+    return MailPaper(ground ?: PAPER, ink.takeIf { keepsInk } ?: INK)
 }
 
 private val IMPORTANT = Regex("""!\s*important""", RegexOption.IGNORE_CASE)
@@ -61,6 +65,12 @@ private fun withoutComments(css: String): String {
 
 private fun setsColour(css: String): Boolean =
     declarations(css).any { (name, value) -> name in COLOUR_PROPERTIES && colourIn(value) != null }
+
+private val PAGE_RULE = Regex("""(?:^|[\s,}])(?:html|body)\s*(?:,[^{}]{0,200})?\{([^{}]*)""", RegexOption.IGNORE_CASE)
+
+private fun setsPage(css: String): Boolean = PAGE_RULE.findAll(withoutComments(css)).any { rule ->
+    declarations(rule.groupValues[1]).any { (name, value) -> name.startsWith("background") && colourIn(value)?.let(::isSolid) == true }
+}
 
 private val COLOUR_PROPERTIES = setOf("color", "background-color", "background")
 

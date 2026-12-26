@@ -80,6 +80,22 @@ class MailPaperTest {
         assertPaper("#ffffff", "#111111", """<body style="background-color:#10101880">x</body>""")
     }
 
+    /** Light ink is meant for the dark page it names; without that page it would be white on white. */
+    @Test
+    fun theBodysInk_fallsBackTogetherWithItsPage() {
+        for (attributes in listOf(
+            """text="#ffffff"""", """style="color:#ffffff"""", """style="background-color:rgba(1, 2, 3, .9);color:#ffffff"""",
+            """style="background-color:#101018e0;color:white"""", """style="background:url(x);color:#ffffff"""",
+        )) {
+            assertPaper("#ffffff", "#111111", "<body $attributes>x</body>")
+        }
+        assertPaper("#ffffff", "#111111", """<style>.body{background:#101018}</style><body text="#ffffff">x</body>""")
+        // The sender's rule paints the page here, so the ink still has it.
+        for (rule in listOf("body{background:#101018}", "p{margin:0}\nhtml, body { margin:0; background-color: #101018 !important }", "/**/BODY{background:#101018}")) {
+            assertPaper("#ffffff", "#eeeeee", """<style>$rule</style><body text="#eeeeee">x</body>""")
+        }
+    }
+
     /** Both values are written into the reader's own style sheet. */
     @Test
     fun aPageColour_cannotCarryAnythingElse() {
@@ -96,7 +112,7 @@ class MailPaperTest {
 
     @Test
     fun hostileStyles_areReadQuickly() {
-        for (css in listOf("/*".repeat(300_000), "a(".repeat(300_000), "rgb(".repeat(200_000), "color:" + "a-".repeat(300_000), " !".repeat(300_000), "rgb(" + "1".repeat(300_000) + ")", "hsl(" + "deg".repeat(200_000) + ")")) {
+        for (css in listOf("/*".repeat(300_000), "}body{".repeat(100_000), " body,".repeat(100_000), " body{" + "a".repeat(600_000), " body" + " ".repeat(600_000), "a(".repeat(300_000), "rgb(".repeat(200_000), "color:" + "a-".repeat(300_000), " !".repeat(300_000), "rgb(" + "1".repeat(300_000) + ")", "hsl(" + "deg".repeat(200_000) + ")")) {
             val elapsed = kotlin.system.measureTimeMillis { mailPaperOf("<style>color:$css</style>") }
             assertTrue("took ${elapsed}ms on ${css.take(6)}", elapsed < 2_000)
         }
@@ -183,5 +199,9 @@ class MailPaperTest {
         val html = """<a href="https://two.example/"><img src="https://t.example/a.png" alt="https://one.example/"></a>"""
         assertTrue(blockExternalResources(html).contains("\u26A0 two.example"))
         assertFalse(blockExternalResources(html, keepImages = true).contains("\u26A0"))
+        // Still a box after "Show images", so still checked.
+        val refused = html.replace("https://t.example/a.png", "cid:missing")
+        assertTrue(blockExternalResources(refused, keepImages = true).contains("\u26A0 two.example"))
+        assertTrue(blockExternalResources(refused, keepImages = true, keepInlineDataImages = true).contains("\u26A0 two.example"))
     }
 }

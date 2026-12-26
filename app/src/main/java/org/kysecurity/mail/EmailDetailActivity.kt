@@ -2065,16 +2065,6 @@ internal fun blockExternalResources(
     // reads; inputs and selects carry no reading text and go whole.
     document.select("input, select").remove()
     document.select("form, button, textarea").unwrap()
-    // Text naming one address over an href to another is the oldest phish in mail. Advisory: the
-    // tap still goes through the confirm dialog, which shows the real host either way.
-    document.select("a[href]").forEach { anchor ->
-        // While images are blocked the reader also sees their alt text, so it is held to the same.
-        val shown = listOf(anchor.text()) + if (keepImages) emptyList() else anchor.select("img[alt]").map { it.attr("alt") }
-        val real = shown.firstNotNullOfOrNull { org.kysecurity.mail.mail.linkTextMismatch(it, anchor.attr("href")) }
-            ?: return@forEach
-        anchor.attr("style", anchor.attr("style") + ";outline:2px solid $dangerColor")
-        anchor.after(org.jsoup.nodes.Element("span").attr("style", "color:$dangerColor;background-color:$dangerGround").text(" \u26A0 $real"))
-    }
     // `track` fetches over the network exactly like its sibling `source`, and never as an image.
     val resourceTags = if (keepImages && !keepInlineDataImages) "video, audio, source, track, embed, object" else "img, video, audio, source, track, embed, object"
     // Charge the entire URL, including prefix/padding, without decoding or copying its payload.
@@ -2103,6 +2093,19 @@ internal fun blockExternalResources(
         element.removeAttr("poster")
         element.removeAttr("data")
     }
+    // Text naming one address over an href to another is the oldest phish in mail. Advisory: the
+    // tap still goes through the confirm dialog, which shows the real host either way.
+    document.select("a[href]").forEach { anchor ->
+        // An image that cannot load shows its alt text, so that is held to the same. After "Show
+        // images" that is every one without a remote or an inline picture; a box of ours is SVG.
+        val shown = listOf(anchor.text()) + anchor.select("img[alt]")
+            .filter { !keepImages || !LOADABLE_IMAGE.containsMatchIn(it.attr("src")) }
+            .map { it.attr("alt") }
+        val real = shown.firstNotNullOfOrNull { org.kysecurity.mail.mail.linkTextMismatch(it, anchor.attr("href")) }
+            ?: return@forEach
+        anchor.attr("style", anchor.attr("style") + ";outline:2px solid $dangerColor")
+        anchor.after(org.jsoup.nodes.Element("span").attr("style", "color:$dangerColor;background-color:$dangerGround").text(" \u26A0 $real"))
+    }
     document.select("link").forEach { it.removeAttr("href") }
     // `[style]` is an ATTRIBUTE selector: it matches `<div style=...>` and NOT `<style>`. Both
     // carry `url()`, only the first was ever scrubbed, so a `<style>` block was an unstripped
@@ -2118,6 +2121,8 @@ internal fun blockExternalResources(
     document.outputSettings().prettyPrint(false)
     return document.body().html()
 }
+
+private val LOADABLE_IMAGE = Regex("""^(?:(?:https?:)?//|data:image/(?!svg))""", RegexOption.IGNORE_CASE)
 
 /** Strips every remote-loading CSS construct from one declaration block or `<style>` body.
  *

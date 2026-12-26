@@ -952,13 +952,14 @@ Owns production Android app code and resources.
 - A message with any text or background colour of its own (attribute, inline CSS or `<style>`) gets
   `mail/MailPaper.kt`'s page in every theme: white with `#111111` ink, or the solid colour its
   `<body>` asks for, and none of the dark theme's wildcard rules. Ground and ink always change
-  together. A message without colours keeps the theme's pair and those rules. The rule matches
+  together: a `<body>` text colour counts only with a solid page, on `<body>` or in `<style>`. A message without colours keeps the theme's pair and those rules. The rule matches
   KyPost-Server's `emailCss.ts`; change both. The two values reach the reader's `<style>`, so they
   are only ever `SAFE_COLOUR` matches. `MailPaperTest` is the contract.
 - A blocked `<img>` keeps its layout with a generated SVG box holding its escaped alt text
   (`standInForBlockedImage`); a hidden or tracking-size one is removed. "Show images" restores the
   sender's URL. At most 300 boxes per message, because each is far longer than the tag it fills. The
-  mismatched-link check covers the alt text while the boxes show it.
+  mismatched-link check covers the alt text of every image that cannot load, also after "Show
+  images" (an unresolved `cid:`).
 - A tapped http(s) link in a message never opens directly. `mail/LinkTarget.kt` parses it once with
   OkHttp's `HttpUrl`, which parses like a browser: userinfo is not the host, a backslash ends the
   authority, and IDNs come out as `xn--` punycode. The confirm dialog shows that host, and the
