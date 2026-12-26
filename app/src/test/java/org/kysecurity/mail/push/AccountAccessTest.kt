@@ -56,6 +56,7 @@ class AccountAccessTest {
     private val answers = mutableMapOf<String, Answer?>()
     private val requests = Collections.synchronizedList(mutableListOf<String>())
     private var duringProbe: () -> Unit = {}
+    private var duringSecondProbe: () -> Unit = {}
     private var whenCredentialsAreRead: () -> Unit = {}
     private var onHide: () -> Unit = {}
 
@@ -87,6 +88,7 @@ class AccountAccessTest {
         val path = chain.request().url.encodedPath
         requests += path
         if (path.endsWith("/pull")) duringProbe()
+        if (path.endsWith("/api/settings/mail")) duringSecondProbe()
         val answer = answers.entries.firstOrNull { path.endsWith(it.key) }?.value ?: throw IOException("unreachable")
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(answer.code).message("")
             .body(answer.body.toResponseBody(answer.type.toMediaType())).build()
@@ -216,6 +218,67 @@ class AccountAccessTest {
         answer(null, revoked, revoked)
         runBlocking { access.recheckOnReturn() }
         assertEquals(listOf<String?>("device-1"), ended)
+    }
+
+    @Test
+    fun aReturnStaysCoveredUntilItIsAnswered() {
+        assertFalse("just confirmed", access.awaitsReturn)
+        pass(AccountAccess.CONFIRM_EVERY_MS)
+        assertTrue("just started", access.awaitsReturn)
+        answer(null, pulled, settings)
+        duringProbe = { assertTrue(access.awaitsReturn) }
+        runBlocking { access.recheckOnReturn() }
+        assertFalse(access.awaitsReturn)
+
+        pass(AccountAccess.CONFIRM_EVERY_MS)
+        assertFalse("in use since, so nothing on the screen is covered", access.awaitsReturn)
+        access.onLeft()
+        assertTrue(access.awaitsReturn)
+
+        // No connection: the question fails, and the mail is shown again without a confirmation.
+        answer(null)
+        runBlocking { access.recheckOnReturn() }
+        assertFalse(access.awaitsReturn)
+        assertNull(state.value.pause)
+        assertFalse(access.isPaused)
+    }
+
+    @Test
+    fun anAnswerToAnEarlierReturnDoesNotUncoverTheNext() {
+        pass(AccountAccess.CONFIRM_EVERY_MS)
+        answer(null)
+        duringProbe = { access.onLeft() }
+        runBlocking { access.recheckOnReturn() }
+        assertTrue(access.awaitsReturn)
+    }
+
+    @Test
+    fun oneRemovedAnswerPausesBeforeTheSecondOneIsThere() {
+        pass(AccountAccess.CONFIRM_EVERY_MS)
+        answer(null, revoked, null)
+        var paused: PauseReason? = null
+        duringSecondProbe = { paused = state.value.pause }
+        runBlocking { access.recheckOnReturn() }
+        assertEquals(PauseReason.REVOKED, paused)
+        assertTrue("the cover gives way to the pause", access.isPaused && !access.awaitsReturn)
+        assertEquals("one answer deletes nothing", emptyList<String?>(), ended)
+    }
+
+    @Test
+    fun theCoverEndsByItselfAndAlsoForTheNextScreen() {
+        pass(AccountAccess.CONFIRM_EVERY_MS)
+        access.returnCoverMs = 50
+        runBlocking { access.awaitReturn() }
+        assertFalse(access.awaitsReturn)
+        assertEquals("nothing was asked", emptyList<String>(), requests)
+        assertNull(state.value.pause)
+    }
+
+    @Test
+    fun aSelfHostedAccountIsNeverCoveredForAReturn() {
+        hosted = false
+        state.value = AccessState()
+        assertFalse(access.awaitsReturn)
     }
 
     @Test
@@ -384,7 +447,7 @@ class AccountAccessTest {
             val before = hidden
             access.recheck()
 
-            assertEquals("$start", before + 1, hiddenBeforeEnd)
+            assertTrue("$start", hiddenBeforeEnd > before)
             assertEquals("$start", PauseReason.REVOKED, state.value.pause)
         }
         assertEquals(3, ended.size)

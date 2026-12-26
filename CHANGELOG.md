@@ -5,6 +5,8 @@
 - After "Unpair device" you can sign in again right away. On a phone that gets its mail notifications
   through a push app, the sign-in buttons stayed off until the pairing screen was opened again, and
   the app could close itself when it then asked the push app for a new address.
+- On hosted servers, when you come back to the app after more than five minutes, your mail appears once the
+  server has confirmed your access. Without a connection it appears after three seconds at most.
 - On hosted servers, Encrypt turns on by itself when a recipient has a key there, and stays on. An
   address on the server without a key can't be sent to yet. Compose names anyone outside who gets a
   readable copy before it is sent. A message to both kinds of people is kept and can be finished in

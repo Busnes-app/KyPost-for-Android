@@ -65,6 +65,36 @@ abstract class LockedActivity : AppCompatActivity() {
         }
     }
 
+    /** What had the focus before [coverForReturn], or null. */
+    private var focusBefore: View? = null
+
+    private val content: View get() = findViewById(android.R.id.content)
+
+    /** Before the first frame after a return to the app: the stored mail waits for the server's answer. The
+     *  content and not the whole window, which Android makes visible again by itself on a resume. */
+    private fun coverForReturn() {
+        val waits = !openWhilePaused && !org.kysecurity.mail.demo.DemoMode.isActive() &&
+            org.kysecurity.mail.push.PushRuntime.graph(this).access.awaitsReturn
+        if (!waits) return uncover()
+        focusBefore = currentFocus ?: focusBefore
+        content.visibility = View.INVISIBLE
+    }
+
+    private suspend fun uncoverWhenAnswered() {
+        if (content.visibility == View.VISIBLE) return
+        org.kysecurity.mail.push.PushRuntime.graph(this).access.awaitReturn()
+        // First, or the mail would show for a frame when the answer is a pause.
+        applyPause()
+        uncover()
+    }
+
+    private fun uncover() {
+        if (content.visibility == View.VISIBLE) return
+        content.visibility = View.VISIBLE
+        focusBefore?.requestFocus()
+        focusBefore = null
+    }
+
     /** While the screen is open: without a connection no request goes out that would find the day over. In
      *  steps, because a confirmation or another pairing moves the end, and a delay stands still while the
      *  phone sleeps. */
@@ -132,6 +162,9 @@ abstract class LockedActivity : AppCompatActivity() {
         org.kysecurity.mail.applySideInsets(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { coverWhenTimeIsUp() }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { uncoverWhenAnswered() }
         }
         if (!openWhilePaused) {
             lifecycleScope.launch {
@@ -334,6 +367,7 @@ abstract class LockedActivity : AppCompatActivity() {
         if (redirectedToUnlock || isFinishing) return
         startOwed = isPaused()
         applyPause()
+        coverForReturn()
         if (!startOwed) onStartUnlocked()
     }
 
