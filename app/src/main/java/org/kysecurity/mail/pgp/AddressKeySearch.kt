@@ -144,14 +144,14 @@ internal class AddressKeySearch(
         val epoch = EnrollmentSession.epoch
         val keys = EnrollmentSession.withKeyring { it.addressKeys } ?: return AddressSearch.NoKey
         if (keys.secrets.isEmpty()) return AddressSearch.NoKey
-        val wanted = PgpDecryptor.messageKeys(armoredMessage)
+        val wanted = MessageKeys(PgpDecryptor.messageKeys(armoredMessage))
         return keys.turn.withLock { Attempt(keys, epoch, wanted, decrypt).run(writtenTo, from, refusedKey) }
     }
 
     private inner class Attempt(
         private val keys: AddressKeys,
         private val epoch: Long,
-        private val wanted: List<MessageKey>,
+        private val wanted: MessageKeys,
         private val decrypt: (PGPSecretKeyRingCollection) -> DecryptResult,
     ) {
         private var problem: ReadOutcome.DecryptFailed? = null
@@ -173,8 +173,7 @@ internal class AddressKeySearch(
             if (more) return AddressSearch.Ended(ReadOutcome.MoreAddresses(from))
 
             val versions = listOf(4, 6).filter { version ->
-                val algorithm = if (version == 4) PublicKeyAlgorithmTags.ECDH else PublicKeyAlgorithmTags.MLKEM768_X25519
-                wanted.any { it.hidden && it.algorithm == algorithm }
+                wanted.hides(if (version == 4) PublicKeyAlgorithmTags.ECDH else PublicKeyAlgorithmTags.MLKEM768_X25519)
             }
             val written = writtenTo.map(::spelling).toSet()
             if (versions.isNotEmpty()) {
@@ -203,7 +202,7 @@ internal class AddressKeySearch(
         /** Newest first. */
         private fun usable() = (keys.records + keys.unkept).filter { it.isOurs }.asReversed()
 
-        private fun names(version: Int, subkey: String?) = subkey != null && wanted.any { it.names(version, subkey) }
+        private fun names(version: Int, subkey: String?) = subkey != null && wanted.names(version, subkey)
 
         /** One key at a time, so the right one ends the search. Only a wrong list has many that fail. */
         private suspend fun tryNamed(): AddressSearch? {

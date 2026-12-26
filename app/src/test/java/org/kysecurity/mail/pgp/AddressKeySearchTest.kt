@@ -284,6 +284,24 @@ class AddressKeySearchTest {
         assertOpened(read(message, list))
     }
 
+    /** The work for a list and a message is their sum, not their product. */
+    @Test fun theRecipientsOfAMessageAreReadOnce() {
+        val v4 = "A".repeat(24) + "00000000000000B1"
+        val v6 = "00000000000000B2" + "A".repeat(48)
+        val whole = "C".repeat(64)
+        val packets = listOf(MessageKey(0xB1, null, 18), MessageKey(0xB2, null, 35), MessageKey(1, whole, 35), MessageKey(0, null, 18))
+        var reads = 0
+        val keys = MessageKeys(Iterable { reads++; packets.iterator() })
+        repeat(1_000) { assertFalse(keys.names(4, "D".repeat(36) + "%04d".format(it))) }
+        assertTrue(keys.names(4, v4) && keys.names(6, v6) && keys.names(6, whole))
+        assertFalse("the other version takes the other end", keys.names(6, v4) || keys.names(4, v6))
+        assertFalse("a whole fingerprint is not matched by its ID", keys.names(6, whole.dropLast(1) + "D"))
+        assertFalse("no key ID", keys.names(4, "0".repeat(40)))
+        assertTrue(keys.hides(18))
+        assertFalse(keys.hides(35))
+        assertEquals(1, reads)
+    }
+
     @Test fun recordsWithoutTheirSecretDoNotEndTheSearch() {
         val mine = recordJson(address(1))
         val others = (1..ADDRESS_KEY_LIMIT + 3).map { dto(JsonObject(mine + ("secret" to JsonPrimitive(it.toString(16).padStart(64, '0'))))) }

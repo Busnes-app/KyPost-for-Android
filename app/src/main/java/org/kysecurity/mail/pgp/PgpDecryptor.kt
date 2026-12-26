@@ -72,13 +72,29 @@ internal sealed class DecryptResult {
  *  the message has only a key ID. */
 internal class MessageKey(val keyId: Long, val fingerprint: String?, val algorithm: Int) {
     val hidden: Boolean get() = keyId == 0L && fingerprint == null
+}
 
-    /** Whether this is the key with [print]: by its whole fingerprint, or by the ID taken from it. */
-    fun names(version: Int, print: String): Boolean = when {
-        fingerprint != null -> fingerprint == print
-        hidden -> false
-        else -> "%016X".format(keyId) == if (version == 4) print.takeLast(16) else print.take(16)
+/** The recipients of one message, read once: a message may name thousands, and a list of private
+ *  addresses may hold as many. */
+internal class MessageKeys(keys: Iterable<MessageKey>) {
+    private val prints = HashSet<String>()
+    private val ids = HashSet<String>()
+    private val hidden = HashSet<Int>()
+
+    init {
+        for (key in keys) when {
+            key.fingerprint != null -> prints += key.fingerprint
+            key.hidden -> hidden += key.algorithm
+            else -> ids += "%016X".format(key.keyId)
+        }
     }
+
+    /** Whether one is the key with [print]: by its whole fingerprint, or by the ID taken from it. */
+    fun names(version: Int, print: String): Boolean =
+        print in prints || (if (version == 4) print.takeLast(16) else print.take(16)) in ids
+
+    /** Whether one names no key and is for a key of this [algorithm]. */
+    fun hides(algorithm: Int): Boolean = algorithm in hidden
 }
 
 /** Bc* operators, never Jce*: Android's stripped "BC" JCE provider makes the Jce path differ. */
