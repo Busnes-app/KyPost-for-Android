@@ -814,7 +814,6 @@ class EmailDetailActivity : LockedActivity() {
                     emailBodyToHtml(outcome.body.html ?: plainText.orEmpty(), outcome.body.bodyMode),
                     outcome.body.attachments,
                 )
-                // The same dark-theme override every other body gets, or a sender's colors go black-on-black.
                 val palette = getStoredThemePalette(this)
                 // Through the SAME helper renderBody uses. This path had its own copy of the
                 // stripping decision, with a different guard, on a WebView whose blockNetworkLoads
@@ -1868,21 +1867,35 @@ internal fun renderableBody(
     isDark: Boolean,
     keepInlineDataImages: Boolean = false,
 ): RenderableBody {
-    val stripped = blockExternalResources(body, keepInlineDataImages = keepInlineDataImages, dangerColor = palette.danger)
-    val keptImages = blockExternalResources(body, keepImages = true, keepInlineDataImages = keepInlineDataImages, dangerColor = palette.danger)
+    // From the body as sent: the cleaned one also carries this app's own marker colours.
+    val paper = org.kysecurity.mail.mail.mailPaperOf(body)
+    val light = DEFAULT_THEME_CHOICE.pair.light
+    val dangerColor = if (paper == null) palette.danger else light.danger
+    val dangerGround = if (paper == null) palette.bg else "#ffffff"
+    val stripped = blockExternalResources(body, keepInlineDataImages = keepInlineDataImages, dangerColor = dangerColor, dangerGround = dangerGround)
+    val keptImages = blockExternalResources(body, keepImages = true, keepInlineDataImages = keepInlineDataImages, dangerColor = dangerColor, dangerGround = dangerGround)
     return RenderableBody(
-        stripped = buildEmailBodyHtml(stripped, palette, monoFontFace, isDark),
+        stripped = buildEmailBodyHtml(stripped, palette, monoFontFace, isDark, paper),
         // What "Show images" loads: images restored, every OTHER remote resource still stripped.
         // The unmodified body is deliberately never retained — re-loading it is what turned a
         // request for pictures into a request for iframes, fonts and stylesheets as well.
-        withImages = buildEmailBodyHtml(keptImages, palette, monoFontFace, isDark),
+        withImages = buildEmailBodyHtml(keptImages, palette, monoFontFace, isDark, paper),
         hasRemoteImages = stripped != keptImages,
     )
 }
 
-/** Wildcard `!important` rules win only because [stripImportant] removes the email's own first. */
-internal fun buildEmailBodyHtml(bodyToRender: String, palette: ThemePalette, monoFontFace: String, isDark: Boolean): String {
-    val darkModeOverrideCss = if (isDark) {
+/** A message with colours of its own gets [paper] and is left alone, in every theme. Any other gets
+ *  the theme's pair; in the dark, wildcard `!important` rules hold it there, and win only because
+ *  [stripImportant] removes the email's own first. */
+internal fun buildEmailBodyHtml(
+    bodyToRender: String,
+    palette: ThemePalette,
+    monoFontFace: String,
+    isDark: Boolean,
+    paper: org.kysecurity.mail.mail.MailPaper? = null,
+): String {
+    val forceTheme = isDark && paper == null
+    val darkModeOverrideCss = if (forceTheme) {
         """
         html, body {
             background-color: ${palette.bg} !important;
@@ -1899,7 +1912,7 @@ internal fun buildEmailBodyHtml(bodyToRender: String, palette: ThemePalette, mon
     } else {
         ""
     }
-    val body = if (isDark) stripImportant(bodyToRender) else bodyToRender
+    val body = if (forceTheme) stripImportant(bodyToRender) else bodyToRender
     return """
         <html>
         <head>
@@ -1908,16 +1921,17 @@ internal fun buildEmailBodyHtml(bodyToRender: String, palette: ThemePalette, mon
             <style>
                 $monoFontFace
                 body {
-                    font-family: 'IBM Plex Mono', monospace;
+                    font-family: sans-serif;
                     font-size: 16px;
                     line-height: 1.5;
-                    color: ${palette.inkStrong};
-                    background-color: ${palette.bg};
+                    color: ${paper?.ink ?: palette.inkStrong};
+                    background-color: ${paper?.ground ?: palette.bg};
                     margin: 0;
-                    padding: 8px;
+                    padding: ${if (paper == null) "8px" else "12px"};
                     word-break: break-word;
                 }
-                a { color: ${palette.accent}; }
+                pre, code, kbd, samp, tt, div.kypost-plain-text { font-family: 'IBM Plex Mono', monospace; }
+                a { color: ${if (paper == null) palette.accent else "inherit"}; }
                 img { max-width: 100%; height: auto; }
                 pre { white-space: pre-wrap; }
                 div.kypost-plain-text {
@@ -2020,6 +2034,9 @@ internal fun softWrapPlainText(text: String): String = LONG_PLAIN_TOKEN.replace(
  *  stylesheets and CSS `url()` stay stripped whatever the WebView's network flags say. Clearing
  *  `blockNetworkLoads` alone would re-enable all of them, which is not what that button asks for.
  *
+ *  A blocked image leaves a neutral box with its alt text, and one that was never meant to be
+ *  seen leaves nothing ([org.kysecurity.mail.mail.standInForBlockedImage]).
+ *
  *  Fails CLOSED, matching [org.kysecurity.mail.mail.QuotedHtmlSanitizer]: markup this cannot parse
  *  is markup whose resource URLs it cannot have removed, and handing it back unchanged gave a
  *  sender who can break jsoup every beacon this function exists to strip. */
@@ -2030,6 +2047,8 @@ internal fun blockExternalResources(
     keepInlineDataImages: Boolean = false,
     // The active half's danger, for the mismatched-link marker; a palette value, never sender input.
     dangerColor: String = DEFAULT_THEME_CHOICE.pair.light.danger,
+    // What the marker's text stands on, so it reads on a sender's coloured cell too.
+    dangerGround: String = DEFAULT_THEME_CHOICE.pair.light.bg,
     /** Injectable so the fail-closed path can be PROVEN rather than assumed: jsoup is too tolerant
      *  to be made to throw from a test fixture, and "it fails closed" is exactly the kind of claim
      *  that must not rest on reading the code. */
@@ -2046,17 +2065,12 @@ internal fun blockExternalResources(
     // reads; inputs and selects carry no reading text and go whole.
     document.select("input, select").remove()
     document.select("form, button, textarea").unwrap()
-    // Text naming one address over an href to another is the oldest phish in mail. Advisory: the
-    // tap still goes through the confirm dialog, which shows the real host either way.
-    document.select("a[href]").forEach { anchor ->
-        val real = org.kysecurity.mail.mail.linkTextMismatch(anchor.text(), anchor.attr("href")) ?: return@forEach
-        anchor.attr("style", anchor.attr("style") + ";outline:2px solid $dangerColor")
-        anchor.after(org.jsoup.nodes.Element("span").attr("style", "color:$dangerColor").text(" \u26A0 $real"))
-    }
     // `track` fetches over the network exactly like its sibling `source`, and never as an image.
     val resourceTags = if (keepImages && !keepInlineDataImages) "video, audio, source, track, embed, object" else "img, video, audio, source, track, embed, object"
     // Charge the entire URL, including prefix/padding, without decoding or copying its payload.
     var inlineImageCharsLeft = MemoryBudget.INLINE_IMAGE_BYTES * 4L / 3L
+    // Each box is far longer than the shortest <img>; past this many, an image just loses its URL.
+    var standInsLeft = 300
     document.select(resourceTags).forEach { element ->
         val src = element.attr("src")
         val inlinePrefix = org.kysecurity.mail.pgp.INLINE_DATA_IMAGE_PREFIXES.firstOrNull { src.startsWith(it) }
@@ -2072,10 +2086,25 @@ internal fun blockExternalResources(
         val keepsSrc = keepsInline || (keepImages && element.tagName() == "img" &&
             (src.startsWith("https://", ignoreCase = true) ||
                 src.startsWith("http://", ignoreCase = true) || src.startsWith("//")))
+        val blocksImage = !keepsSrc && element.tagName() == "img" && (src.isNotBlank() || element.hasAttr("srcset"))
         if (!keepsSrc) element.removeAttr("src")
         element.removeAttr("srcset")
+        if (blocksImage && standInsLeft-- > 0 && !org.kysecurity.mail.mail.standInForBlockedImage(element)) element.remove()
         element.removeAttr("poster")
         element.removeAttr("data")
+    }
+    // Text naming one address over an href to another is the oldest phish in mail. Advisory: the
+    // tap still goes through the confirm dialog, which shows the real host either way.
+    document.select("a[href]").forEach { anchor ->
+        // An image that cannot load shows its alt text, so that is held to the same. After "Show
+        // images" that is every one without a remote or an inline picture; a box of ours is SVG.
+        val shown = listOf(anchor.text()) + anchor.select("img[alt]")
+            .filter { !keepImages || !LOADABLE_IMAGE.containsMatchIn(it.attr("src")) }
+            .map { it.attr("alt") }
+        val real = shown.firstNotNullOfOrNull { org.kysecurity.mail.mail.linkTextMismatch(it, anchor.attr("href")) }
+            ?: return@forEach
+        anchor.attr("style", anchor.attr("style") + ";outline:2px solid $dangerColor")
+        anchor.after(org.jsoup.nodes.Element("span").attr("style", "color:$dangerColor;background-color:$dangerGround").text(" \u26A0 $real"))
     }
     document.select("link").forEach { it.removeAttr("href") }
     // `[style]` is an ATTRIBUTE selector: it matches `<div style=...>` and NOT `<style>`. Both
@@ -2092,6 +2121,8 @@ internal fun blockExternalResources(
     document.outputSettings().prettyPrint(false)
     return document.body().html()
 }
+
+private val LOADABLE_IMAGE = Regex("""^(?:(?:https?:)?//|data:image/(?!svg))""", RegexOption.IGNORE_CASE)
 
 /** Strips every remote-loading CSS construct from one declaration block or `<style>` body.
  *

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- HTML mail that brings its own colours is shown in them, on a white page or the page colour it asks for,
+  in light and dark. The dark theme no longer repaints it. Mail without colours follows the theme as
+  before. HTML mail uses the system font; plain text and code stay in IBM Plex Mono.
+- A blocked image leaves a grey box in its size with its description. Hidden and tracking-size images leave
+  nothing.
 - After "Unpair device" you can sign in again right away. On a phone that gets its mail notifications
   through a push app, the sign-in buttons stayed off until the pairing screen was opened again, and
   the app could close itself when it then asked the push app for a new address.

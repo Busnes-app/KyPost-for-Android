@@ -445,8 +445,8 @@ class EmailDetailActivityTest {
         success = "#267442",
     )
 
-    /** An email that only sets its own text color (the "black text on the app's default dark
-     *  background" half of the reported bug) — the wildcard `!important` override must still win. */
+    /** For the override itself, without a paper: whatever the body holds, the wildcard rules win.
+     *  [renderableBody] gives a message like this one its paper instead (`MailPaperTest`). */
     private val emailWithOwnTextColorOnly =
         """<div style="color:#000000">Hello, this text sets its own black color.</div>"""
 
@@ -878,7 +878,7 @@ class EmailDetailActivityTest {
                 blockExternalResources(html, keepImages, keepInlineDataImages = true),
             )
             assertTrue(blocked.getElementById("literal")!!.hasAttr("src"))
-            assertFalse("CID bypassed aggregate budget", blocked.getElementById("cid")!!.hasAttr("src"))
+            assertFalse("CID bypassed aggregate budget", blocked.getElementById("cid")!!.attr("src").contains("base64"))
         }
     }
 
@@ -893,7 +893,7 @@ class EmailDetailActivityTest {
                 blockExternalResources(html, keepImages, keepInlineDataImages = true),
             )
             assertEquals(exact, blocked.getElementById("exact")!!.attr("src"))
-            assertFalse(blocked.getElementById("extra")!!.hasAttr("src"))
+            assertFalse(blocked.getElementById("extra")!!.attr("src").contains("base64"))
         }
     }
 
@@ -907,7 +907,7 @@ class EmailDetailActivityTest {
             blockExternalResources(html, keepImages = true, keepInlineDataImages = true),
         )
         for (id in listOf("https", "http", "relative")) assertTrue(blocked.getElementById(id)!!.hasAttr("src"))
-        for (id in listOf("svg", "obfuscated")) assertFalse(blocked.getElementById(id)!!.hasAttr("src"))
+        for (id in listOf("svg", "obfuscated")) assertFalse(blocked.getElementById(id)!!.attr("src").contains("base64"))
         assertFalse(blocked.getElementById("srcset")!!.hasAttr("srcset"))
 
         // The decrypted opt-in must not rewrite the existing plaintext Show images behavior.
@@ -934,7 +934,7 @@ class EmailDetailActivityTest {
             keepInlineDataImages = true,
         )
 
-        assertTrue(blocked, !blocked.contains("data:"))
+        for (payload in listOf("base64", "PHN2Zz4=", "text/html")) assertFalse(blocked, blocked.contains(payload))
     }
 
     @Test
