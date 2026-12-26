@@ -3,6 +3,7 @@ package org.kysecurity.mail.push
 import android.Manifest
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import android.os.SystemClock
 import android.view.View
 import androidx.lifecycle.ViewModelProvider
@@ -38,6 +39,7 @@ class RegisterAfterUnpairTest {
     @Before
     fun aPairedPhone(): Unit = runBlocking {
         SecurityWipe.startupVerdict.await()
+        startWithAnEmptyLibrary()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -50,6 +52,14 @@ class RegisterAfterUnpairTest {
             ),
         )
         repo.updateUnifiedPushRegistration("https://push.example/old", "key", "auth")
+    }
+
+    /** Another test in this process may have deleted the file the library still has open. An app that does that ends. */
+    private fun startWithAnEmptyLibrary() {
+        val open = Class.forName("org.unifiedpush.android.connector.internal.DBStore").getDeclaredField("instance")
+            .apply { isAccessible = true }.get(null) as SQLiteOpenHelper?
+        open?.close() // it opens again at the next use
+        context.deleteDatabase("unifiedpush-connector")
     }
 
     @After
