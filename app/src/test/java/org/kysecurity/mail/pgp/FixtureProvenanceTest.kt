@@ -29,6 +29,10 @@ class FixtureProvenanceTest {
             "77e1c136d7fb3de06e56d5b375620fe89056bfd8655d3694230db5020d65908f",
             sha256(SharedFixtures.bytes("files-in-text.json")),
         )
+        assertEquals(
+            "f86620df19b1e7d8d302d2d817a7ab097a0e739cc711e3edaedb7aa55b03cc85",
+            sha256(SharedFixtures.bytes("address-key-v1.json")),
+        )
     }
 
     @Test

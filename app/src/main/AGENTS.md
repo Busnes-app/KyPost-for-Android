@@ -464,10 +464,25 @@ Owns production Android app code and resources.
   declared kind, and a keyring record that no longer validates installs nothing and opens as
   `Failed`. `EnrollmentSession` holds one thing at a time — legacy armor as a wipeable
   `CharArray`, or one validated `PgpKeyring` — and exposes only scoped access: `withDecryptionKeys`
-  (every member, so history and hidden recipients decrypt), `withSigner` (the explicit active
+  (every member but the address secret below, so history and hidden recipients decrypt), `withSigner` (the explicit active
   member, or a legacy collection's first ring; null means unusable and callers must fail, never
   substitute a historical member), `withLegacyArmor` (legacy only, for the merge) and
   `withKeyring`. There is no raw accessor, so a keyring can never reach the armor parser.
+  **Keys of private addresses are calculated, not stored.** One ring member may be the secret of the account's
+  private addresses (`PgpKeyringMember.isAddressSecret`, by its form: v6 Ed25519, no subkey, the user ID
+  "Address keys"). It is never active, never tried on a message and never signs. `EncryptedMessageReader` tries the
+  ring's own keys first; only when none fits does `AddressKeySearch` look for a record in `GET /api/addresses/keys`
+  and calculate that address's key (`AddressKeyV1`, frozen, vectors in `address-key-v1.json`). Rules: use exactly the
+  member a record names by fingerprint, never another one; use a key only when both its fingerprints equal the
+  record's, also when it was calculated before; never read a record of an unknown version as v1, but say that the app needs an update. A message that
+  names its key tries the records with that subkey, newest first and one at a time, and asks the server again when no
+  kept one is right. One that hides its recipient tries the addresses it is written to, then the newest others. One
+  tap tries 20 records and calculates 20 named keys. The list only grows, up to 10,000 records: an empty or shorter
+  answer removes nothing, and a 200 without `records`, or one with more than 20,000 records, is no answer. It is kept encrypted (`AddressKeyStore`) so old mail opens
+  offline, is written only through an `EnrollmentTurn` taken before the pairing is read, and goes in `EnrollmentTeardown.destroy`. Records, calculated
+  keys and the time of the last answer live in the held ring and go with it (`PgpKeyring.wipe`).
+  A message opened while the keys went, or for an account that was left meanwhile, is wiped and not shown
+  (`AddressKeySearch`, and `accountStays` in `ReadOutcomeDelivery`).
   An unlock takes `EnrollmentSession.epoch` before it reads the record, and installs only if nothing
   cleared or replaced the key since (`installIfCurrent`); otherwise it opens as `Cancelled`, so a
   prompt answered after a lock, an unpair or a removal cannot bring the key back. A caller that

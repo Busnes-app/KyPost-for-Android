@@ -10,6 +10,8 @@ internal object EnrollmentTeardown {
         failed += vault.destroy()
         if (!EnrollmentKeyStore.deleteKeyPair()) failed += "deleteAgreementKey"
         if (!XWingEnrollmentKeys.deleteWrapKey()) failed += "deleteXWingWrapKey"
+        // The list of private addresses names the account's own, and is no use without the keys.
+        if (!AddressKeyStore(context).erase()) failed += "deleteAddressKeys"
         // After destroy, which clears the same store. This is the one signal that lets the worker
         // tell the server "not enrolled"; an ordinary probe never may.
         if (!vault.markTeardownReport()) failed += "markTeardown"
