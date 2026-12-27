@@ -74,8 +74,11 @@ POST /api/mail/send
 ```
 
 - `attendee` is the first of the user's own addresses for this mailbox that
-  the invitation lists as an ATTENDEE (case-insensitive), else the primary
-  address. Without one, do not send.
+  the invitation lists as an ATTENDEE (case-insensitive; a listed plus address
+  keeps its tag). When the server says where the message was delivered
+  (`deliveredTo`), only those addresses count, masked ones first, and the first
+  of them stands in when none is listed. Otherwise that is the primary address,
+  or nobody when the mailbox has a masked address. Without one, do not send.
 - Subject verbs are `Accepted`, `Tentative` and `Declined`. The title is the
   SUMMARY with whitespace collapsed, or `Invitation` when there is none.
 - Body verbs are `accepted`, `tentatively accepted` and `declined`.

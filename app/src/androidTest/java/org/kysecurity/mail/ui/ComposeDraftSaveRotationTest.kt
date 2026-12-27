@@ -1,5 +1,7 @@
 package org.kysecurity.mail.ui
 
+import android.view.View
+import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,12 +27,17 @@ import org.kysecurity.mail.ComposeActivity
 import org.kysecurity.mail.ComposeDraftCache
 import org.kysecurity.mail.ComposePgpController
 import org.kysecurity.mail.ComposeSend
+import org.kysecurity.mail.R
 import org.kysecurity.mail.contacts.RecipientPinRetentionTest
 import org.kysecurity.mail.mail.MailOutcome
 import org.kysecurity.mail.mail.MailRuntime
+import org.kysecurity.mail.mail.OwnAddresses
+import org.kysecurity.mail.pgp.DecryptResult
 import org.kysecurity.mail.pgp.EnrollmentSession
 import org.kysecurity.mail.pgp.PgpBootstrapClient
+import org.kysecurity.mail.pgp.PgpDecryptor
 import org.kysecurity.mail.pgp.PgpEncryptor
+import org.kysecurity.mail.pgp.RawSignature
 import org.kysecurity.mail.pgp.RecipientKeyClient
 import org.kysecurity.mail.push.PairingData
 
@@ -102,6 +109,58 @@ class ComposeDraftSaveRotationTest {
         assertNull(ComposeDraftCache.take())
     }
 
+    /** Picked here, not opened with: after a rotation without a connection only the draft knows. */
+    @Test
+    fun aPickedMaskedFromStaysUnsignedWhenTheAddressesDoNotLoadAgain() {
+        source.own = OwnAddresses(listOf(ME, SHOP), masked = listOf(SHOP))
+        val intent = ComposeActivity.internalIntent(context)
+            .putExtra(ComposeActivity.EXTRA_TO, "bob@example.com")
+            .putExtra(ComposeActivity.EXTRA_SUBJECT, "Plans")
+            .putExtra(ComposeActivity.EXTRA_FROM, ME)
+            .putExtra(ComposeActivity.EXTRA_BODY_HTML, "<p>draft</p>")
+
+        ActivityScenario.launch<ComposeActivity>(intent).use { scenario ->
+            fun on(what: String, condition: (ComposeActivity) -> Boolean) = waitFor(what) {
+                var met = false
+                scenario.onActivity { met = condition(it) }
+                met
+            }
+            on("Sign and the text") { it.signShown() && it.bodyReadyForTest() && it.sendEnabledForTest() == true }
+            scenario.onActivity { it.findViewById<View>(R.id.composeFromValue).performClick() }
+            on("the address picker") { it.activeDialogForTest()?.isShowing == true }
+            scenario.onActivity {
+                val list = it.activeDialogForTest()!!.listView
+                val at = (0 until list.count).first { i -> list.getItemAtPosition(i) == SHOP }
+                list.performItemClick(null, at, list.getItemIdAtPosition(at))
+            }
+            on("the question about the text") {
+                val dialog = it.activeDialogForTest()
+                dialog?.isShowing == true &&
+                    dialog.findViewById<android.widget.TextView>(android.R.id.message)?.text == it.getString(R.string.compose_from_check_text)
+            }
+            scenario.onActivity { it.activeDialogForTest()!!.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick() }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+
+            source.ownFails = true
+            scenario.recreate()
+            on("Save draft to be offered") { it.saveDraftOfferedForTest() && it.sendEnabledForTest() == true }
+            scenario.onActivity {
+                assertEquals(SHOP, it.findViewById<android.widget.TextView>(R.id.composeFromValue).text.toString())
+                assertFalse("Sign is offered for a masked From", it.signShown())
+                it.saveDraftForTest()
+            }
+            waitFor("the relay to receive the draft") { source.draftSaves.size == 1 }
+            source.draftSaveOutcomes.add(MailOutcome.Success(Unit))
+            waitFor("the saved draft to close the screen") { scenario.state == Lifecycle.State.DESTROYED }
+        }
+        val saved = source.draftSaves.single().pgpDraft
+        val armor = saved.substring(saved.indexOf("-----BEGIN PGP MESSAGE-----"), saved.indexOf("-----END PGP MESSAGE-----")) + "-----END PGP MESSAGE-----\n"
+        val opened = PgpDecryptor.decrypt(RecipientPinRetentionTest.OWN_SECRET_KEY.toCharArray(), armor, emptyList()) as DecryptResult.Ok
+        assertEquals("signed with the account key", RawSignature.Absent, opened.signature)
+    }
+
+    private fun ComposeActivity.signShown() = findViewById<View>(R.id.composeSignChip).isVisible
+
     /** Owner Q4 A: a server-held key saves through the plaintext draft route, unflagged. */
     @Test
     fun aServerKeyAccountSavesThePlaintextDraftAndLeaves() {
@@ -155,6 +214,8 @@ class ComposeDraftSaveRotationTest {
     }
 
     private companion object {
+        const val ME = "me@example.invalid"
+        const val SHOP = "shop@example.invalid"
         const val SERVER_BOOTSTRAP =
             """{"hasIdentity":true,"protection":"server","suggestedUserIDs":["me@example.invalid"]}"""
     }

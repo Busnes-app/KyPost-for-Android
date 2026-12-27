@@ -16,6 +16,7 @@ import org.kysecurity.mail.mail.MailOutcome
 import org.kysecurity.mail.mail.MailPage
 import org.kysecurity.mail.mail.MailSendOutcome
 import org.kysecurity.mail.mail.MailSource
+import org.kysecurity.mail.mail.OwnAddresses
 import org.kysecurity.mail.mail.ScheduledSend
 import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
@@ -101,8 +102,21 @@ internal class FakeMailSource : MailSource {
     override fun fetchInbox(mailbox: String, limit: Int, forceFullResync: Boolean): MailOutcome<MailFetchResult> = inbox()
     override fun fetchOlder(mailbox: String, limit: Int, before: String): MailOutcome<MailPage> =
         MailOutcome.UpstreamFailure("test relay")
-    override fun fetchMessageBody(messageId: String, folder: String): MailOutcome<MailMessageBody> =
-        MailOutcome.Success(MailMessageBody(html = "", toAddresses = emptyList(), ccAddresses = emptyList()))
+
+    @Volatile
+    var body = MailMessageBody(html = "", toAddresses = emptyList(), ccAddresses = emptyList())
+
+    override fun fetchMessageBody(messageId: String, folder: String): MailOutcome<MailMessageBody> = MailOutcome.Success(body)
+
+    @Volatile
+    var own = OwnAddresses()
+
+    /** The address request fails, as with no connection. */
+    @Volatile
+    var ownFails = false
+
+    override fun ownAddresses(): MailOutcome<OwnAddresses> =
+        if (ownFails) MailOutcome.UpstreamFailure("test relay") else MailOutcome.Success(own)
     override fun listAttachments(messageId: String, folder: String): MailOutcome<List<AttachmentInfo>> =
         MailOutcome.Success(emptyList())
     override fun searchMail(query: String, mailbox: String, limit: Int): MailOutcome<List<Email>> =

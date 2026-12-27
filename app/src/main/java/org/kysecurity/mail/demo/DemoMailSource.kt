@@ -261,7 +261,8 @@ class DemoMailSource : MailSource {
         return MailOutcome.Success(enabled)
     }
 
-    override fun ownAddresses(): MailOutcome<List<String>> = MailOutcome.Success(listOf(DemoMode.DEMO_ADDRESS))
+    override fun ownAddresses(): MailOutcome<org.kysecurity.mail.mail.OwnAddresses> =
+        MailOutcome.Success(org.kysecurity.mail.mail.OwnAddresses(listOf(DemoMode.DEMO_ADDRESS)))
 
     override fun cancelScheduled(id: String): MailOutcome<String> {
         synchronized(lock) {

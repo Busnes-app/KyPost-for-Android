@@ -61,6 +61,22 @@ class ClientEncryptedDraftSaverTest {
         assertTrue(content.contains("Bcc: hidden@example.invalid"))
     }
 
+    /** Any app that opens the draft would see whose key signed it. */
+    @Test fun aDraftFromAMaskedAddressIsNotSigned() = runBlocking {
+        var saved: ClientEncryptedDraft? = null
+        val saver = ClientEncryptedDraftSaver(FakeVaultOpener(), "x7k2@mask.example.invalid", { TEST_ACCOUNT_FINGERPRINT }, sign = false) {
+            saved = it
+            MailOutcome.Success(Unit)
+        }
+        assertEquals(DraftSaveOutcome.Saved, saver.save(draft))
+        val decrypted = PgpDecryptor.decrypt(
+            TestPgpPrivateKey.ARMORED_PRIVATE.toCharArray(), armorOf(saved!!.pgpDraft), listOf(TestPgpPrivateKey.ARMORED_PUBLIC),
+        ) as DecryptResult.Ok
+        try {
+            assertEquals(RawSignature.Absent, decrypted.signature)
+        } finally { decrypted.plaintext.fill(0) }
+    }
+
     @Test fun refusedUnlocksNeverUpload() = runBlocking {
         for ((open, expected) in listOf(
             OpenOutcome.Cancelled to DraftSaveOutcome.Cancelled,

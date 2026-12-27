@@ -147,7 +147,8 @@ class RemovedAccountScreensTest {
             waitUntil("the paused screen is open") { screens().any { it is PausedActivity } }
             assertTrue("the inbox shows", old.none { it.window.decorView.visibility == View.VISIBLE })
             // Its own check at the start runs into the same error, and the button works again after it.
-            waitUntil("another try is possible") { retry().isEnabled }
+            // Listed from its creation on, so for a moment without its button.
+            waitUntil("another try is possible") { retry()?.isEnabled == true }
         }
         instrumentation.runOnMainSync { live().filterIsInstance<PausedActivity>().first().findViewById<Button>(R.id.btnPausedRetry).performClick() }
 
@@ -155,7 +156,7 @@ class RemovedAccountScreensTest {
         waitUntil("every screen of the account has ended") { screens().none { it in old && !it.isFinishing } }
     }
 
-    private fun retry() = screens().filterIsInstance<PausedActivity>().first().findViewById<Button>(R.id.btnPausedRetry)
+    private fun retry() = screens().filterIsInstance<PausedActivity>().first().findViewById<Button?>(R.id.btnPausedRetry)
 
     /** Nothing in the app could say it later: the screen waits until somebody has read it. */
     @Test

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A forward now goes out from the address the message came to, as a reply does. If the app can't tell which
+  of your addresses that is, or a draft's From address is no longer yours, it asks before anything is sent.
+- If your mailbox has masked addresses, a reply or forward no longer quotes one of your own addresses as the
+  sender, and quotes anybody else's without the name. It never quotes one that you have since paused or deleted.
+- Mail from a masked address is never signed, nor is its draft, and it gets no signature text. If you switch to a masked address
+  while writing, an unedited signature is taken out. If other text of your own is left, or you open a
+  saved draft from a masked address, the app asks you to check the text for your name first.
+- Reply all leaves out every address of your mailbox, masked addresses included.
+- A calendar answer by mail comes from the address that was invited, masked and tagged addresses included.
 - Encrypted mail to one of your private addresses can be opened here, once your server gives such addresses
   a key. The app keeps the list of these addresses encrypted, so mail you could open before also opens
   offline. If a message doesn't say which address it is for, the app tries 20 of them, and a button tries more.

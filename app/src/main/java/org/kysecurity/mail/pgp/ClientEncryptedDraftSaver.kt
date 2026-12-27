@@ -41,6 +41,8 @@ internal class ClientEncryptedDraftSaver(
     private val accountAddress: String,
     /** As in [ClientEncryptedSender]: it can only refuse. */
     private val accountFingerprint: suspend () -> String?,
+    /** False for a masked From: a signature would name the account key. */
+    private val sign: Boolean = true,
     /** Refuses a draft whose account was left meanwhile: see [org.kysecurity.mail.ComposeSend.callOnce]. */
     private val transport: suspend (ClientEncryptedDraft) -> MailOutcome<Unit>,
 ) {
@@ -96,7 +98,7 @@ internal class ClientEncryptedDraftSaver(
                 if (PgpFingerprint.of(signer.publicKey) != expected) {
                     return@withSigner DraftEncryption.Refused(DraftSaveOutcome.KeyNotTheAccounts)
                 }
-                val copy = encryptDraftCopy(signer, draft, fields, from, rfc5322Date(date))
+                val copy = encryptDraftCopy(signer, draft, fields, from, rfc5322Date(date), sign)
                 copy?.let { DraftEncryption.Ok(ClientEncryptedDraft(fields.to.joinToString(", "), it)) }
             }
         } ?: DraftEncryption.Refused(
@@ -105,15 +107,16 @@ internal class ClientEncryptedDraftSaver(
     }
 }
 
-/** [draft] as Drafts holds it: encrypted to the account's own key only, signed, and with its
- *  recipients in the protected headers, since the envelope names only To. Null when the own key
- *  cannot be derived or encryption fails. */
+/** [draft] as Drafts holds it: encrypted to the account's own key only, signed unless
+ *  [sign] is false, and with its recipients in the protected headers, since the envelope names
+ *  only To. Null when the own key cannot be derived or encryption fails. */
 internal fun encryptDraftCopy(
     signer: PGPSecretKeyRing,
     draft: MailDraft,
     fields: RecipientFields,
     from: String,
     date: String,
+    sign: Boolean = true,
 ): String? {
     val ownKey = PgpEncryptor.ownPublicKey(signer) ?: return null
     val content = buildProtectedContent(
@@ -123,7 +126,7 @@ internal fun encryptDraftCopy(
         attachments = draft.attachments.map { OutgoingMimeAttachment(it.name, it.mimeType, it.bytes) },
     ).toByteArray(Charsets.UTF_8)
     try {
-        val result = PgpEncryptor.encrypt(content, listOf(ownKey), signer)
+        val result = PgpEncryptor.encrypt(content, listOf(ownKey), signer.takeIf { sign })
         if (result !is EncryptResult.Ok) return null
         return wrapAsPgpMime(OutgoingEnvelope(from, fields.to, emptyList(), date), result.armored)
     } finally {

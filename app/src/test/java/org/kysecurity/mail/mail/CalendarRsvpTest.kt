@@ -81,7 +81,7 @@ class CalendarRsvpTest {
     @Test
     fun replyCopiesUidAndSequenceAndAnswersAsTheListedAddress() {
         val event = invite(*request).primary
-        val attendee = assertNotNull(rsvpAttendee(event, listOf("primary@example.com", "alias@example.com")))
+        val attendee = assertNotNull(rsvpAttendee(event, OwnAddresses(listOf("primary@example.com", "alias@example.com"))))
         assertEquals("alias@example.com", attendee)
 
         val draft = rsvpDraft(event, attendee, Rsvp.ACCEPTED, now)
@@ -228,7 +228,7 @@ class CalendarRsvpTest {
     fun anAliasListedPastFiveHundredAttendeesIsStillFound() {
         val others = (1..500).map { "ATTENDEE:mailto:guest$it@example.com" }
         val event = invite(*request, *others.toTypedArray(), "ATTENDEE:mailto:late-alias@example.com").primary
-        val attendee = assertNotNull(rsvpAttendee(event, listOf("primary@example.com", "late-alias@example.com")))
+        val attendee = assertNotNull(rsvpAttendee(event, OwnAddresses(listOf("primary@example.com", "late-alias@example.com"))))
         assertEquals("late-alias@example.com", attendee)
         val reply = unfold(rsvpDraft(event, attendee, Rsvp.ACCEPTED, now).calendarReply!!)
         assertTrue("ATTENDEE;PARTSTAT=ACCEPTED:mailto:late-alias@example.com" in reply)
@@ -272,15 +272,50 @@ class CalendarRsvpTest {
     @Test
     fun unlistedUserFallsBackToThePrimaryAddress() {
         val event = invite(*request).primary
-        assertEquals("primary@example.com", rsvpAttendee(event, listOf("primary@example.com", "other@example.com")))
+        assertEquals("primary@example.com", rsvpAttendee(event, OwnAddresses(listOf("primary@example.com", "other@example.com"))))
+    }
+
+    private val masked = "x7k2@mask.example.com"
+    private val withMasked = OwnAddresses(listOf("primary@example.com", "alias@example.com", masked), listOf(masked))
+
+    /** What the invitation came to answers it, whoever else of the user's the list names. Of several, the
+     *  one it names, a masked one first: its sender knows the named one already, maybe not the other. */
+    @Test
+    fun anInvitationToAMaskedAddressIsAnsweredAsThatAddress() {
+        val event = invite(*request).primary
+        assertEquals(masked, rsvpAttendee(event, withMasked, listOf(masked)))
+        assertEquals("alias@example.com", rsvpAttendee(event, withMasked, listOf("alias@example.com", masked.uppercase())))
+        val both = invite(*request, "ATTENDEE:mailto:$masked").primary
+        assertEquals(masked, rsvpAttendee(both, withMasked, listOf("alias@example.com", masked)))
+        assertEquals(masked, rsvpAttendee(event, withMasked, listOf("primary@example.com", masked.uppercase())))
+        assertEquals("alias@example.com", rsvpAttendee(event, withMasked, listOf("primary@example.com", "alias@example.com")))
+        val tagged = masked.replace("@", "+shop@")
+        assertEquals(masked, rsvpAttendee(event, withMasked, listOf("primary@example.com", tagged)))
+        assertNull(rsvpAttendee(event, withMasked, listOf("someone@else.example.com")))
+        assertNull(rsvpAttendee(event, withMasked, emptyList()))
+    }
+
+    @Test
+    fun withoutAReceiptAnUnlistedUserWithMaskedAddressesIsNotGuessed() {
+        val own = OwnAddresses(listOf("primary@example.com", masked), listOf(masked))
+        assertNull(rsvpAttendee(invite(*request).primary, own))
+        val listed = invite(*request, "ATTENDEE:mailto:$masked").primary
+        assertEquals(masked, rsvpAttendee(listed, own))
+    }
+
+    @Test
+    fun aListedPlusAddressIsTheUsersAndKeepsItsTag() {
+        val event = invite(*request, "ATTENDEE:mailto:primary+team@example.com").primary
+        assertEquals("primary+team@example.com", rsvpAttendee(event, OwnAddresses(listOf("primary@example.com"))))
+        assertEquals("primary+team@example.com", rsvpAttendee(event, OwnAddresses(listOf("primary@example.com")), listOf("primary@example.com")))
     }
 
     @Test
     fun noUsableAccountAddressMeansNoReply() {
         val event = invite(*request).primary
-        assertNull(rsvpAttendee(event, emptyList()))
+        assertNull(rsvpAttendee(event, OwnAddresses(emptyList())))
         // A relay-supplied address carrying CRLF could inject an ics line; it is not an address.
-        assertNull(rsvpAttendee(event, listOf("me@example.com\r\nATTENDEE:mailto:x@y")))
+        assertNull(rsvpAttendee(event, OwnAddresses(listOf("me@example.com\r\nATTENDEE:mailto:x@y"))))
         assertFailsWith<IllegalArgumentException> { rsvpDraft(event, "bad address", Rsvp.ACCEPTED, now) }
     }
 

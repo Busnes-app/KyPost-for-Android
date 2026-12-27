@@ -6,6 +6,7 @@ import org.kysecurity.mail.data.EmailEntity
 import org.kysecurity.mail.data.EmailListRow
 import org.kysecurity.mail.data.toListRow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -214,8 +215,8 @@ private class FakeMailSource(
     /** Null keeps the old throwing behaviour, so tests asserting "must never reach the relay"
      *  still fail loudly rather than against a plausible-looking success. */
     var bodyOutcome: MailOutcome<MailMessageBody>? = null
-    var ownOutcome: MailOutcome<List<String>> = MailOutcome.Success(emptyList())
-    override fun ownAddresses(): MailOutcome<List<String>> = ownOutcome
+    var ownOutcome: MailOutcome<OwnAddresses> = MailOutcome.Success(OwnAddresses())
+    override fun ownAddresses(): MailOutcome<OwnAddresses> = ownOutcome
     val bodyFetches = mutableListOf<Pair<String, String>>()
 
     override fun fetchMessageBody(messageId: String, folder: String): MailOutcome<MailMessageBody> {
@@ -265,9 +266,9 @@ class MailRepositoryTest {
         org.kysecurity.mail.ComposeDraftCache.take()
     }
 
-    private fun replyFromWith(body: MailOutcome<MailMessageBody>, own: MailOutcome<List<String>>): String? {
+    private fun replyFromWith(body: MailOutcome<MailMessageBody>, own: MailOutcome<OwnAddresses>): ReplyFrom {
         val source = FakeMailSource().apply { bodyOutcome = body; ownOutcome = own }
-        return repository(FakeEmailDao(), source).replyFrom("1", "INBOX", "Shop <me+shop@example.invalid>", "")
+        return repository(FakeEmailDao(), source).replyFrom("1", "INBOX", "shop@other.invalid", "Shop <me+shop@example.invalid>", "", inSent = false, account = emptyList())
     }
 
     private fun bodyDeliveredTo(delivered: List<String>?) =
@@ -276,13 +277,39 @@ class MailRepositoryTest {
     /** Never the primary by default: anything the server cannot tell leaves the From to the user. */
     @Test
     fun replyFrom_isWhereItWasDelivered_orNullWhenThatCannotBeTold() {
-        val own = MailOutcome.Success(listOf("me@example.invalid", "x7k2@mask.example.invalid"))
+        val own = MailOutcome.Success(OwnAddresses(listOf("me@example.invalid", "x7k2@mask.example.invalid"), listOf("x7k2@mask.example.invalid")))
 
-        assertEquals("me+shop@example.invalid", replyFromWith(bodyDeliveredTo(listOf("me@example.invalid")), own))
-        assertNull("body fetch failed", replyFromWith(MailOutcome.UpstreamFailure("offline"), own))
-        assertNull("addresses unknown", replyFromWith(bodyDeliveredTo(listOf("x7k2@mask.example.invalid")), MailOutcome.UpstreamFailure("offline")))
-        // External IMAP: no receipt, nothing masked, so the account default stands.
-        assertEquals("", replyFromWith(bodyDeliveredTo(null), MailOutcome.UpstreamFailure("offline")))
+        assertEquals("me+shop@example.invalid", replyFromWith(bodyDeliveredTo(listOf("me@example.invalid")), own).address)
+        assertNull("body fetch failed", replyFromWith(MailOutcome.UpstreamFailure("offline"), own).address)
+        assertNull("addresses unknown", replyFromWith(bodyDeliveredTo(listOf("x7k2@mask.example.invalid")), MailOutcome.UpstreamFailure("offline")).address)
+        assertNull("no receipt, addresses unknown", replyFromWith(bodyDeliveredTo(null), MailOutcome.UpstreamFailure("offline")).address)
+        // No native mailboxes: nothing is masked, so the account default stands.
+        assertEquals("", replyFromWith(bodyDeliveredTo(null), MailOutcome.Success(OwnAddresses())).address)
+
+        val masked = replyFromWith(bodyDeliveredTo(listOf("x7k2@mask.example.invalid")), own)
+        assertEquals("x7k2@mask.example.invalid", masked.address)
+        assertTrue(masked.masked)
+        assertEquals(listOf("gone@mask.example.invalid"), replyFromWith(bodyDeliveredTo(listOf("gone@mask.example.invalid")), own).delivered)
+        assertFalse(replyFromWith(bodyDeliveredTo(listOf("me@example.invalid")), own).masked)
+    }
+
+    /** A masked address since deleted is in no list: only the folder says the message was the user's own. */
+    @Test
+    fun replyFrom_ofSentMailFromAnAddressNoLongerListed_mustBeChosen() {
+        val gone = "gone@mask.example.invalid"
+        fun replyFrom(sender: String, inSent: Boolean = true, own: List<String> = listOf("me@example.invalid"), delivered: List<String>? = null): ReplyFrom {
+            val source = FakeMailSource().apply { bodyOutcome = bodyDeliveredTo(delivered); ownOutcome = MailOutcome.Success(OwnAddresses(own)) }
+            return repository(FakeEmailDao(), source).replyFrom("1", "Sent", sender, "shop@other.invalid", "me@example.invalid", inSent, listOf("login@example.invalid"))
+        }
+        assertNull(replyFrom("Me <$gone>").address)
+        assertTrue(replyFrom("Me <$gone>").unlistedSender)
+        assertEquals("me@example.invalid", replyFrom(gone, inSent = false).address)
+        assertFalse(replyFrom("me+a@example.invalid").unlistedSender)
+        assertEquals("me+a@example.invalid", replyFrom("me+a@example.invalid").address)
+        assertNull("not in Sent anybody can write it", replyFrom("me+a@example.invalid", inSent = false).address)
+        assertFalse("the account's own", replyFrom("Login@example.invalid").unlistedSender)
+        assertFalse("no list to compare with", replyFrom(gone, own = emptyList()).unlistedSender)
+        assertFalse("the receipt says it", replyFrom(gone, delivered = listOf("me@example.invalid")).unlistedSender)
     }
 
     /** Withheld mail is not gone mail: the cache and the sync cursor stay exactly as they were. */
