@@ -176,9 +176,8 @@ class MailSignatureTest {
         assertEquals("only the settings know it", "Hello" to true, takeSignatureOut(given, "", "Ada\nAnalyst"))
         assertEquals("nothing else was there", "" to false, takeSignatureOut(withSignature("", "Ada"), "Ada", "Bob"))
         assertEquals("nothing is left of it", "" to false, takeSignatureOut("", "Ada", "Ada"))
-        for (quote in listOf("<br><blockquote>Ada</blockquote>", "<br><br>${FORWARD_LINE}<br>From: Ada<br><br>Hi")) {
-            assertEquals("outside the quote nothing is left", quote to false, takeSignatureOut(withSignature(quote, "Ada"), "Ada", "Ada"))
-        }
+        val quote = "<br><blockquote>Ada</blockquote>"
+        assertEquals("outside the quote nothing is left", quote to false, takeSignatureOut(withSignature(quote, "Ada"), "Ada", "Ada"))
     }
 
     @Test
@@ -191,6 +190,8 @@ class MailSignatureTest {
         assertEquals("edited, and the same word elsewhere", "<br><br>Ada L." to true, takeSignatureOut("<br><br>Ada L.<br><br>Ada", "Ada", "Ada"))
         val below = "<blockquote>${FORWARD_LINE}</blockquote>Ada L."
         assertEquals("below the quote", below to true, takeSignatureOut(below, "Ada", "Ada"))
+        val forward = "<br><br><div>$FORWARD_LINE</div><br>Hi<br>Ada L."
+        assertEquals("below a forwarded message", forward to true, takeSignatureOut(withSignature(forward, "Ada"), "Ada", "Ada"))
     }
 
     /** The editor writes quotes back unescaped; attributes elsewhere must not change with them. */

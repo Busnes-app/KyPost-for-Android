@@ -33,6 +33,7 @@ import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.mail.PendingMail
 import org.kysecurity.mail.mail.QuotedHtmlSanitizer
 import org.kysecurity.mail.mail.addressFromHeader
+import org.kysecurity.mail.mail.quotedSender
 import org.kysecurity.mail.mail.splitHeaderList
 import org.kysecurity.mail.mail.replyAllRecipients
 import org.kysecurity.mail.mail.userFacingMessage
@@ -316,11 +317,12 @@ class EmailDetailActivity : LockedActivity() {
             }
             lifecycleScope.launch {
                 val from = replyFrom()
+                val sender = quotedSender(emailSender, from, pgpController.accountAddresses())
                 quotedBodyHtmlAsync(emailPreview) { quoted ->
                     openCompose(
                         to = extractAddress(emailSender),
                         subject = withPrefix(emailSubject, "Re:"),
-                        bodyHtml = quoteForReply(emailSender, quoted),
+                        bodyHtml = quoteForReply(sender, quoted),
                         replyTo = ReplyRef(emailId, emailFolder),
                         kind = ComposeKind.REPLY,
                         from = from,
@@ -335,13 +337,15 @@ class EmailDetailActivity : LockedActivity() {
             }
             lifecycleScope.launch {
                 val from = replyFrom()
-                val own = from.allOwn(emailSender, pgpController.accountAddresses())
+                val account = pgpController.accountAddresses()
+                val own = from.allOwn(emailSender, account)
+                val sender = quotedSender(emailSender, from, account)
                 val recipients = replyAllRecipients(emailSender, toRecipients, ccRecipients, own)
                 quotedBodyHtmlAsync(emailPreview) { quoted ->
                     openCompose(
                         to = recipients.joinToString(", "),
                         subject = withPrefix(emailSubject, "Re:"),
-                        bodyHtml = quoteForReply(emailSender, quoted),
+                        bodyHtml = quoteForReply(sender, quoted),
                         replyTo = ReplyRef(emailId, emailFolder),
                         kind = ComposeKind.REPLY,
                         from = from,
@@ -564,7 +568,7 @@ class EmailDetailActivity : LockedActivity() {
     private fun openForward(emailSender: String, emailSubject: String, emailPreview: String) {
         lifecycleScope.launch {
             val from = replyFrom()
-            val sender = org.kysecurity.mail.mail.forwardedSender(emailSender, from, pgpController.accountAddresses())
+            val sender = quotedSender(emailSender, from, pgpController.accountAddresses())
             quotedBodyHtmlAsync(emailPreview) { quoted ->
                 openCompose(
                     to = "",
@@ -1785,8 +1789,8 @@ class EmailDetailActivity : LockedActivity() {
         }
     }
 
-    private fun quoteForReply(sender: String, quoted: String): String =
-        "<br><br><div>${TextUtils.htmlEncode(sender)} wrote:</div>" +
+    private fun quoteForReply(sender: String?, quoted: String): String =
+        "<br><br>" + sender?.let { "<div>${TextUtils.htmlEncode(it)} wrote:</div>" }.orEmpty() +
             "<blockquote style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\">" +
             quoted +
             "</blockquote>"

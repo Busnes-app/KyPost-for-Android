@@ -1757,6 +1757,7 @@ class ComposeActivity : LockedActivity() {
         opener = handoffOpener,
         accountAddress = composeFrom.ifBlank { pgpController.accountAddress() },
         accountFingerprint = pgpController::accountFingerprint,
+        sign = !fromIsMasked(),
     ) { encrypted ->
         // The composition's own session, as for a send: after a change of account nothing is saved.
         val app = application as KyPostApp

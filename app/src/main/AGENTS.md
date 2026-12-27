@@ -314,7 +314,10 @@ Owns production Android app code and resources.
   `OwnAddresses.isMasked`) hides Sign, which then counts as off, and gets no signature text; a From still
   to be chosen gets none either. Switching to a masked one takes out the signature the draft was given
   (`CachedDraft.signature`, whatever the setting says by now) or the current one (`takeSignatureOut`).
-  Any other text of the user's own, above or below the quote, raises "Check your text", also when a
+  Reply and Forward quote the sender through `quotedSender`: never one of the user's own beside a masked
+  From. Drafts from a masked From are encrypted unsigned (`ClientEncryptedDraftSaver.sign`).
+  Any other text of the user's own, above or below the quote, a forwarded message included, raises
+  "Check your text", also when a
   saved draft with a masked From is opened (`draftUnchecked` until the addresses are loaded); Send,
   Save draft and webmail wait until that is answered (`signatureToGo`, kept through a lock). The From
   can't be changed while a send is under way. `/api/mail/send-pgp` carries `signed`, which must be what the deliveries,

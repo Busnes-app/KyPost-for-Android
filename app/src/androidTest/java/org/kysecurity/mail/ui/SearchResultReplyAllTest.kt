@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,6 +41,7 @@ class SearchResultReplyAllTest {
         @Volatile var to: String? = null
         @Volatile var from: String? = null
         @Volatile var masked = false
+        @Volatile var body: String? = null
         val launched = java.util.concurrent.CountDownLatch(1)
         override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
             // Reply All opens the in-app compose entry, the only one that reads EXTRA_TO.
@@ -47,6 +49,7 @@ class SearchResultReplyAllTest {
             to = intent.getStringExtra(ComposeActivity.EXTRA_TO)
             from = intent.getStringExtra(ComposeActivity.EXTRA_FROM)
             masked = intent.getBooleanExtra(ComposeActivity.EXTRA_FROM_MASKED, false)
+            body = intent.getStringExtra(ComposeActivity.EXTRA_BODY_HTML)
             launched.countDown()
             return Instrumentation.ActivityResult(0, null)
         }
@@ -98,13 +101,26 @@ class SearchResultReplyAllTest {
         assertTrue("the composer was not told the From is masked", compose.masked)
     }
 
+    /** The user's own mail to their masked address: the quote must not say who that is. */
+    @Test
+    fun anAnswerFromAMaskedAddressNeverQuotesAnotherOwnAddress() {
+        for (button in listOf(R.id.actionReply, R.id.actionReplyAll, R.id.actionForward)) {
+            deliveredToShop()
+            val mine = answer("bob@example.com", button, sender = "Mia <me@example.com>")
+            assertEquals("shop@example.com", mine.from)
+            assertFalse(mine.body.orEmpty(), mine.body == null || "Mia" in mine.body!! || "me@example.com" in mine.body!!)
+        }
+        deliveredToShop()
+        assertTrue("alice@example.com wrote:" in answer("shop@example.com", R.id.actionReply).body.orEmpty())
+    }
+
     /** Opens the message from a search and taps [button]; returns what the composer was opened with. */
-    private fun answer(sentTo: String, button: Int): ComposeLaunches {
+    private fun answer(sentTo: String, button: Int, sender: String = "Alice <alice@example.com>"): ComposeLaunches {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val result = Email(
             id = "search-only-171",
             subject = "Quarterly numbers",
-            sender = "Alice <alice@example.com>",
+            sender = sender,
             preview = "see attached",
             folder = "INBOX",
             sentTo = sentTo,

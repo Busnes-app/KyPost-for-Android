@@ -167,20 +167,20 @@ class AddressTextTest {
     }
 
     @Test
-    fun aForwardNeverQuotesAnOwnSenderOfWhoeverHasMaskedAddresses() {
+    fun aReplyOrForwardNeverQuotesAnOwnSenderOfWhoeverHasMaskedAddresses() {
         val account = listOf("login@example.invalid")
         for (mine in listOf("Me <ME@example.invalid>", "me+a@example.invalid", "x7k2@mask.example.invalid", "login@example.invalid")) {
-            assertEquals(mine, null, forwardedSender(mine, ReplyFrom(null, own = own), account))
+            assertEquals(mine, null, quotedSender(mine, ReplyFrom(null, own = own), account))
         }
         // A name can hold any address: only the bare one is shown, or nothing.
         val named = "\"me@example.invalid\" <s@other.invalid>"
-        assertEquals("s@other.invalid", forwardedSender(named, ReplyFrom("x7k2@mask.example.invalid", own = own), account))
-        assertEquals("From to be chosen", "s@other.invalid", forwardedSender(named, ReplyFrom(null, own = unmasked), account))
-        assertEquals(named, forwardedSender(named, ReplyFrom("", own = unmasked), account))
-        assertEquals("no plain address", null, forwardedSender("Me me@example.invalid s@other.invalid", ReplyFrom(null, own = own), account))
-        assertEquals("me@example.invalid", forwardedSender("me@example.invalid", ReplyFrom("", own = unmasked), account))
-        assertEquals("addresses unknown", null, forwardedSender("s@other.invalid", ReplyFrom(null, own = null), account))
-        assertEquals("its own, listed no more", null, forwardedSender("gone@mask.example.invalid", ReplyFrom(null, own = unmasked, unlistedSender = true), account))
+        assertEquals("s@other.invalid", quotedSender(named, ReplyFrom("x7k2@mask.example.invalid", own = own), account))
+        assertEquals("From to be chosen", "s@other.invalid", quotedSender(named, ReplyFrom(null, own = unmasked), account))
+        assertEquals(named, quotedSender(named, ReplyFrom("", own = unmasked), account))
+        assertEquals("no plain address", null, quotedSender("Me me@example.invalid s@other.invalid", ReplyFrom(null, own = own), account))
+        assertEquals("me@example.invalid", quotedSender("me@example.invalid", ReplyFrom("", own = unmasked), account))
+        assertEquals("addresses unknown", null, quotedSender("s@other.invalid", ReplyFrom(null, own = null), account))
+        assertEquals("its own, listed no more", null, quotedSender("gone@mask.example.invalid", ReplyFrom(null, own = unmasked, unlistedSender = true), account))
     }
 
     @Test

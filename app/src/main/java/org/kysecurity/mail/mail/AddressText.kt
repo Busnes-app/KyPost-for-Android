@@ -115,11 +115,11 @@ fun sentFromUnlisted(sender: String, own: OwnAddresses, account: List<String>): 
     return own.addresses.isNotEmpty() && !own.has(address) && !OwnAddresses(account).has(address)
 }
 
-/** The sender a forward quotes, or null to leave the line out: for whoever has masked addresses it
+/** The sender a reply or forward quotes, or null to leave the line out: for whoever has masked addresses it
  *  never names one of their own or of the [account]'s, nor one of theirs listed no more, and when
  *  their addresses cannot be told none can be ruled out. Of anybody else it is then the bare address,
  *  as is so when the From must be chosen: whoever wrote the message chose the name. The web client's rule. */
-fun forwardedSender(sender: String, from: ReplyFrom, account: List<String>): String? {
+fun quotedSender(sender: String, from: ReplyFrom, account: List<String>): String? {
     val own = from.own
     if (own == null || from.unlistedSender) return null
     val address = addressFromHeader(sender)
