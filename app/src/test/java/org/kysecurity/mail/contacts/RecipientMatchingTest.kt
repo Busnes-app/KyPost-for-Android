@@ -65,4 +65,15 @@ class RecipientMatchingTest {
         assertEquals(emptyList<IntRange>(), matchRanges("Ada Lovelace", "zz"))
         assertEquals(emptyList<IntRange>(), matchRanges("Ada Lovelace", ""))
     }
+
+    @Test
+    fun stillMatching_keepsWhatTheNewTextIsPartOf() {
+        val ada = RecipientCandidate("1", "Ada Lovelace", "ada@example.com")
+        val adam = RecipientCandidate("2", "A. Smith", "adam@example.com")
+        assertEquals(listOf(ada, adam), stillMatching(listOf(ada, adam), "ADA"))
+        assertEquals(listOf(ada), stillMatching(listOf(ada, adam), "lovel"))
+        assertEquals(listOf(adam), stillMatching(listOf(ada, adam), "adam@"))
+        assertEquals(emptyList<RecipientCandidate>(), stillMatching(listOf(ada, adam), "adax"))
+        assertEquals(emptyList<RecipientCandidate>(), stillMatching(listOf(ada, adam), ""))
+    }
 }

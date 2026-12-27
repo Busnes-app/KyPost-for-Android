@@ -52,7 +52,8 @@ class ComposeDraftEditTest {
         .putExtra(ComposeActivity.EXTRA_SOURCE_DRAFT_FOLDER, "Drafts")
 
     private fun waitFor(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 10_000_000_000L
+        // CI runs this class first, on an emulator that has not opened a WebView yet.
+        val deadline = System.nanoTime() + 30_000_000_000L
         while (!condition()) {
             assertTrue("timed out waiting for $what", System.nanoTime() < deadline)
             Thread.sleep(50)

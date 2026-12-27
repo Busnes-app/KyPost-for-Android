@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.text.SpannableString
 import android.text.style.StyleSpan
 import android.util.AttributeSet
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +24,7 @@ import com.google.android.material.chip.ChipGroup
 import org.kysecurity.mail.contacts.RecipientCandidate
 import org.kysecurity.mail.contacts.isDuplicateRecipient
 import org.kysecurity.mail.contacts.endsRecipient
+import org.kysecurity.mail.contacts.stillMatching
 import org.kysecurity.mail.contacts.typedRecipient
 import org.kysecurity.mail.mail.splitRecipients
 import org.kysecurity.mail.contacts.matchRanges
@@ -50,6 +52,10 @@ class RecipientInputView @JvmOverloads constructor(
     /** The in-flight suggestion lookup, cancelled by the next keystroke. See [debounceAndSearch]. */
     private var searchJob: kotlinx.coroutines.Job? = null
 
+    /** The suggestion the arrow keys stand on, or -1. The list's own selection is not asked: it can
+     *  hold a row that is not highlighted. */
+    private var picked = -1
+
     init {
         orientation = VERTICAL
         LayoutInflater.from(context).inflate(R.layout.view_recipient_input, this, true)
@@ -64,6 +70,8 @@ class RecipientInputView @JvmOverloads constructor(
                 addRecipient(it.email, it.name)
             }
         }
+        field.setOnKeyListener { _, keyCode, event -> onFieldKey(keyCode, event) }
+        field.setOnDismissListener { picked = -1 }
         field.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 commitTypedEmail()
@@ -195,6 +203,42 @@ class RecipientInputView @JvmOverloads constructor(
         return true
     }
 
+    /** A keyboard with the suggestions open: the arrows choose one, Enter and Tab take it. With none
+     *  chosen they never take a suggestion; a typed address means itself. */
+    private fun onFieldKey(keyCode: Int, event: KeyEvent): Boolean {
+        if (!field.isPopupShowing) return false
+        val tab = keyCode == KeyEvent.KEYCODE_TAB
+        val enter = keyCode in ENTER_KEYS
+        // The platform completes on the way up; this did it on the way down.
+        if (event.action == KeyEvent.ACTION_UP) return tab || enter
+        if (event.action != KeyEvent.ACTION_DOWN || !event.hasNoModifiers()) return false
+        val adapter = field.adapter as? SuggestionAdapter ?: return false
+        when {
+            keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> pick(picked + 1, adapter)
+            keyCode == KeyEvent.KEYCODE_DPAD_UP -> pick(picked - 1, adapter)
+            tab || enter -> {
+                val candidate = adapter.getCandidateAt(picked)
+                when {
+                    candidate != null -> addRecipient(candidate.email, candidate.name)
+                    enter -> commitTypedEmail()
+                    else -> {
+                        if (typedAddress() != null) commitTypedEmail()
+                        searchJob?.cancel()
+                        field.dismissDropDown()
+                        return false // Tab goes on to the next field.
+                    }
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun pick(position: Int, adapter: SuggestionAdapter) {
+        picked = position.coerceIn(-1, adapter.candidateCount - 1)
+        if (picked < 0) field.clearListSelection() else field.listSelection = picked
+    }
+
     /** Dropdown adapter only; the search lives in [debounceAndSearch], not in a [Filter]. */
     private inner class SuggestionAdapter(
         context: Context,
@@ -202,11 +246,14 @@ class RecipientInputView @JvmOverloads constructor(
 
         private var results: List<RecipientCandidate> = emptyList()
         private var lastQuery: String = ""
+        /** Whether the search for [lastQuery] has answered; before that, no results says nothing. */
+        private var answered = false
+        val candidateCount: Int get() = results.size
         private val inflater = LayoutInflater.from(context)
 
         fun getCandidateAt(position: Int): RecipientCandidate? = results.getOrNull(position)
 
-        override fun getCount(): Int = if (results.isEmpty() && lastQuery.isNotBlank()) 1 else results.size
+        override fun getCount(): Int = if (results.isEmpty() && answered && lastQuery.isNotBlank()) 1 else results.size
 
         override fun getItem(position: Int): Any? = results.getOrNull(position)
 
@@ -238,12 +285,26 @@ class RecipientInputView @JvmOverloads constructor(
         /** Called on the main thread once a debounced search has actually completed. */
         fun submit(query: String, matches: List<RecipientCandidate>) {
             lastQuery = query
+            answered = true
             results = matches
+            notifyDataSetChanged()
+        }
+
+        /** The text is now [query]: until its own search answers, only what still matches stays. */
+        fun narrow(query: String) {
+            if (query == lastQuery) return
+            lastQuery = query
+            answered = false
+            results = stillMatching(results, query)
             notifyDataSetChanged()
         }
 
         /** [AutoCompleteTextView] demands a [Filterable]; this only republishes [submit]'s results. */
         override fun getFilter(): Filter = object : Filter() {
+            /** The platform puts this in the field right before it reports the tap: the text, and with
+             *  it the list the tapped position counts in, stays as it is. */
+            override fun convertResultToString(resultValue: Any?): CharSequence = field.text.toString()
+
             override fun performFiltering(constraint: CharSequence?): FilterResults =
                 FilterResults().apply {
                     values = results
@@ -263,6 +324,9 @@ class RecipientInputView @JvmOverloads constructor(
         query: String,
     ) {
         searchJob?.cancel()
+        clearPick()
+        adapter.narrow(query)
+        if (adapter.count == 0) field.dismissDropDown()
         val scope = findViewTreeLifecycleOwner()?.lifecycleScope ?: return
         searchJob = scope.launch {
             delay(DEBOUNCE_MS)
@@ -270,6 +334,7 @@ class RecipientInputView @JvmOverloads constructor(
             // Still the current text? The delay above already drops most stale queries; this covers
             // a search slower than the next keystroke.
             if (field.text.toString() != query) return@launch
+            clearPick()
             adapter.submit(query, matches)
             if (matches.isNotEmpty() || query.isNotBlank()) {
                 // The field is only the space after the chips; the list spans the whole row.
@@ -278,6 +343,11 @@ class RecipientInputView @JvmOverloads constructor(
                 field.showDropDown()
             }
         }
+    }
+
+    private fun clearPick() {
+        picked = -1
+        field.clearListSelection()
     }
 
     override fun onDetachedFromWindow() {
@@ -295,5 +365,6 @@ class RecipientInputView @JvmOverloads constructor(
         const val DEBOUNCE_MS = 150L
         const val MAX_RESULTS = 5
         const val EMPTY_ROW_FIELD_MIN_WIDTH_DP = 96
+        val ENTER_KEYS = setOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER)
     }
 }
