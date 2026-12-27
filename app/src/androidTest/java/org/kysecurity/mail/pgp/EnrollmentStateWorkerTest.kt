@@ -46,6 +46,7 @@ class EnrollmentStateWorkerTest {
     @Before
     @After
     fun noEnrollmentStays() {
+        lastReportAnswer.forget()
         EnrollmentVault(context).destroy()
     }
 
@@ -81,7 +82,7 @@ class EnrollmentStateWorkerTest {
             if (answer != EnrollmentCallResult.Ok) return answer
             if (report == EnrollmentReport.NotEnrolled) delivered = false
             enrolled = delivered && report != EnrollmentReport.NotEnrolled
-            return if (enrolled || report == EnrollmentReport.NotEnrolled) EnrollmentCallResult.Ok else EnrollmentCallResult.Conflict
+            return if (enrolled || report == EnrollmentReport.NotEnrolled) EnrollmentCallResult.Ok else EnrollmentCallResult.Conflict()
         }
 
         /** The browser, once the person has typed the code. */

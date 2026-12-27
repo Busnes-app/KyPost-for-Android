@@ -64,4 +64,10 @@ class RecipientFieldsTest {
         assertEquals(emptyList<String>(), fields.cc)
         assertEquals(emptyList<String>(), fields.bcc)
     }
+
+    @Test
+    fun aQuotedNameWithACommaStaysOneRecipient() {
+        val fields = splitRecipientFields("\"Smith, Bob\" <bob@x.test>, a@x.test", "", "")
+        assertEquals(listOf("\"Smith, Bob\" <bob@x.test>", "a@x.test"), fields.to)
+    }
 }

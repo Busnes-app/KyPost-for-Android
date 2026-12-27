@@ -4,11 +4,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
+import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.safeFileName
 import org.kysecurity.mail.safeMimeType
 import java.io.OutputStream
 
 private const val TAG = "AttachmentDownloads"
+private const val SESSION_ENDED = "The session that asked for this save has ended"
 
 internal data class AttachmentDownloadMetadata(val displayName: String, val mimeType: String)
 
@@ -31,6 +33,8 @@ internal fun saveAttachmentToDownloads(
     name: String,
     mimeType: String,
     bytes: ByteArray,
+    /** [ProcessState.generation] when the screen opened. If that session has ended, nothing is saved. */
+    session: Long,
     /** Injectable for the same reason [DownloadedAttachmentLedger.deleteAll]'s `delete` is: no real
      *  provider can be asked to fail halfway through a write on demand, and "the partial file is
      *  cleaned up" must not rest on reading the code. */
@@ -52,11 +56,18 @@ internal fun saveAttachmentToDownloads(
     // a file outside the sandbox reachable by a later wipe, so it has to be durable before the file
     // exists. Recorded after, a crash in openOutputStream leaves decrypted mail in shared storage
     // that nothing will ever find again.
-    DownloadedAttachmentLedger.record(context, uri)
+    val recorded = DownloadedAttachmentLedger.inTurn {
+        ProcessState.isCurrent(session).also { if (it) DownloadedAttachmentLedger.record(context, uri) }
+    }
     val outcome = runCatching {
+        check(recorded) { SESSION_ENDED }
         resolver.openOutputStream(uri)?.use { write(it, bytes) }
             ?: error("The Downloads provider returned no stream for $uri")
-        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        // In turn with a wipe's sweep: a save is either swept or, after the session ended, not published.
+        DownloadedAttachmentLedger.inTurn {
+            check(ProcessState.isCurrent(session)) { SESSION_ENDED }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        }
     }
     if (outcome.isSuccess) return true
     android.util.Log.w(TAG, "Attachment save failed; deleting the row", outcome.exceptionOrNull())

@@ -68,6 +68,7 @@ class ContactFullResyncTest {
         val store = object : ContactsOwnerStore {
             override fun contactsOwner() = owner
             override fun setContactsOwner(owner: ReconnectExpectation?) = error("Owner must not change")
+            override fun storedAccount() = owner
         }
         val repo = ContactSyncRepository(db, ContactSyncClient(callFactory = server), cursorStore, store, { origin }) { pair }
         val initial = """{"rows":[{"uid":"one","fn":"Web","rev":1,"future":{"flag":true},"groupIDs":["g"],"emails":[{"value":"a@example.invalid","extra":42}]}],"groups":[{"id":"g","name":"Group","rev":1}]}"""
@@ -119,6 +120,7 @@ class ContactFullResyncTest {
         val owner = object : ContactsOwnerStore {
             override fun contactsOwner() = ReconnectExpectation("previous", TEST_PAIRING.serverUrl)
             override fun setContactsOwner(owner: ReconnectExpectation?) = error("Unexpected adoption")
+            override fun storedAccount() = account
         }
         val repo = ContactSyncRepository(db, ContactSyncClient(callFactory = server), cursorStore, owner) { hosted }
         val groups = GroupSyncRepository(db, GroupsSyncClient(callFactory = server)) { hosted }
@@ -196,5 +198,22 @@ class ContactFullResyncTest {
         repository.sync()
 
         assertEquals(List(12) { "remote-$it" }.toSet() + sent + refused, localUids())
+    }
+
+    /** A replaced or lost server book reports that it never held a contact. That is not the user
+     *  deleting them all. */
+    @Test
+    fun anEmptyServerBook_keepsTheSyncedContacts() = runBlocking {
+        cursorStore.resetCursor(TEST_PAIRING.subscriberId)
+        val empty = ContactSyncRepository(
+            db = db,
+            client = ContactSyncClient(callFactory = FakeContactServer()),
+            cursorStore = cursorStore,
+            pairingProvider = { TEST_PAIRING },
+        )
+
+        assertTrue(empty.sync() is ContactSyncOutcome.Retry)
+
+        assertEquals(setOf("gone"), localUids())
     }
 }

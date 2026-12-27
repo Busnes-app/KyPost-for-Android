@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To check a paused account again as soon as the phone is back online. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
@@ -64,6 +66,12 @@
                 android:name="androidx.emoji2.text.EmojiCompatInitializer"
                 tools:node="remove" />
         </provider>
+
+        <activity
+            android:name=".security.EraseActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask" />
 
         <activity
             android:name=".ThemesActivity"
@@ -166,6 +174,11 @@
         <activity
             android:name=".pgp.DeviceEnrollmentActivity"
             android:exported="false" />
+
+        <activity
+            android:name=".security.PausedActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
 
         <activity
             android:name=".push.PushPairingActivity"

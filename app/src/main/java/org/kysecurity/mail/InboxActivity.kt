@@ -48,6 +48,7 @@ import org.kysecurity.mail.push.PushNotificationDispatcher
 import org.kysecurity.mail.ui.observeSplitPane
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import org.kysecurity.mail.security.AppLockOffer
 import org.kysecurity.mail.security.LockedActivity
 
 class InboxActivity : LockedActivity() {
@@ -239,6 +240,10 @@ class InboxActivity : LockedActivity() {
     }
 
     override fun onStartUnlocked() {
+        if (intent.getBooleanExtra(AppLockOffer.EXTRA_AFTER_SIGN_IN, false)) {
+            intent.removeExtra(AppLockOffer.EXTRA_AFTER_SIGN_IN)
+            AppLockOffer.showIfDue(this)
+        }
         // A failed read clears its overlay; repaint from the cache so the row shows unread again.
         mailRepository.setOverlayListener { runOnUiThread { repaintFromCache() } }
         // Queued first: the refresh after it groups, or not, by the setting it reads.

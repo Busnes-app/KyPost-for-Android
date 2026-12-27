@@ -1,6 +1,11 @@
 package org.kysecurity.mail.contacts
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonTransformingSerializer
 
 /** Matches Mobile_Contact_Sync.md's Contact JSON shape exactly. */
 @Serializable
@@ -88,13 +93,39 @@ data class ContactCustomFieldDto(
     val value: String = "",
 )
 
+/** Refuses a row, and with it the whole reply, that lacks the one descriptive field the server always
+ *  sends ([field], which may be empty). See [ContactSyncPullResponseDto.isComplete]. */
+internal abstract class CompleteRow<T : Any>(rows: KSerializer<T>, private val field: String) :
+    JsonTransformingSerializer<T>(rows) {
+    override fun transformDeserialize(element: JsonElement): JsonElement =
+        if (element is JsonObject && field !in element) throw SerializationException("A row without $field") else element
+}
+
+internal object ChangedContact : CompleteRow<ContactDto>(ContactDto.serializer(), "fn")
+
+/** [isComplete] decides whether a reply may change anything here. */
 @Serializable
 data class ContactSyncPullResponseDto(
-    val cursor: Long = 0,
-    val tooOld: Boolean = false,
-    val changed: List<ContactDto> = emptyList(),
-    val deleted: List<ContactDto> = emptyList(),
-)
+    val cursor: Long,
+    val tooOld: Boolean,
+    /** Both lists are absent exactly when [tooOld]. */
+    val changed: List<@Serializable(with = ChangedContact::class) ContactDto>? = null,
+    val deleted: List<ContactDto>? = null,
+) {
+    /** False for a reply missing what a sync relies on. It is then no acknowledgement of a push and
+     *  no statement about which contacts exist, so nothing is cleared or deleted because of it.
+     *
+     *  A row needs `uid`, `rev` and `fn`; [ChangedContact] refuses one without `fn` before this is asked.
+     *  Nothing else can be required: the server leaves out what is empty (`omitempty`), so a missing list
+     *  or key means that the contact has none, and refusing such a row would block the sync for good. */
+    fun isComplete(): Boolean = cursor >= 0 && (
+        tooOld || (
+            changed != null && deleted != null &&
+                changed.all { it.uid.isNotBlank() && it.rev > 0 && !it.deleted } &&
+                deleted.all { it.uid.isNotBlank() && it.deleted }
+            )
+        )
+}
 
 @Serializable
 data class ContactSyncPushRequestDto(

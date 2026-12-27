@@ -21,6 +21,7 @@ import org.kysecurity.mail.R
 import org.kysecurity.mail.StatusTone
 import org.kysecurity.mail.applyStatusText
 import org.kysecurity.mail.applyThemeToActivity
+import org.kysecurity.mail.hosted.HostedSignIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,7 +45,16 @@ class UnlockActivity : AppCompatActivity() {
         window.applySecureFlag()
         window.applyOverlayProtection()
 
-        // Outside LockedActivity, which is what normally holds a screen back until the startup
+        // Outside LockedActivity, so it carries its own block, and closes by itself when a wipe begins.
+        if (SecurityWipe.wipeOwed(this)) {
+            awaitingStartupVerdict = true
+            startActivity(Intent(this, MainActivity::class.java))
+            finish()
+            return
+        }
+        RemovedAccountCover.finishWhenClosed(this)
+
+        // LockedActivity is also what normally holds a screen back until the startup
         // wipe has ruled. A PIN attempt taken before then feeds the failed-attempt counter that
         // triggers a wipe, while one may already be running.
         if (!SecurityWipe.startupVerdict.isCompleted) {
@@ -95,12 +105,9 @@ class UnlockActivity : AppCompatActivity() {
         lifecycleScope.launch {
             when (val result = pin.usePin { appLockManager.attemptPin(it) }) {
                 is UnlockAttemptResult.Success -> completeUnlock()
-                is UnlockAttemptResult.Wiped -> restartToFirstRun()
-                is UnlockAttemptResult.WipeFailed -> {
-                    // The wipe left its in-progress marker set, so KyPostApp retries it at start.
-                    android.util.Log.e("UnlockActivity", "Wipe incomplete: ${result.failedSteps}")
-                    restartToFirstRun()
-                }
+                is UnlockAttemptResult.LockedAgain -> sayLockedAgain()
+                // The erase screen says it, and the process ends with the wipe.
+                is UnlockAttemptResult.Wiped, is UnlockAttemptResult.WipeFailed -> Unit
                 is UnlockAttemptResult.Rejected -> {
                     errorText.visibility = View.VISIBLE
                     errorText.text = getString(R.string.unlock_wrong_pin)
@@ -121,12 +128,22 @@ class UnlockActivity : AppCompatActivity() {
     private suspend fun completeUnlock() {
         rewrapPairingIfNeeded(this, appLockManager)
         org.kysecurity.mail.pgp.EnrollmentStateWorker.enqueue(this)
-        proceedIntoApp()
+        // Going on would close the screens behind this one, and only a lock screen would come instead.
+        if (appLockManager.isLockedNow()) sayLockedAgain() else proceedIntoApp()
+    }
+
+    private fun sayLockedAgain() {
+        errorText.visibility = View.VISIBLE
+        errorText.text = getString(R.string.unlock_locked_again)
+        submitButton.isEnabled = true
     }
 
     private fun proceedIntoApp() {
+        // Alone, or the screens behind it would come to the front and take its unlock prompt away. It opens
+        // the app itself when it ends.
+        val signIn = HostedSignIn.intentToGoOn(this)
         startActivity(
-            Intent(this, MainActivity::class.java)
+            signIn ?: Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         finish()
@@ -186,11 +203,13 @@ class UnlockActivity : AppCompatActivity() {
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()
 
+        val start = appLockManager.beginUnlock()
         val prompt = BiometricPrompt(
             this,
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return sayLockedAgain()
                     val cipher = result.cryptoObject?.cipher
                     val proof = cipher?.let { CredentialEnvelope.open(unlock.sealed, it) }
                     if (proof == null) {
@@ -202,7 +221,9 @@ class UnlockActivity : AppCompatActivity() {
                         return
                     }
                     // Rejected means an earlier lockout is still running; biometrics skip nothing.
-                    if (appLockManager.unlockWithBiometric(proof) !is UnlockAttemptResult.Success) {
+                    val outcome = appLockManager.unlockWithBiometric(proof, start)
+                    if (outcome is UnlockAttemptResult.LockedAgain) return sayLockedAgain()
+                    if (outcome !is UnlockAttemptResult.Success) {
                         errorText.visibility = View.VISIBLE
                         errorText.text = getString(R.string.unlock_wrong_pin)
                         applyRemainingLockout()
@@ -214,10 +235,5 @@ class UnlockActivity : AppCompatActivity() {
             },
         )
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(unlock.cipher))
-    }
-
-    private fun restartToFirstRun() {
-        // SecurityWipe already ran; this only rebuilds the graphs, and the rebuild blocks.
-        lifecycleScope.launch { AppRestart.relaunch(this@UnlockActivity) }
     }
 }

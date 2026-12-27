@@ -15,10 +15,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -472,30 +475,6 @@ class RelayMailSourceTest {
     }
 
     @Test
-    fun nonDeltaLegacyResponse_stillParsesAsFullSnapshot() {
-        val cursorProvider = FakeMailCursorProvider(storedCursor = null)
-        val body = """
-            {
-              "tabs": ["Work"],
-              "byTab": {"Work": [{"messageId": "m1", "sender": "a@example.com", "subject": "S", "body": "B", "label": "Work", "status": "unread"}]}
-            }
-        """.trimIndent()
-        val callFactory = FakeCallFactory { request -> jsonResponse(request, body) }
-        val source = RelayMailSource(
-            pairingProvider = { testPairing() },
-            cursorProvider = cursorProvider,
-            callFactory = callFactory,
-        )
-
-        val outcome = source.fetchInbox("INBOX", 50)
-
-        val result = (outcome as MailOutcome.Success).value
-        assertTrue(!result.isDelta)
-        assertEquals(1, result.messages.size)
-        assertEquals("", outcome.checkpoint().cursor)
-    }
-
-    @Test
     fun fetchInbox_sendsPairingHeaders_notQueryParams() {
         val cursorProvider = FakeMailCursorProvider(storedCursor = null)
         val callFactory = FakeCallFactory { request ->
@@ -844,6 +823,28 @@ class RelayMailSourceTest {
         assertTrue(outcome is MailOutcome.CertificateMismatch)
     }
 
+    /** A hosted server's rule. The plain route adds clientSideNeeded for older apps; the code wins. */
+    @Test
+    fun send409EncryptionRequired_winsOverClientSideNeeded() {
+        for ((noKey, clientSide) in listOf("""["b@example.com"]""" to "", "[]" to ""","clientSideNeeded":true""")) {
+            val body = """{"error":"Nothing was sent.","code":"encryption_required","recipients":["a@example.com","b@example.com"],"noKey":$noKey$clientSide}"""
+            val source = RelayMailSource(
+                pairingProvider = { testPairing() },
+                cursorProvider = FakeMailCursorProvider(),
+                callFactory = FakeCallFactory { request -> jsonResponse(request, body, code = 409) },
+            )
+
+            val outcome = source.sendMail(MailDraft(to = "a@example.com", subject = "s", body = "b"))
+
+            val expected = if (clientSide.isEmpty()) listOf("b@example.com") else emptyList()
+            assertEquals(
+                MailOutcome.EncryptionRequired(listOf("a@example.com", "b@example.com"), expected, "Nothing was sent."),
+                outcome,
+            )
+            assertTrue("nothing went out, so asking again is safe", outcome.refusedBeforeSending())
+        }
+    }
+
     @Test
     fun send409WithClientSideNeeded_mapsToClientSideNeeded() {
         val body = """{"error":"this account's PGP key is end-to-end protected, so the server cannot sign or encrypt on your behalf","clientSideNeeded":true}"""
@@ -856,6 +857,98 @@ class RelayMailSourceTest {
         val outcome = source.sendMail(MailDraft(to = "a@example.com", subject = "s", body = "b"))
 
         assertTrue("expected ClientSideNeeded, got $outcome", outcome is MailOutcome.ClientSideNeeded)
+    }
+
+    /** No answer means "maybe sent" only once the whole message has gone out. */
+    @Test
+    fun aSendWithoutAnAnswerMayHaveBeenSent() {
+        fun sends(writesTheBody: Boolean, answer: (Request) -> Response): List<MailOutcome<MailSendOutcome>> {
+            val source = RelayMailSource(
+                pairingProvider = { testPairing() },
+                cursorProvider = FakeMailCursorProvider(),
+                callFactory = Call.Factory { request ->
+                    object : OfflineCall(request) {
+                        override fun execute(): Response {
+                            if (writesTheBody) request.body!!.writeTo(okio.Buffer())
+                            return answer(request)
+                        }
+                        override fun enqueue(responseCallback: Callback) = error("not used")
+                        override fun cancel() = Unit
+                        override fun isExecuted() = false
+                        override fun isCanceled() = false
+                        override fun clone(): Call = this
+                    }
+                },
+            )
+            val draft = MailDraft(to = "a@example.com", subject = "s", body = "b")
+            val encrypted = ClientEncryptedMessage(
+                from = "me@example.com", to = listOf("a@example.com"), cc = emptyList(), bcc = emptyList(),
+                deliveries = emptyList(), sentCopy = "x", signed = false,
+            )
+            return listOf(source.sendMail(draft), source.sendMail(draft.copy(sendDelay = true)), source.sendClientEncrypted(encrypted))
+        }
+        val maybe = listOf(false, true, false).map { MailOutcome.SendUnanswered(held = it) }
+        val timeout = { _: Request -> throw java.net.SocketTimeoutException("timeout") }
+
+        assertEquals(maybe, sends(writesTheBody = true, timeout))
+        assertEquals(List(3) { MailOutcome.UpstreamFailure("timeout") }, sends(writesTheBody = false, timeout))
+        for (code in listOf(504, 524)) assertEquals(maybe, sends(writesTheBody = true) { jsonResponse(it, "<html>", code) })
+        // An answer from the server itself is one, also when it says no.
+        for (code in listOf(400, 429, 502, 503)) {
+            assertTrue(sends(writesTheBody = true) { jsonResponse(it, "no", code) }.none { it is MailOutcome.SendUnanswered })
+        }
+        assertTrue(sends(writesTheBody = true) { jsonResponse(it, setupRequired, 403) }.all { it is MailOutcome.EncryptionSetupRequired })
+    }
+
+    /** What still waits in this app has not gone out. */
+    @Test
+    fun aMessageCountsAsWrittenOnlyOnceItLeftTheApp() {
+        val stuck = object : okio.Sink {
+            override fun write(source: okio.Buffer, byteCount: Long): Unit = throw java.io.IOException("broken pipe")
+            override fun flush() = Unit
+            override fun timeout() = okio.Timeout.NONE
+            override fun close() = Unit
+        }
+        val body = SendBody("short".toRequestBody(null))
+        assertThrows(java.io.IOException::class.java) { body.writeTo(stuck.buffer()) }
+        assertFalse(body.written)
+
+        body.writeTo(okio.Buffer())
+        assertTrue(body.written)
+    }
+
+    /** These wait for mail servers behind the relay, longer than an ordinary answer may take. */
+    @Test
+    fun callsThatWaitForAnotherServerMayTakeLonger() {
+        val slow = mutableListOf<String>()
+        val quick = mutableListOf<String>()
+        val source = RelayMailSource(
+            pairingProvider = { testPairing() },
+            cursorProvider = FakeMailCursorProvider(),
+            callFactory = FakeCallFactory { request ->
+                (if (request.tag(org.kysecurity.mail.SlowReply::class.java) != null) slow else quick) += request.url.encodedPath
+                jsonResponse(request, "{}")
+            },
+        )
+        val draft = MailDraft(to = "a@example.com", subject = "s", body = "b")
+        source.sendMail(draft)
+        source.sendClientEncrypted(
+            ClientEncryptedMessage(
+                from = "me@example.com", to = listOf("a@example.com"), cc = emptyList(), bcc = emptyList(),
+                deliveries = emptyList(), sentCopy = "x", signed = false,
+            ),
+        )
+        source.saveDraft(draft)
+        source.saveClientEncryptedDraft(ClientEncryptedDraft("a@example.com", "x"))
+        source.downloadAttachment("1", "INBOX", 0)
+        source.answerInvite("1", "INBOX", 0, Rsvp.entries.first(), testPairing().mailAccount())
+        source.fetchInbox("INBOX", 50)
+
+        assertEquals(
+            listOf("/api/mail/send", "/api/mail/send-pgp", "/api/mail/draft", "/api/mail/draft", "/api/mail/attachment", "/api/calendar/rsvp"),
+            slow,
+        )
+        assertEquals(listOf("/api/inbox"), quick)
     }
 
     /** OkHttp re-sends an ordinary POST whose connection failed after the request went out. */
@@ -996,6 +1089,20 @@ class RelayMailSourceTest {
     }
 
     @Test
+    fun send422FromTheSafetyChecks_showsTheServersSentence() {
+        fun answer(body: String) = RelayMailSource(
+            pairingProvider = { testPairing() },
+            cursorProvider = FakeMailCursorProvider(),
+            callFactory = FakeCallFactory { request -> jsonResponse(request, body, code = 422) },
+        ).sendMail(MailDraft(to = "a@example.com", subject = "s", body = "b"))
+
+        val refused = answer("""{"ok":false,"code":"send_safety","error":"Files can't go there."}""")
+        assertEquals("Files can't go there.", (refused as MailOutcome.BadRequest).message)
+        assertTrue(answer("""{"code":"something_else","error":"x"}""") is MailOutcome.UpstreamFailure)
+        assertTrue(answer("no JSON") is MailOutcome.UpstreamFailure)
+    }
+
+    @Test
     fun resendWithFallback_differsOnlyInAllowPickupFallback() {
         val callFactory = BodyRecordingCallFactory { request ->
             jsonResponse(request, """{"ok":true,"sentSaved":true,"warning":""}""")
@@ -1120,7 +1227,7 @@ class RelayMailSourceTest {
               {"messageId":"1","sender":"a@example.com","subject":"[Encrypted] Email Sent by KyPost",
                "pgpEncrypted":true,"pgpSigned":true,"pgpVerified":true,"pgpSignerFingerprint":"ABCD"},
               {"messageId":"2","sender":"b@example.com","subject":"plain"}
-            ]},"cursor":"7"}
+            ]},"cursor":"7","delta":false,"removed":[]}
         """.trimIndent()
         val source = RelayMailSource(
             pairingProvider = { testPairing() },
@@ -1262,11 +1369,11 @@ class RelayMailSourceTest {
         assertFalse((ignored as MailOutcome.Success).value.calendarReplySent)
         assertFalse(send("""{"ok":true,"calendarReply":false}""").let { (it as MailOutcome.Success).value.calendarReplySent })
         // Not a JSON boolean: the reply is not understood, so it is not a success either.
-        assertTrue(send("""{"ok":true,"calendarReply":"yes"}""") is MailOutcome.UpstreamFailure)
+        assertEquals(MailOutcome.SendUnanswered(held = false), send("""{"ok":true,"calendarReply":"yes"}"""))
         // A quoted boolean is a string, not the ack; kotlinx would otherwise coerce it.
         listOf("\"true\"", "\"false\"", "1", "null").forEach { value ->
             val outcome = send("""{"ok":true,"calendarReply":$value}""")
-            assertEquals(value, MailOutcome.UpstreamFailure("Malformed send response"), outcome)
+            assertEquals(value, MailOutcome.SendUnanswered(held = false), outcome)
         }
     }
 
@@ -1358,6 +1465,7 @@ class RelayMailSourceTest {
                     ClientEncryptedDelivery(listOf("carol@example.com"), "MIME-B"),
                 ),
                 sentCopy = "MIME-SENT",
+                signed = false,
             ),
         )
 
@@ -1369,6 +1477,8 @@ class RelayMailSourceTest {
         assertEquals("MIME-SENT", sent.sentCopy)
         assertEquals(true, sent.sentCopyEncrypted)
         assertEquals(OUTER_PLACEHOLDER_SUBJECT, sent.subject)
+        // From a masked address the server takes only mail that says it is unsigned: never left out.
+        assertTrue(callFactory.bodies.single(), "\"signed\":false" in callFactory.bodies.single())
     }
 
     private fun clientEncrypted(materialGeneration: Long? = null) = ClientEncryptedMessage(
@@ -1378,6 +1488,7 @@ class RelayMailSourceTest {
         bcc = emptyList(),
         deliveries = listOf(ClientEncryptedDelivery(listOf("alice@example.com"), "MIME")),
         sentCopy = "SENT",
+        signed = true,
         materialGeneration = materialGeneration,
     )
 
@@ -1442,6 +1553,7 @@ class RelayMailSourceTest {
                 bcc = emptyList(),
                 deliveries = listOf(ClientEncryptedDelivery(listOf("alice@example.com"), "MIME")),
                 sentCopy = "SENT",
+                signed = true,
             ),
         )
 
@@ -1689,8 +1801,8 @@ class RelayMailSourceTest {
         ).sendMail(MailDraft(to = "a@example.invalid", subject = "S", body = "B", sendAt = sendAt))
 
         val later = java.time.Instant.parse("2026-10-20T08:00:00Z")
-        assertTrue(sendAnswering(202, """{"scheduled":true,"sendAt":"2026-10-20T08:00:00Z"}""", null) is MailOutcome.UpstreamFailure)
-        assertTrue(sendAnswering(202, """{"scheduled":false}""", later) is MailOutcome.UpstreamFailure)
+        assertTrue(sendAnswering(202, """{"scheduled":true,"sendAt":"2026-10-20T08:00:00Z"}""", null) is MailOutcome.SendUnanswered)
+        assertTrue(sendAnswering(202, """{"scheduled":false}""", later) is MailOutcome.SendUnanswered)
         // A relay older than #388 sends at once. It went, so it is not a failure to retry.
         val sentNow = (sendAnswering(200, """{"ok":true,"sentSaved":true}""", later) as MailOutcome.Success).value
         assertNull(sentNow.scheduledAt)
@@ -1755,9 +1867,9 @@ class RelayMailSourceTest {
             callFactory = FakeCallFactory { request -> jsonResponse(request, body, 202) },
         ).sendMail(MailDraft(to = "a@example.invalid", subject = "S", body = "B", sendDelay = true))
 
-        assertTrue(holdAnswering("""{"scheduled":true,"sendAt":"2026-10-20T08:00:30Z","delayed":true}""") is MailOutcome.UpstreamFailure)
-        assertTrue(holdAnswering("""{"scheduled":true,"id":"../x","sendAt":"2026-10-20T08:00:30Z","delayed":true}""") is MailOutcome.UpstreamFailure)
-        assertTrue(holdAnswering("""{"scheduled":true,"id":"h-1","sendAt":"2026-10-20T08:00:30Z"}""") is MailOutcome.UpstreamFailure)
+        assertTrue(holdAnswering("""{"scheduled":true,"sendAt":"2026-10-20T08:00:30Z","delayed":true}""") is MailOutcome.SendUnanswered)
+        assertTrue(holdAnswering("""{"scheduled":true,"id":"../x","sendAt":"2026-10-20T08:00:30Z","delayed":true}""") is MailOutcome.SendUnanswered)
+        assertTrue(holdAnswering("""{"scheduled":true,"id":"h-1","sendAt":"2026-10-20T08:00:30Z"}""") is MailOutcome.SendUnanswered)
     }
 
     @Test
@@ -1850,10 +1962,13 @@ class RelayMailSourceTest {
         ).ownAddresses()
 
         val both = """{"mailboxes":[{"id":"b","kind":"extra","addresses":[{"address":"team@example.invalid"}]},
-            {"id":"a","kind":"primary","addresses":[{"address":"x7k2@mask.example.invalid","kind":"masked"},{"address":"me@example.invalid","kind":"primary"}]}]}"""
-        assertEquals("primary first", listOf("me@example.invalid", "x7k2@mask.example.invalid"), (addressesAnswering(200, both) as MailOutcome.Success).value)
-        assertEquals(emptyList<String>(), (addressesAnswering(200, """{"mailboxes":[]}""") as MailOutcome.Success).value)
-        assertEquals(emptyList<String>(), (addressesAnswering(404, "404 page not found") as MailOutcome.Success).value)
+            {"id":"a","kind":"primary","addresses":[{"address":"x7k2@mask.example.invalid","kind":"alias","masked":true},{"address":"me@example.invalid","kind":"primary"}]}]}"""
+        val own = (addressesAnswering(200, both) as MailOutcome.Success).value
+        assertEquals("primary first", listOf("me@example.invalid", "x7k2@mask.example.invalid"), own.addresses)
+        assertTrue(own.isMasked("X7K2+a@mask.example.invalid"))
+        assertFalse(own.isMasked("me@example.invalid"))
+        assertEquals(emptyList<String>(), (addressesAnswering(200, """{"mailboxes":[]}""") as MailOutcome.Success).value.addresses)
+        assertEquals(emptyList<String>(), (addressesAnswering(404, "404 page not found") as MailOutcome.Success).value.addresses)
         assertFalse(addressesAnswering(503, "mailbox authority is unavailable") is MailOutcome.Success)
     }
 
@@ -2007,7 +2122,7 @@ class RelayMailSourceTest {
 
     @Test
     fun inboxRequest_asksForPreviews() {
-        val (source, calls) = sourceAnswering("""{"tabs": [], "byTab": {}, "cursor": "c1", "delta": false}""")
+        val (source, calls) = sourceAnswering("""{"tabs": [], "byTab": {}, "cursor": "c1", "delta": false, "removed": []}""")
 
         source.fetchInbox("INBOX", 50)
 
@@ -2022,7 +2137,7 @@ class RelayMailSourceTest {
                 {"messageId": "1", "subject": "s", "preview": "Lunch at noon?"},
                 {"messageId": "2", "subject": "s", "preview": "$long"},
                 {"messageId": "3", "subject": "s", "body": "<b>legacy body</b>"}
-            ]}, "cursor": "c1", "delta": false}""",
+            ]}, "cursor": "c1", "delta": false, "removed": []}""",
         )
 
         val byId = (source.fetchInbox("INBOX", 50) as MailOutcome.Success).value.messages.associateBy { it.id }
@@ -2038,7 +2153,7 @@ class RelayMailSourceTest {
         val (source, _) = sourceAnswering(
             """{"tabs": ["T"], "byTab": {"T": [
                 {"messageId": "1", "subject": "s", "pgpEncrypted": true, "preview": "decrypted words"}
-            ]}, "cursor": "c1", "delta": false}""",
+            ]}, "cursor": "c1", "delta": false, "removed": []}""",
         )
 
         val email = (source.fetchInbox("INBOX", 50) as MailOutcome.Success).value.messages.single()
@@ -2241,5 +2356,85 @@ class RelayMailSourceTest {
 
         assertTrue(source.answerInvite("m", "", 1, Rsvp.ACCEPTED, account) is CalendarAnswer.Failed)
         assertEquals(emptyList<String>(), calls.urls)
+    }
+
+    /** A partial answer is not "the mailbox is empty": the reconcile that follows would delete it. */
+    @Test
+    fun fetchInbox_refusesAnAnswerMissingASyncField() {
+        val whole = mapOf(
+            "tabs" to "[]", "byTab" to """{"T": [{"messageId": "1", "subject": "s"}]}""",
+            "cursor" to "\"c1\"", "delta" to "false", "removed" to "[]",
+        )
+        fun answer(fields: Map<String, String>) = fields.entries.joinToString(",", "{", "}") { "\"${it.key}\": ${it.value}" }
+        assertTrue(sourceAnswering(answer(whole)).first.fetchInbox("INBOX", 50) is MailOutcome.Success)
+
+        for (body in whole.keys.map { answer(whole - it) } + "{}" + """{"error": "maintenance"}""" +
+            answer(whole + ("byTab" to """{"T": [{"subject": "s"}]}"""))) {
+            val outcome = sourceAnswering(body).first.fetchInbox("INBOX", 50)
+            assertTrue("$body gave $outcome", outcome is MailOutcome.UpstreamFailure)
+        }
+    }
+
+    /** The server's answer while the account has no mailbox: nothing about the mail held here. */
+    @Test
+    fun fetchInbox_anUnconfiguredMailboxIsNotAnEmptyOne() {
+        val outcome = sourceAnswering("""{"tabs": ["T"], "byTab": {"T": []}}""").first.fetchInbox("INBOX", 50)
+
+        assertTrue("got $outcome", outcome is MailOutcome.NotConfigured)
+    }
+
+    @Test
+    fun fetchOlder_refusesAnAnswerWithoutAListing() {
+        for (body in listOf("{}", """{"byTab": {"T": [{"subject": "s"}]}, "hasMore": false}""")) {
+            val outcome = sourceAnswering(body).first.fetchOlder("INBOX", 50, "41")
+            assertTrue("$body gave $outcome", outcome is MailOutcome.UpstreamFailure)
+        }
+    }
+
+    @Test
+    fun mailboxAddresses_areThoseOfEveryMailboxOfThatAccount_andAnErrorIsNotNone() {
+        val account = testPairing().mailAccount()
+        fun answering(code: Int, body: String, of: MailAccount = account) = RelayMailSource(
+            { testPairing() }, FakeMailCursorProvider(), callFactory = FakeCallFactory { request -> jsonResponse(request, body, code) },
+        ).mailboxAddresses(of)
+
+        val both = """{"mailboxes":[{"id":"b","kind":"extra","addresses":[{"address":"team@second.invalid"}]},
+            {"id":"a","kind":"primary","addresses":[{"address":"me@example.invalid","kind":"primary"}]}]}"""
+        assertEquals(listOf("team@second.invalid", "me@example.invalid"), (answering(200, both) as MailOutcome.Success).value)
+        assertTrue(answering(404, "404 page not found") !is MailOutcome.Success)
+        assertTrue(answering(200, both, account.copy(subscriberId = "another")) !is MailOutcome.Success)
+    }
+
+    @Test
+    fun aFullLookupLimitIsNotALockout() {
+        val outcome = RelayMailSource(
+            { testPairing() }, FakeMailCursorProvider(),
+            callFactory = FakeCallFactory { request -> jsonResponse(request, """{"code":"key_lookup_limit"}""", 429) },
+        ).sendMail(MailDraft(to = "a@example.invalid", subject = "s", body = "b"), null)
+        assertEquals(KEY_LOOKUP_LIMIT_MESSAGE, outcome.userFacingMessage())
+    }
+
+    /** Checked on the pairing that signs the request, so a pairing swapped in meanwhile sends nothing. */
+    @Test
+    fun anEncryptedMessageLeavesOnlyAsTheAccountItWasCheckedFor() {
+        val factory = FakeCallFactory { request -> jsonResponse(request, """{"sentSaved":true}""") }
+        val source = RelayMailSource({ testPairing() }, FakeMailCursorProvider(), callFactory = factory)
+        val message = ClientEncryptedMessage("me@example.invalid", listOf("a@example.invalid"), emptyList(), emptyList(), emptyList(), "", signed = true)
+        val another = message.copy(account = testPairing().mailAccount().copy(serverUrl = "https://another.example.com"))
+        assertTrue(source.sendClientEncrypted(another) is MailOutcome.Unauthorized)
+        assertEquals(0, factory.requests.size)
+        assertTrue(source.sendClientEncrypted(message.copy(account = testPairing().mailAccount())) is MailOutcome.Success)
+    }
+
+    @Test
+    fun aReadableDraftNeverGoesToAHostedServer() {
+        val callFactory = BodyRecordingCallFactory { request -> jsonResponse(request, """{"ok":true}""") }
+        val source = RelayMailSource(
+            pairingProvider = { testPairing().copy(serverUrl = "https://mail.krotri.app") },
+            cursorProvider = FakeMailCursorProvider(),
+            callFactory = callFactory,
+        )
+        assertTrue(source.saveDraft(MailDraft(to = "bob@example.com", subject = "hi", body = "hello")) is MailOutcome.BadRequest)
+        assertEquals(0, callFactory.bodies.size)
     }
 }

@@ -61,6 +61,9 @@ internal class HostedBookSync(
                 if (baseline != null) {
                     require(response["book"] != JsonNull || (web.revision == baseline.revision && baseline.rows.isEmpty() && baseline.groups.isEmpty()))
                     if (web.revision == record.revision) require(baseline.plain.contentEquals(web.plain))
+                } else {
+                    // A first sync that finds no book says nothing about contacts already synced here.
+                    require(!emptyBookContradicts(response, db.contactDao().getAll().any { it.rev > 0 }))
                 }
                 var final = web
                 if (pending.isNotEmpty()) {
@@ -138,3 +141,7 @@ internal class HostedBookSync(
             error("Address book changed during sync")
         }
 }
+
+/** True when the server holds no book at all while this device holds [syncedContacts]. */
+internal fun emptyBookContradicts(response: JsonObject, syncedContacts: Boolean): Boolean =
+    response["book"] == JsonNull && syncedContacts

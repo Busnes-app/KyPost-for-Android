@@ -60,6 +60,10 @@ class MfaChallengeTracker(context: Context) {
         synchronized(lock) { prefs.edit().remove(challengeId).commit() }
     }
 
+    /** For an account that is leaving. False when it is not on disk. What is still written after this
+     *  belongs to a session that has ended, and [PushReceiver.show] takes it back. */
+    fun clearAll(): Boolean = synchronized(lock) { prefs.edit().clear().commit() }
+
     /** [previousAlertAtEpochMs] lets a caller that posts nothing put the cooldown back. */
     data class AlertDecision(val suppress: Boolean, val previousAlertAtEpochMs: Long)
 

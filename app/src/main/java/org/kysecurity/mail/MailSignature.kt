@@ -88,6 +88,40 @@ internal fun withSignature(bodyHtml: String, signatureText: String): String {
     return if (bodyHtml.isBlank() || bodyHtml.startsWith("<br>")) block + bodyHtml else bodyHtml + block
 }
 
+/** [bodyHtml] without the signature [withSignature] put in, if its lines still stand there unedited;
+ *  otherwise unchanged. Looks only above the quoted or forwarded message, which stays as it is. */
+internal fun withoutSignature(bodyHtml: String, signatureText: String): String {
+    if (signatureText.isBlank()) return bodyHtml
+    val end = quoteStart(bodyHtml)
+    val own = bodyHtml.substring(0, end)
+    // As inserted, and as the editor writes it back: with quotes and apostrophes as they are.
+    val inserted = normalizeSignature(signatureText).split('\n').joinToString("<br>", transform = ::escapeHtml)
+    for (lines in listOf(inserted, inserted.replace("&quot;", "\"").replace("&#39;", "'"))) {
+        val whole = Regex("(?:(?:<br>){1,2}|^|(?<=>))" + Regex.escape(lines) + "(?=<|$)")
+        val found = whole.findAll(own).lastOrNull() ?: continue
+        return own.removeRange(found.range) + bodyHtml.substring(end)
+    }
+    return bodyHtml
+}
+
+/** [bodyHtml] for a masked From: without the [inserted] signature, or the [current] one of the
+ *  settings where a draft holds that. True with it when text of the user's own is left, above or
+ *  below a quote: it may name them, as an edited signature does. A forwarded message counts as such
+ *  text, since nothing marks where it ends. */
+internal fun takeSignatureOut(bodyHtml: String, inserted: String, current: String): Pair<String, Boolean> {
+    val first = withoutSignature(bodyHtml, inserted)
+    val without = if (first == bodyHtml) withoutSignature(bodyHtml, current) else first
+    val own = org.jsoup.Jsoup.parseBodyFragment(without).body()
+    own.select("blockquote").remove()
+    return without to own.text().isNotBlank()
+}
+
+private fun quoteStart(html: String): Int =
+    listOf("<blockquote", FORWARD_LINE).map { html.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: html.length
+
+/** Opens the header block of a forwarded message. */
+internal const val FORWARD_LINE = "---------- Forwarded message ----------"
+
 private fun escapeHtml(text: String): String = buildString {
     for (c in text) {
         when (c) {

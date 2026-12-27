@@ -445,8 +445,8 @@ class EmailDetailActivityTest {
         success = "#267442",
     )
 
-    /** An email that only sets its own text color (the "black text on the app's default dark
-     *  background" half of the reported bug) — the wildcard `!important` override must still win. */
+    /** For the override itself, without a paper: whatever the body holds, the wildcard rules win.
+     *  [renderableBody] gives a message like this one its paper instead (`MailPaperTest`). */
     private val emailWithOwnTextColorOnly =
         """<div style="color:#000000">Hello, this text sets its own black color.</div>"""
 
@@ -698,11 +698,14 @@ class EmailDetailActivityTest {
         ReadOutcome.UnsealFailed("could not open"),
         ReadOutcome.NoEncryptedContent,
         ReadOutcome.DecryptFailed("bad padding"),
+        ReadOutcome.MoreAddresses(20),
     )
 
     @Test
-    fun showsRetryButton_isTrueOnlyForFetchFailed() {
+    fun showsRetryButton_isTrueForAFailedFetchAndForChangedKeys() {
         assertTrue(showsRetryButton(ReadOutcome.FetchFailed("network error")))
+        assertTrue(showsRetryButton(ReadOutcome.KeysChanged))
+        assertTrue(showsRetryButton(ReadOutcome.DecryptFailed("the list could not be loaded", tryAgain = true)))
     }
 
     @Test
@@ -727,6 +730,8 @@ class EmailDetailActivityTest {
         ReadOutcome.UnsealFailed("could not open"),
         ReadOutcome.FetchFailed("network error"),
         ReadOutcome.DecryptFailed("bad padding"),
+        ReadOutcome.KeysChanged,
+        ReadOutcome.MoreAddresses(20),
     )
 
     @Test
@@ -876,7 +881,7 @@ class EmailDetailActivityTest {
                 blockExternalResources(html, keepImages, keepInlineDataImages = true),
             )
             assertTrue(blocked.getElementById("literal")!!.hasAttr("src"))
-            assertFalse("CID bypassed aggregate budget", blocked.getElementById("cid")!!.hasAttr("src"))
+            assertFalse("CID bypassed aggregate budget", blocked.getElementById("cid")!!.attr("src").contains("base64"))
         }
     }
 
@@ -891,7 +896,7 @@ class EmailDetailActivityTest {
                 blockExternalResources(html, keepImages, keepInlineDataImages = true),
             )
             assertEquals(exact, blocked.getElementById("exact")!!.attr("src"))
-            assertFalse(blocked.getElementById("extra")!!.hasAttr("src"))
+            assertFalse(blocked.getElementById("extra")!!.attr("src").contains("base64"))
         }
     }
 
@@ -905,13 +910,43 @@ class EmailDetailActivityTest {
             blockExternalResources(html, keepImages = true, keepInlineDataImages = true),
         )
         for (id in listOf("https", "http", "relative")) assertTrue(blocked.getElementById(id)!!.hasAttr("src"))
-        for (id in listOf("svg", "obfuscated")) assertFalse(blocked.getElementById(id)!!.hasAttr("src"))
+        for (id in listOf("svg", "obfuscated")) assertFalse(blocked.getElementById(id)!!.attr("src").contains("base64"))
         assertFalse(blocked.getElementById("srcset")!!.hasAttr("srcset"))
 
         // The decrypted opt-in must not rewrite the existing plaintext Show images behavior.
         val plaintext = blockExternalResources(html, keepImages = true)
         assertTrue(plaintext.contains("data:image/svg+xml"))
         assertTrue(plaintext.contains("srcset"))
+    }
+
+    @Test
+    fun renderableBody_backgroundPictureWaitsForShowImages() {
+        val palette = DEFAULT_THEME_CHOICE.pair.light
+        for (url in listOf("https://example.test/a.png", "http://example.test/a.png", "//example.test/a.png")) {
+            for (tag in listOf("table", "tr", "td", "th")) for (decrypted in listOf(false, true)) {
+                val cell = if (tag == "table") "<table background=\"$url\"><tr><td>Hi</td></tr></table>"
+                else if (tag == "tr") "<table><tr background=\"$url\"><td>Hi</td></tr></table>"
+                else "<table><tr><$tag background=\"$url\">Hi</$tag></tr></table>"
+                val body = renderableBody(cell, palette, "", isDark = false, keepInlineDataImages = decrypted)
+                assertFalse(body.stripped, body.stripped.contains("example.test"))
+                assertTrue(body.withImages, body.withImages.contains("background=\"$url\""))
+                assertTrue("the only picture must still offer Show images", body.hasRemoteImages)
+            }
+        }
+    }
+
+    @Test
+    fun renderableBody_backgroundThatShowsNoRemotePictureOffersNothing() {
+        val palette = DEFAULT_THEME_CHOICE.pair.light
+        val cells = listOf("data:image/png;base64,AAAA", "cid:a", "a.png", "file:///a.png", "content://a/b", "", " https://example.test/a")
+            .map { "<table><tr><td background=\"$it\">Hi</td></tr></table>" } +
+            """<div background="https://example.test/a">Hi</div>"""
+        for (html in cells) for (decrypted in listOf(false, true)) {
+            val body = renderableBody(html, palette, "", isDark = false, keepInlineDataImages = decrypted)
+            assertFalse(html, body.hasRemoteImages)
+            assertFalse(html, body.withImages.contains("background=\""))
+            assertTrue(html, body.withImages.contains("Hi"))
+        }
     }
 
     @Test
@@ -932,7 +967,7 @@ class EmailDetailActivityTest {
             keepInlineDataImages = true,
         )
 
-        assertTrue(blocked, !blocked.contains("data:"))
+        for (payload in listOf("base64", "PHN2Zz4=", "text/html")) assertFalse(blocked, blocked.contains(payload))
     }
 
     @Test

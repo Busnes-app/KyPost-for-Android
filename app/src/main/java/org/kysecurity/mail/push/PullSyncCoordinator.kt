@@ -31,8 +31,6 @@ class PullSyncCoordinator(
     private val refreshCapabilities: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val askPauseMs: Long = ASK_PAUSE_MS,
-    /** [RevokedAccount.eraseIfRevoked]. */
-    private val eraseIfRevoked: suspend (PairingData, session: Long) -> Boolean = { _, _ -> false },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -89,7 +87,7 @@ class PullSyncCoordinator(
         if (capabilitiesRestated.compareAndSet(false, true)) refreshCapabilities()
         val now = clock()
         val heartbeat = state.deliveryMode == DeliveryMode.PUSH
-        if (heartbeat && !evenIfHealthy && now - pushQuietSince(state) < PUSH_QUIET_THRESHOLD_MS) return PullOutcome.PushHealthy
+        if (heartbeat && !evenIfHealthy && !state.registrationOwed && now - pushQuietSince(state) < PUSH_QUIET_THRESHOLD_MS) return PullOutcome.PushHealthy
 
         val endpoint = resolvePullEndpoint(pairing.serverUrl, state.pullEndpoint)
         if (endpoint.isBlank()) return PullOutcome.Failed("Server URL is not valid")
@@ -119,7 +117,6 @@ class PullSyncCoordinator(
                 minCreatedAtEpochMs = if (heartbeat) now - 2 * PUSH_QUIET_THRESHOLD_MS else 0L,
             )
             is PullResult.Unauthorized -> {
-                if (result.deviceRevoked && eraseIfRevoked(pairing, session)) return PullOutcome.NotPaired
                 repository.updateSyncState(lastSyncAtEpochMs = null, syncError = result.message)
                 PullOutcome.Unauthorized
             }
@@ -135,7 +132,8 @@ class PullSyncCoordinator(
     }
 
     /** A device that has never seen a push counts from its registration: that is the last moment
-     *  the relay was proven reachable, and it gives a fresh token the threshold to deliver. */
+     *  the relay was proven reachable, and it gives a fresh token the threshold to deliver. Not asked while
+     *  the server has no address to push to ([PushState.registrationOwed]). */
     private fun pushQuietSince(state: PushState): Long =
         state.lastPushReceivedAtEpochMs ?: state.lastTokenSyncAtEpochMs ?: 0L
 

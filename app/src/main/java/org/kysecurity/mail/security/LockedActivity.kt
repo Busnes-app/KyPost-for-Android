@@ -1,13 +1,18 @@
 package org.kysecurity.mail.security
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
+import android.view.inspector.WindowInspector
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.kysecurity.mail.BuildConfig
 
@@ -28,6 +33,114 @@ abstract class LockedActivity : AppCompatActivity() {
     /** False for a screen that routes on and finishes itself: the startup notices are one-shot for
      *  the whole process, so such a screen would spend the latch on a dialog nobody ever sees. */
     protected open val showsStartupNotices: Boolean = true
+
+    /** True only for the screens that explain a pause or lead out of it, and show no mail. */
+    protected open val openWhilePaused: Boolean = false
+
+    /** Hidden behind [PausedActivity] but kept, so an open draft survives the pause. */
+    private var covered = false
+
+    /** [onStartUnlocked] was skipped for a pause and is still owed. */
+    private var startOwed = false
+
+    /** This screen's place in [RemovedAccountCover]. */
+    private var number = 0
+
+    private fun isPaused(): Boolean = !openWhilePaused && accountPaused()
+
+    private fun accountPaused(): Boolean = !org.kysecurity.mail.demo.DemoMode.isActive() &&
+        org.kysecurity.mail.push.PushRuntime.graph(this).access.isPaused
+
+    private fun applyPause() {
+        if (isFinishing || redirectedToUnlock) return
+        val paused = isPaused()
+        if (paused && !covered) {
+            covered = true
+            window.decorView.visibility = View.INVISIBLE
+            hideDialogs()
+            startActivity(Intent(this, PausedActivity::class.java))
+        } else if (!paused && covered) {
+            covered = false
+            window.decorView.visibility = View.VISIBLE
+            showDialogs()
+            if (startOwed) {
+                startOwed = false
+                onStartUnlocked()
+            }
+        }
+    }
+
+    /** What had the focus before [coverForReturn], or null. */
+    private var focusBefore: View? = null
+
+    private val content: View get() = findViewById(android.R.id.content)
+
+    /** Before the first frame after a return to the app: the stored mail waits for the server's answer. The
+     *  content and not the whole window, which Android makes visible again by itself on a resume. */
+    private fun coverForReturn() {
+        val waits = !openWhilePaused && !org.kysecurity.mail.demo.DemoMode.isActive() &&
+            org.kysecurity.mail.push.PushRuntime.graph(this).access.awaitsReturn
+        if (!waits) return uncover()
+        focusBefore = currentFocus ?: focusBefore
+        content.visibility = View.INVISIBLE
+        hideDialogs()
+    }
+
+    private suspend fun uncoverWhenAnswered() {
+        if (content.visibility == View.VISIBLE) return
+        org.kysecurity.mail.push.PushRuntime.graph(this).access.awaitReturn()
+        // First, or the mail would show for a frame when the answer is a pause.
+        applyPause()
+        uncover()
+    }
+
+    private fun uncover() {
+        if (content.visibility == View.VISIBLE) return
+        content.visibility = View.VISIBLE
+        showDialogs()
+        focusBefore?.requestFocus()
+        focusBefore = null
+    }
+
+    /** What [hideDialogs] hid. */
+    private val hiddenDialogs = mutableListOf<View>()
+
+    /** Dialogs and menus are windows of their own, and some show addresses. Hidden, not closed: what was
+     *  typed there stays. */
+    private fun hideDialogs() {
+        for (view in WindowInspector.getGlobalWindowViews()) {
+            if (view === window.decorView || view.visibility != View.VISIBLE || !view.context.belongsHere()) continue
+            view.visibility = View.INVISIBLE
+            hiddenDialogs += view
+        }
+    }
+
+    /** Only once neither a pause nor a return hides the screen. */
+    private fun showDialogs() {
+        if (covered || content.visibility != View.VISIBLE) return
+        hiddenDialogs.forEach { it.visibility = View.VISIBLE }
+        hiddenDialogs.clear()
+    }
+
+    private tailrec fun Context.belongsHere(): Boolean = when {
+        this === this@LockedActivity -> true
+        this is ContextWrapper && baseContext != null -> baseContext.belongsHere()
+        else -> false
+    }
+
+    /** While the screen is open: without a connection no request goes out that would find the day over. In
+     *  steps, because a confirmation or another pairing moves the end, and a delay stands still while the
+     *  phone sleeps. */
+    private suspend fun coverWhenTimeIsUp() {
+        org.kysecurity.mail.push.PushRuntime.graph(this).access.state.collectLatest {
+            while (true) {
+                // A pause is saved by asking, and each screen that shows mail follows what is saved.
+                if (accountPaused()) applyPause()
+                val left = org.kysecurity.mail.push.PushRuntime.graph(this).access.timeLeftMs()?.takeIf { it > 0 }
+                kotlinx.coroutines.delay(minOf(left ?: TIME_STEP_MS, TIME_STEP_MS))
+            }
+        }
+    }
 
     /** [AppLockManager.isLockedNow], not the flow value: the grace window may have expired. */
     protected fun isLocked(): Boolean = SecurityRuntime.graph(this).appLockManager.isLockedNow()
@@ -52,9 +165,27 @@ abstract class LockedActivity : AppCompatActivity() {
             // harvesting taps meant for us. See [applyOverlayProtection].
             window.applyOverlayProtection()
         }
+        number = RemovedAccountCover.numberOf(savedInstanceState, keepRestored = openWhilePaused)
+        if (RemovedAccountCover.state.value.hasClosed(number)) {
+            redirectedToUnlock = true
+            if (isTaskRoot) startActivity(Intent(this, org.kysecurity.mail.MainActivity::class.java))
+            finish()
+            return
+        }
+        lifecycleScope.launch {
+            // Not only while started: a screen behind others is closed just the same.
+            RemovedAccountCover.state.collect { if (it.hasClosed(number)) finish() }
+        }
         if (!passesStartupTripwire()) return
         redirectToUnlockIfLocked()
         if (redirectedToUnlock || isFinishing) return
+        if (isPaused()) {
+            // Never built, so there is nothing to keep: the paused screen replaces it.
+            redirectedToUnlock = true
+            startActivity(Intent(this, PausedActivity::class.java))
+            finish()
+            return
+        }
         // After the redirect, never before it: these consume a process-wide one-shot latch, and a
         // screen bouncing to UnlockActivity takes the dialog down with it while the latch stays set.
         reportCredentialResets()
@@ -62,6 +193,24 @@ abstract class LockedActivity : AppCompatActivity() {
         railPosition = org.kysecurity.mail.getStoredRailPosition(this)
         onCreateUnlocked(savedInstanceState)
         org.kysecurity.mail.applySideInsets(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { coverWhenTimeIsUp() }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { uncoverWhenAnswered() }
+        }
+        if (!openWhilePaused) {
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    org.kysecurity.mail.push.PushRuntime.graph(this@LockedActivity).access.state.collect { applyPause() }
+                }
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        RemovedAccountCover.save(outState, number)
     }
 
     /** The side the rail was laid out for; a screen resumed after the setting changed rebuilds. */
@@ -69,6 +218,8 @@ abstract class LockedActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // The paused screen left on a resume that has already been withdrawn: put it back.
+        if (covered && isPaused()) startActivity(Intent(this, PausedActivity::class.java))
         val position = railPosition ?: return
         if (org.kysecurity.mail.getStoredRailPosition(this) != position) recreate()
     }
@@ -84,9 +235,10 @@ abstract class LockedActivity : AppCompatActivity() {
     }
 
     /** Blocks until [SecurityWipe.enforceTripwire] has ruled; false means do nothing at all. */
-    // getCompleted() below is guarded by the isCompleted check that opens this function.
-    @OptIn(ExperimentalCoroutinesApi::class)
     private fun passesStartupTripwire(): Boolean {
+        // First: a wipe that this start goes on with is under way before the verdict.
+        if (blocksOnUnfinishedWipe()) return false
+
         if (!SecurityWipe.startupVerdict.isCompleted) {
             redirectedToUnlock = true
             window.decorView.visibility = View.INVISIBLE
@@ -96,9 +248,6 @@ abstract class LockedActivity : AppCompatActivity() {
             }
             return false
         }
-
-        // First screen to observe a startup wipe relaunches; the CAS keeps it to exactly one.
-        val verdict = SecurityWipe.startupVerdict.getCompleted()
 
         // Unreadable Keystore: neither answer is safe, so show nothing. Transient, not terminal.
         // Both durable halves count. The encrypted half used to be missing from this check, so a
@@ -118,36 +267,21 @@ abstract class LockedActivity : AppCompatActivity() {
             return false
         }
 
-        // Terminal, and checked before the one-shot below because this state is not one-shot.
-        if (verdict is WipeResult.Incomplete && !verdict.willRetry) {
-            redirectedToUnlock = true
-            blockOnAbandonedWipe(verdict.failedSteps)
-            return false
-        }
-
-        if (verdict != null && startupWipeHandled.compareAndSet(false, true)) {
-            redirectedToUnlock = true
-            // Not only wrong PINs: a deletion of a removed account that did not finish ends here too.
-            val message = when (verdict) {
-                is WipeResult.Complete -> org.kysecurity.mail.R.string.security_start_wiped_notice
-                is WipeResult.Incomplete -> {
-                    android.util.Log.e("LockedActivity", "Startup wipe incomplete: ${verdict.failedSteps}")
-                    if (verdict.willRetry) org.kysecurity.mail.R.string.security_start_wipe_incomplete_notice
-                    else org.kysecurity.mail.R.string.security_wipe_incomplete_final_notice
-                }
-            }
-            android.widget.Toast.makeText(
-                applicationContext,
-                message,
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
-            // Suspending: the graph teardown it runs quiesces a thread pool, which must not happen
-            // on the main thread. See [AppRestart.relaunch].
-            lifecycleScope.launch { AppRestart.relaunch(this@LockedActivity) }
-            return false
-        }
-
         window.decorView.visibility = View.VISIBLE
+        return true
+    }
+
+    /** What is on disk now, not the verdict of the start: a wipe may have begun, stopped or given up later. */
+    private fun blocksOnUnfinishedWipe(): Boolean {
+        if (!SecurityWipe.wipeOwed(this)) return false
+        redirectedToUnlock = true
+        val abandoned = SecurityWipe.abandonedWipe(this)
+        if (abandoned != null) {
+            blockOnAbandonedWipe(abandoned.failedSteps)
+        } else {
+            EraseScreen.open(this)
+            finish()
+        }
         return true
     }
 
@@ -261,25 +395,30 @@ abstract class LockedActivity : AppCompatActivity() {
         // Nothing to gate while we are standing down for the tripwire — this instance is about to
         // be recreated or the task is about to be relaunched.
         if (redirectedToUnlock) return
+        if (blocksOnUnfinishedWipe()) return
         redirectToUnlockIfLocked()
         if (redirectedToUnlock || isFinishing) return
-        onStartUnlocked()
+        startOwed = isPaused()
+        applyPause()
+        coverForReturn()
+        if (!startOwed) onStartUnlocked()
     }
+
+    /** The app is locked, so this screen is about to finish: the last moment to keep what it was opened with. */
+    protected open fun onLockedOut() = Unit
 
     private fun redirectToUnlockIfLocked() {
         if (redirectedToUnlock || isFinishing || !isLocked()) return
         redirectedToUnlock = true
+        onLockedOut()
         startActivity(Intent(this, UnlockActivity::class.java))
         finish()
     }
 
     private companion object {
-        /** One-shot: later screens must not bounce the task again on the same verdict. NOT reset
-         *  by [NoticeLatches] — [AppRestart.relaunch] keeps the process, so the verdict this
-         *  latched on is still there, and clearing it would relaunch the task again forever. */
-        val startupWipeHandled = java.util.concurrent.atomic.AtomicBoolean(false)
+        const val TIME_STEP_MS = 30_000L
 
-        /** Likewise for the credential-reset notice — one dialog per process, not one per screen. */
+        /** For the credential-reset notice — one dialog per process, not one per screen. */
         val credentialResetReported = java.util.concurrent.atomic.AtomicBoolean(false)
 
         /** And for the stranded-downloads notice, for the same reason. */

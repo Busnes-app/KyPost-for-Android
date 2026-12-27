@@ -82,6 +82,7 @@ class SecuritySettingsActivity : LockedActivity() {
     private val panelCards = mutableListOf<LinearLayout>()
     private lateinit var encryptionRowText: TextView
     private lateinit var encryptionActionButton: Button
+    private lateinit var encryptionRemoveButton: Button
     private var suppressLockToggleListener = false
     private var suppressCredentialGateListener = false
     private var suppressHostileLocationListener = false
@@ -286,7 +287,13 @@ class SecuritySettingsActivity : LockedActivity() {
             // Turning it off weakens, so it takes the PIN whenever there is one.
             confirmWithPinIf(!checked, onRefused = { revertRefuseLegacySwitch(!checked) }) {
                 lifecycleScope.launch {
-                    withContext(SecurityWork) { CryptoPolicySettings(this@SecuritySettingsActivity).refuseLegacy = checked }
+                    val stored = withContext(SecurityWork) {
+                        CryptoPolicySettings(this@SecuritySettingsActivity).run { refuseLegacy = checked; refuseLegacy }
+                    }
+                    if (stored != checked) {
+                        revertRefuseLegacySwitch(stored)
+                        tellNotSaved()
+                    }
                 }
             }
         }
@@ -300,7 +307,12 @@ class SecuritySettingsActivity : LockedActivity() {
             if (suppressBiometricListener) return@setOnCheckedChangeListener
             val appLockManager = SecurityRuntime.graph(this).appLockManager
             if (!checked) {
-                lifecycleScope.launch { appLockManager.disableBiometric() }
+                lifecycleScope.launch {
+                    if (!appLockManager.disableBiometric()) {
+                        revertBiometricSwitch(true)
+                        tellNotSaved()
+                    }
+                }
                 return@setOnCheckedChangeListener
             }
             // On is weaker, so it takes the PIN, which also seals the keys.
@@ -308,6 +320,9 @@ class SecuritySettingsActivity : LockedActivity() {
                 lifecycleScope.launch {
                     if (!holdingControls { resolvePinAttempt(entered.usePin { appLockManager.enableBiometric(it) }) }) {
                         revertBiometricSwitch(false)
+                    } else if (!withContext(SecurityWork) { appLockStore.isBiometricEnabled() }) {
+                        revertBiometricSwitch(false)
+                        tellNotSaved()
                     }
                 }
             }
@@ -331,6 +346,12 @@ class SecuritySettingsActivity : LockedActivity() {
         encryptionCard.addViewSpaced(encryptionRowText, bottomDp = 10)
         encryptionActionButton = Button(this).apply { visibility = View.GONE }
         encryptionCard.addViewSpaced(encryptionActionButton, bottomDp = 0)
+        encryptionRemoveButton = Button(this).apply {
+            visibility = View.GONE
+            setText(R.string.security_encryption_remove)
+            setOnClickListener { confirmRemoveEnrollment() }
+        }
+        encryptionCard.addViewSpaced(encryptionRemoveButton, bottomDp = 0)
 
         scrollView.addView(container)
         setContentView(scrollView)
@@ -387,8 +408,8 @@ class SecuritySettingsActivity : LockedActivity() {
                 )
             }
             val (paired, hostileLocation, lockScreen) = local
-            val status = withContext(SecurityWork) {
-                probeEnrollment(EnrollmentVault(activity))
+            val (status, keysChanged) = withContext(SecurityWork) {
+                EnrollmentVault(activity).let { probeEnrollment(it) to it.keysChanged() }
             }
             // SecurityWork, like the reads above: this pairing read is several decrypts plus AES.
             val statusDecides = status == EnrollmentStatus.KEY_INVALIDATED ||
@@ -406,6 +427,7 @@ class SecuritySettingsActivity : LockedActivity() {
                     hasSecureLockScreen = lockScreen,
                     status = status,
                     identity = identity,
+                    keysChanged = keysChanged,
                 ),
             )
         }
@@ -419,6 +441,7 @@ class SecuritySettingsActivity : LockedActivity() {
             encryptionCard.visibility = View.GONE
             encryptionRowText.visibility = View.GONE
             encryptionActionButton.visibility = View.GONE
+            encryptionRemoveButton.visibility = View.GONE
             return
         }
         encryptionSectionLabel.visibility = View.VISIBLE
@@ -426,6 +449,9 @@ class SecuritySettingsActivity : LockedActivity() {
         applySectionEyebrowLabel(this, encryptionSectionLabel)
         encryptionRowText.visibility = View.VISIBLE
         encryptionRowText.setText(encryptionRowCopy(row))
+
+        encryptionRemoveButton.visibility = if (row is EnrollmentRow.KeysChanged) View.VISIBLE else View.GONE
+        applyDangerButtonTheme(this, encryptionRemoveButton)
 
         val action: Pair<Int, () -> Unit>? = when (row) {
             EnrollmentRow.ServerHeldKey,
@@ -435,7 +461,7 @@ class SecuritySettingsActivity : LockedActivity() {
             EnrollmentRow.NotEnrolled ->
                 R.string.security_encryption_set_up to { launchEnrollmentCeremony() }
 
-            EnrollmentRow.KeyInvalidated ->
+            EnrollmentRow.KeyInvalidated, EnrollmentRow.KeysChanged ->
                 R.string.security_encryption_set_up_again to { launchEnrollmentCeremony() }
 
             EnrollmentRow.Enrolled ->
@@ -469,6 +495,7 @@ class SecuritySettingsActivity : LockedActivity() {
         EnrollmentRow.NoSecureLockScreen -> R.string.security_encryption_no_lock_screen
         EnrollmentRow.KeyInvalidated -> R.string.security_encryption_invalidated
         EnrollmentRow.Enrolled -> R.string.security_encryption_enrolled
+        EnrollmentRow.KeysChanged -> R.string.encryption_keys_changed
         EnrollmentRow.ServerHeldKey -> R.string.security_encryption_server_held
         EnrollmentRow.NoIdentity -> R.string.security_encryption_no_identity
         EnrollmentRow.CouldNotCheck -> R.string.security_encryption_could_not_check
@@ -502,9 +529,20 @@ class SecuritySettingsActivity : LockedActivity() {
 
     /** Confirmed: destructive, and only reversible by another two-device ceremony. */
     private fun confirmRemoveEnrollment() {
+        lifecycleScope.launch {
+            // Read now: the answer may have come after the row was drawn.
+            val keysChanged = withContext(SecurityWork) { EnrollmentVault(this@SecuritySettingsActivity).keysChanged() }
+            if (isFinishing || isDestroyed) return@launch
+            showRemoveEnrollment(
+                if (keysChanged) R.string.security_encryption_remove_body_keys_changed else R.string.security_encryption_remove_body,
+            )
+        }
+    }
+
+    private fun showRemoveEnrollment(body: Int) {
         AlertDialog.Builder(this)
             .setTitle(R.string.security_encryption_remove_title)
-            .setMessage(R.string.security_encryption_remove_body)
+            .setMessage(body)
             .setPositiveButton(R.string.security_encryption_remove_confirm) { _, _ ->
                 lifecycleScope.launch {
                     // clear() must be inside the block; code after withContext resumes cancellably.
@@ -668,8 +706,9 @@ class SecuritySettingsActivity : LockedActivity() {
                 dialog.dismiss()
                 confirmWithPinIf(LockoutPolicy.weakensWipe(stored, chosen)) {
                     lifecycleScope.launch {
-                        withContext(SecurityWork) { appLockStore.setWipeAfterAttempts(chosen) }
-                        wipeThresholdButton.text = wipeThresholdButtonLabel(chosen)
+                        val saved = withContext(SecurityWork) { appLockStore.setWipeAfterAttempts(chosen) }
+                        wipeThresholdButton.text = wipeThresholdButtonLabel(if (saved) chosen else stored)
+                        if (!saved) tellNotSaved()
                     }
                 }
             }
@@ -689,8 +728,8 @@ class SecuritySettingsActivity : LockedActivity() {
                 val chosen = options[which]
                 dialog.dismiss()
                 confirmWithPinIf(AppLockSettings.weakensGrace(stored, chosen)) {
-                    settings.setGraceMillis(chosen)
-                    lockGraceButton.text = lockGraceButtonLabel(chosen)
+                    if (!settings.setGraceMillis(chosen)) tellNotSaved()
+                    lockGraceButton.text = lockGraceButtonLabel(settings.graceMillis())
                 }
             }
             .setNegativeButton(R.string.cancel, null)
@@ -708,6 +747,9 @@ class SecuritySettingsActivity : LockedActivity() {
             graph.accountManager.removeAccount()
         }.onFailure { android.util.Log.e("SecuritySettings", "Failed to purge device contacts", it) }
     }
+
+    private fun tellNotSaved(messageRes: Int = R.string.security_setting_not_saved) =
+        Toast.makeText(this, messageRes, Toast.LENGTH_LONG).show()
 
     private fun onLockToggle(checked: Boolean) {
         if (checked) {
@@ -799,14 +841,18 @@ class SecuritySettingsActivity : LockedActivity() {
         promptEnterAndConfirmPin(
             onConfirmed = { pin ->
                 lifecycleScope.launch {
-                    pin.usePin { entered ->
+                    val saved = pin.usePin { entered ->
                         // setPin runs PBKDF2 and two commit()-backed Keystore writes.
                         withContext(SecurityWork) {
-                            appLockStore.setPin(entered)
-                            appLockStore.enableLock()
+                            appLockStore.setPin(entered) == SaveResult.SAVED && appLockStore.enableLock()
                         }
                     }
-                    renderLockState(lockEnabled = true)
+                    if (saved) {
+                        renderLockState(lockEnabled = true)
+                    } else {
+                        revertLockSwitch(false)
+                        tellNotSaved(R.string.security_lock_not_saved)
+                    }
                 }
             },
             onCancelled = { revertLockSwitch(false) },
@@ -826,13 +872,13 @@ class SecuritySettingsActivity : LockedActivity() {
                         onConfirmed = { newPin ->
                             lifecycleScope.launch {
                                 // changePin needs the OLD PIN, so `entered` is held across dialogs.
-                                val changed = entered.usePin { old ->
+                                val problem = entered.usePin { old ->
                                     newPin.usePin { fresh -> changePin(oldPin = old, newPin = fresh) }
                                 }
-                                if (!changed) {
+                                if (problem != null) {
                                     Toast.makeText(
                                         this@SecuritySettingsActivity,
-                                        R.string.security_change_pin_secret_unreadable,
+                                        problem,
                                         Toast.LENGTH_LONG,
                                     ).show()
                                 }
@@ -848,7 +894,8 @@ class SecuritySettingsActivity : LockedActivity() {
         }
     }
 
-    private suspend fun changePin(oldPin: CharArray, newPin: CharArray): Boolean = withContext(SecurityWork) {
+    /** What to tell the person when the PIN did not change, null when it did. */
+    private suspend fun changePin(oldPin: CharArray, newPin: CharArray): Int? = withContext(SecurityWork) {
         val appLockManager = SecurityRuntime.graph(this@SecuritySettingsActivity).appLockManager
         val securePairingStore = PushRuntime.graph(this@SecuritySettingsActivity).securePairingStore
         val gateEnabled = appLockStore.isCredentialPinGateEnabled()
@@ -858,7 +905,7 @@ class SecuritySettingsActivity : LockedActivity() {
             // deriveKeysOrNull, not deriveKeys: an unreadable Keystore pepper must abort the change,
             // not kill the coroutine mid-protocol. Nothing has been written yet, so the old PIN
             // stays authoritative and there is nothing to roll back.
-            val oldKeys = CredentialCipher.deriveKeysOrNull(oldPin, salt) ?: return@withContext false
+            val oldKeys = CredentialCipher.deriveKeysOrNull(oldPin, salt) ?: return@withContext R.string.security_change_pin_secret_unreadable
             securePairingStore.pairingSnapshot(oldKeys)
         } else {
             null
@@ -872,7 +919,7 @@ class SecuritySettingsActivity : LockedActivity() {
                 "SecuritySettings",
                 "Refusing to change the PIN: the wrapped device secret could not be read with the old PIN",
             )
-            return@withContext false
+            return@withContext R.string.security_change_pin_secret_unreadable
         }
 
         // PHASE 1 — stage the new wrapping while the OLD PIN is still authoritative. Nothing is
@@ -885,13 +932,21 @@ class SecuritySettingsActivity : LockedActivity() {
         if (gateEnabled && salt != null && secretToRewrap != null) {
             // Still ahead of the destructive write, so aborting here stages nothing and leaves the
             // old PIN the only one that opens anything.
-            val newKeys = CredentialCipher.deriveKeysOrNull(newPin, salt) ?: return@withContext false
-            securePairingStore.stagePendingSecret(secretToRewrap.deviceSecret!!, newKeys)
+            val newKeys = CredentialCipher.deriveKeysOrNull(newPin, salt) ?: return@withContext R.string.security_change_pin_secret_unreadable
+            if (!securePairingStore.stagePendingSecret(secretToRewrap.deviceSecret!!, newKeys)) {
+                return@withContext R.string.security_pin_not_saved
+            }
         }
 
         // PHASE 2 — swap the verifier. From here the new PIN is the only one that opens the app,
         // and the staged wrapping above is the copy it can read.
-        appLockStore.setPin(newPin)
+        // Not on disk, the old PIN is back after a restart: phase 3 would leave it no copy to read.
+        // Until then both copies stay, so whichever PIN the disk holds can read the secret.
+        when (appLockStore.setPin(newPin)) {
+            SaveResult.SAVED -> Unit
+            SaveResult.UNDONE -> return@withContext R.string.security_pin_not_saved
+            SaveResult.UNCERTAIN -> return@withContext R.string.security_pin_maybe_saved
+        }
         // The sealed blob still holds the old PIN's keys until this runs.
         appLockManager.resealForBiometric(newPin)
 
@@ -904,10 +959,14 @@ class SecuritySettingsActivity : LockedActivity() {
             // save promotes it.
             appLockManager.deriveAndCacheCredentialKeys(newPin)
             if (secretToRewrap != null) {
-                PushRuntime.graph(this@SecuritySettingsActivity).repository.savePairing(secretToRewrap)
+                try {
+                    PushRuntime.graph(this@SecuritySettingsActivity).repository.savePairing(secretToRewrap)
+                } catch (e: org.kysecurity.mail.push.PairingNotSavedException) {
+                    android.util.Log.e("SecuritySettings", "The staged copy of the secret stays in use", e)
+                }
             }
         }
-        true
+        null
     }
 
     /** `deriveAndCacheCredentialKeys`, not `verifyPinThrottled`: [disableLock] needs the key. */
@@ -1038,11 +1097,17 @@ class SecuritySettingsActivity : LockedActivity() {
                     revertCredentialGateSwitch(!enabling)
                     return@launch
                 }
-                withContext(SecurityWork) {
+                withContext(SecurityWork) change@{
                     if (enabling) {
                         // Flag first: rewrapPairingIfNeeded checks it as a precondition. A failure
                         // after this point is retried on the next PIN unlock, which is idempotent.
-                        appLockStore.setCredentialPinGateEnabled(true)
+                        if (!appLockStore.setCredentialPinGateEnabled(true)) {
+                            withContext(Dispatchers.Main) {
+                                revertCredentialGateSwitch(false)
+                                tellNotSaved()
+                            }
+                            return@change
+                        }
                         rewrapPairingIfNeeded(this@SecuritySettingsActivity, appLockManager)
                     } else {
                         // Unwrap first, flag second: reversed, an interruption between the two
@@ -1056,9 +1121,17 @@ class SecuritySettingsActivity : LockedActivity() {
                                     Toast.LENGTH_LONG,
                                 ).show()
                             }
-                            return@withContext
+                            return@change
                         }
-                        appLockStore.setCredentialPinGateEnabled(false)
+                        if (!appLockStore.setCredentialPinGateEnabled(false)) {
+                            // Still on, so the secret goes back behind the PIN.
+                            rewrapPairingIfNeeded(this@SecuritySettingsActivity, appLockManager)
+                            withContext(Dispatchers.Main) {
+                                revertCredentialGateSwitch(true)
+                                tellNotSaved()
+                            }
+                            return@change
+                        }
                         // Drop the keys: a later save would re-wrap behind a gate that is now off.
                         appLockManager.dropCredentialKeys()
                     }
@@ -1079,8 +1152,14 @@ class SecuritySettingsActivity : LockedActivity() {
         // the credential gate off, so the secret is deliberately written back in the clear. This is
         // the one call site in the app where a plaintext write is correct, which is precisely why
         // the posture is now stated rather than inferred from a missing key.
-        store.savePairing(currentPairing, gateEnabled = false)
-        return true
+        return try {
+            store.savePairing(currentPairing, gateEnabled = false)
+            true
+        } catch (e: org.kysecurity.mail.push.PairingNotSavedException) {
+            // Still wrapped, so the gate must stay on.
+            android.util.Log.e("SecuritySettings", "Could not unwrap the pairing secret", e)
+            false
+        }
     }
 
     /** Every change that weakens protection runs [apply] only after the same throttled PIN check

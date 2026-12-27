@@ -26,15 +26,25 @@ class PullWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        // Cancel, not skip: an abandoned wipe leaves credentials this worker turns into metadata.
-        if (SecurityWipe.blockedByAbandonedWipe(applicationContext)) {
-            android.util.Log.e("PullWorker", "Cancelling pull: a previous wipe was abandoned")
+        // Cancel, not skip: an unfinished wipe leaves credentials this worker turns into metadata.
+        if (!SecurityWipe.awaitOpen(applicationContext)) {
+            android.util.Log.e("PullWorker", "Cancelling pull: a wipe is not finished")
             PullScheduler.cancelPeriodic(applicationContext)
             return Result.success()
         }
 
+        val graph = PushRuntime.graph(applicationContext)
+        try {
+            graph.access.recheck(AccountAccess.CONFIRM_IDLE_MS)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The next one asks again; a pause it found holds until then.
+            android.util.Log.e("PullWorker", "Could not recheck access", e)
+        }
+        if (graph.access.isPaused) return Result.success()
         val asked = inputData.getBoolean(PullScheduler.NOW, false)
-        val puller = PullScheduler.pullerForTest ?: PushRuntime.graph(applicationContext).pullCoordinator
+        val puller = PullScheduler.pullerForTest ?: graph.pullCoordinator
         return when (puller.pullOnce(evenIfHealthy = asked)) {
             // Transient server/network failure — let WorkManager back off exponentially.
             is PullOutcome.Retry -> Result.retry()
@@ -92,6 +102,10 @@ object PullScheduler {
         .setBackoffCriteria(BackoffPolicy.LINEAR, WorkRequest.MIN_BACKOFF_MILLIS, TimeUnit.MILLISECONDS)
         .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
         .build()
+
+    fun cancelNow(context: Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(NOW_WORK_NAME)
+    }
 
     fun cancelPeriodic(context: Context) {
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_WORK_NAME)

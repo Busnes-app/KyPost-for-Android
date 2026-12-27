@@ -19,6 +19,8 @@ class PinnedCallFactoryProvider(
     private val callTimeoutMillis: Long? = null,
     /** Lets a pin failure after a certificate renewal recover in place; see [TlsPinRollover]. */
     private val rollover: TlsPinRollover? = null,
+    /** Judges every credentialed answer; see [AccountAccess]. */
+    private val access: AccountAccess? = null,
 ) : () -> Pair<TlsPin, Call.Factory>? {
     /** Pin and client published as ONE reference so a client is never read against another pin. */
     @Volatile private var cached: Pair<TlsPin, Call.Factory>? = null
@@ -37,7 +39,11 @@ class PinnedCallFactoryProvider(
                     posture = PinPosture.Pinned(host = pin.host, spkiSha256 = pin.spkiSha256),
                     callTimeoutMillis = callTimeoutMillis,
                 ).let { client ->
-                    rollover?.let { client.newBuilder().addInterceptor(TlsPinRolloverInterceptor(pin, it, this)).build() } ?: client
+                    // Outside the rollover, so a renewal it recovers from is not an outage.
+                    client.newBuilder().apply {
+                        access?.let { addInterceptor(it) }
+                        rollover?.let { addInterceptor(TlsPinRolloverInterceptor(pin, it, this@PinnedCallFactoryProvider)) }
+                    }.build()
                 }
                 ).also { cached = it }
         }
@@ -151,9 +157,15 @@ private val sharedPinnedCallFactory = SingletonGraph<Call.Factory> { appContext 
         pinnedProvider = PinnedCallFactoryProvider(
             tlsPinProvider = { PushRuntime.graph(appContext).repository.currentTlsPin() },
             rollover = PushRuntime.graph(appContext).tlsPinRollover,
+            access = PushRuntime.graph(appContext).access,
         ),
         pinStateProvider = { PushRuntime.graph(appContext).repository.tlsPinState() },
+        fallback = unpinnedPairingClient(PushRuntime.graph(appContext).access),
     )
 }
 
 fun pinnedPairingCallFactory(context: Context): Call.Factory = sharedPinnedCallFactory.get(context)
+
+/** For the window before a pin exists. A paired device can still be in it. */
+internal fun unpinnedPairingClient(access: AccountAccess): Call.Factory =
+    pairingHttpClient(PinPosture.TofuWindow).newBuilder().addInterceptor(access).build()

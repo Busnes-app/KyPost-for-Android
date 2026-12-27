@@ -78,14 +78,16 @@ data class RelayEmailDto(
     override fun toString(): String = "RelayEmailDto(redacted)"
 }
 
+/** The fields a sync relies on are null when absent, never empty: an answer without them says
+ *  nothing about the mailbox, and an "empty" one would delete the mail held here. */
 @Serializable
 data class RelayInboxResponseDto(
-    val tabs: List<String> = emptyList(),
-    val byTab: Map<String, List<RelayEmailDto>> = emptyMap(),
+    val tabs: List<String>? = null,
+    val byTab: Map<String, List<RelayEmailDto>>? = null,
     @Serializable(with = FlexibleCursorSerializer::class)
-    val cursor: String = "",
-    val delta: Boolean = false,
-    val removed: List<String> = emptyList(),
+    val cursor: String? = null,
+    val delta: Boolean? = null,
+    val removed: List<String>? = null,
     /** Fell below the window but still exists: keep (KyPost-Server #349). */
     val agedOut: List<String> = emptyList(),
     /** Null when absent: a pre-#348 server, which ignores `before=` entirely. */
@@ -187,6 +189,9 @@ data class RelayClientEncryptedDeliveryDto(
 data class RelayClientEncryptedRequestDto(
     val from: String,
     val subject: String,
+    /** Whether this message is signed. No default, so `false` is written too: from a masked address
+     *  the server takes only mail that says so. */
+    val signed: Boolean,
     val mode: String = "html",
     val to: List<String> = emptyList(),
     val cc: List<String> = emptyList(),
@@ -288,6 +293,15 @@ data class RelayScheduledListDto(val scheduled: List<RelayScheduledSendDto> = em
 @Serializable
 data class RelayScheduledCancelDto(val ok: Boolean = false, val warning: String = "")
 
+/** The 409 body of a hosted server's rule: mail to its own addresses only encrypted. */
+@Serializable
+data class RelayEncryptionRequiredDto(
+    val error: String = "",
+    val code: String = "",
+    val recipients: List<String> = emptyList(),
+    val noKey: List<String> = emptyList(),
+)
+
 /** The 409 body /api/mail/send returns when recipients have no usable PGP key. Both PGP refusals
  *  are 409 and are told apart by which field is present, never by status or error prose — the
  *  prose is user-facing copy and may be reworded. */
@@ -334,4 +348,4 @@ data class RelayMailboxesDto(val mailboxes: List<RelayMailboxDto> = emptyList())
 data class RelayMailboxDto(val id: String = "", val kind: String = "", val addresses: List<RelayMailboxAddressDto> = emptyList())
 
 @Serializable
-data class RelayMailboxAddressDto(val address: String = "", val kind: String = "")
+data class RelayMailboxAddressDto(val address: String = "", val kind: String = "", val masked: Boolean = false)

@@ -29,6 +29,12 @@ sealed class MailOutcome<out T> {
     /** Relay 409 `clientSideNeeded` — the account's PGP key is client-held; this app has none. */
     data class ClientSideNeeded(val message: String) : MailOutcome<Nothing>()
 
+    /** Relay 409 `encryption_required`: a hosted server takes mail to [recipients] only encrypted to
+     *  their key, and kept copies only encrypted. Nothing was sent or saved. [noKey] are those of
+     *  them without a key, whom nobody on the server can write to. [message] is the server's own
+     *  wording for the route that was called. */
+    data class EncryptionRequired(val recipients: List<String>, val noKey: List<String>, val message: String) : MailOutcome<Nothing>()
+
     /** Relay 409 `keylessRecipients`. Nothing was delivered; re-sending with the opt-in is safe. */
     data class PickupFallbackNeeded(
         val keylessRecipients: List<String>,
@@ -43,6 +49,10 @@ sealed class MailOutcome<out T> {
     /** The relay refused to thread a reply (400/404/502 naming the answered message) and sent
      *  nothing. Re-sending without the reply fields is safe, but only when the user asks. */
     data class ReplyThreadingRefused(val message: String) : MailOutcome<Nothing>()
+
+    /** The whole message went out and no answer came back, so it may have been sent. The user looks in Sent
+     *  before sending it again. [held] when it was to wait on the server: then it may be in Scheduled. */
+    data class SendUnanswered(val held: Boolean) : MailOutcome<Nothing>()
 
     /** Relay 429 with Retry-After — the server's per-device lockout after repeated bad
      *  credentials. [retryAfterSeconds] is null when the header was absent or unparseable;
@@ -76,17 +86,23 @@ fun MailOutcome<*>.userFacingMessage(): String? = when (this) {
     // renewed cert became a wiped mailbox.
     is MailOutcome.CertificateMismatch -> "This server's certificate has changed since pairing — if you expect this (e.g. you renewed your server's certificate), scan a fresh pairing code from your server's web page, or use \"Reconnect to server\" on the pairing screen. Both keep your downloaded mail, contacts and keys."
     is MailOutcome.ClientSideNeeded -> "This account's PGP key is end-to-end protected, so signing and encryption aren't available on mobile. Send without them, or use webmail."
+    is MailOutcome.EncryptionRequired -> message.ifBlank { "This must be encrypted on your device — nothing was sent or saved. Use webmail." }
     is MailOutcome.PickupFallbackNeeded ->
         "No PGP key on file for ${keylessRecipients.joinToString(", ")} — nothing was sent."
     // The relay's own words for why this one message could not be actioned; the caller already
     // prefixes the action ("Archive failed: ...").
     is MailOutcome.ActionRejected -> message
     is MailOutcome.ReplyThreadingRefused -> message
+    is MailOutcome.SendUnanswered -> "This message may already have been sent. Check Sent before you send it again."
     is MailOutcome.RateLimited -> retryAfterSeconds
         ?.let { "Too many failed attempts — try again in ${formatRetryAfter(it)}" }
         ?: "Too many failed attempts — try again later"
     is MailOutcome.EncryptionSetupRequired -> message ?: "Finish email encryption setup in ${BuildConfig.BRAND_NAME} on the web, then come back."
 }
+
+/** A hosted server's 429 `key_lookup_limit`, on every route that looks up recipients. */
+internal const val KEY_LOOKUP_LIMIT_MESSAGE = "Too many new addresses were looked up today, so it can't be told who gets encrypted mail. " +
+    "Nothing was sent. Save this message as a draft and try again later, or take out the newest addresses."
 
 internal fun formatRetryAfter(seconds: Long): String = when {
     seconds < 60 -> "$seconds seconds"
@@ -166,9 +182,21 @@ data class MailDraft(
     /** Send only: hold it for the user's Send delay (KyPost-Server #668). The relay ignores it
      *  with the delay Off; a client-custody account must also carry [pgpDraft]. */
     val sendDelay: Boolean = false,
+    /** The account whose server allowed these recipients; the send goes out as it or not at all. */
+    val account: MailAccount? = null,
 ) {
     /** Redacted: the body is the user's outgoing message. Enforced by `SourceRulesTest`. */
     override fun toString(): String = "MailDraft(redacted)"
+}
+
+/** Whether [other] says the same to the same people from the same account: what a consent to this
+ *  message covers. Recipients in their one form; files by identity, which a rebuilt message keeps. */
+internal fun MailDraft.isSameMessageAs(other: MailDraft): Boolean {
+    fun people(field: String) = splitRecipients(field).map(::addressKey)
+    return people(to) == people(other.to) && people(cc) == people(other.cc) && people(bcc) == people(other.bcc) &&
+        subject == other.subject && body == other.body && mode == other.mode &&
+        attachments == other.attachments && sign == other.sign && encrypt == other.encrypt &&
+        from == other.from && account == other.account
 }
 
 /** One attachment on its way out, held as DECODED bytes.
@@ -240,6 +268,8 @@ data class ClientEncryptedMessage(
      *  refuses an unencrypted copy, and storing one would hand back in the clear exactly what the
      *  deliveries were protecting. */
     val sentCopy: String,
+    /** Whether [deliveries], [sentCopy] and [draftCopy] are signed. No default: every sender says it. */
+    val signed: Boolean,
     val mode: String = "html",
     /** The held keyring's generation; null for legacy armor. A converted account refuses a send
      *  that does not name its current generation (KyPost-Server #210). */
@@ -254,6 +284,8 @@ data class ClientEncryptedMessage(
     /** The reply reference, as on `/api/mail/send`; null on a new message or an unthreaded resend. */
     val replyToMessageId: String? = null,
     val replyToMailbox: String? = null,
+    /** As [MailDraft.account]. */
+    val account: MailAccount? = null,
 )
 
 data class MailMessageBody(
@@ -344,7 +376,12 @@ interface MailSource {
 
     /** The primary mailbox's active addresses (`GET /api/mailboxes`), masked and aliases included,
      *  its primary address first; empty for an account without a native mailbox. */
-    fun ownAddresses(): MailOutcome<List<String>> = MailOutcome.Success(emptyList())
+    fun ownAddresses(): MailOutcome<OwnAddresses> = MailOutcome.Success(OwnAddresses())
+
+    /** The active addresses of every mailbox [account] has. Fails for another account than the
+     *  paired one, and on a server without native mailboxes. */
+    fun mailboxAddresses(account: MailAccount): MailOutcome<List<String>> = MailOutcome.BadRequest("Not supported")
+
     /** The user's Send delay in seconds (`GET /api/mail/send-delay`); 0 is Off. */
     fun sendDelaySeconds(): MailOutcome<Int> = MailOutcome.Success(0)
 

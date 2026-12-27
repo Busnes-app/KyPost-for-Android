@@ -9,6 +9,9 @@ import android.util.Base64
 import org.kysecurity.mail.security.CredentialCipher
 import org.kysecurity.mail.security.openEncryptedPrefs
 import org.kysecurity.mail.security.CredentialKeys
+import org.kysecurity.mail.security.applyInTurn
+import org.kysecurity.mail.security.commitInTurn
+import org.kysecurity.mail.security.commitOrUndo
 import org.kysecurity.mail.security.WrappedSecret
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -44,6 +47,19 @@ private const val KEY_RECONNECT_SRV = "reconnect_expect_srv"
  *  Not removed by [SecurePairingStore.clearPairing]: an unpair that keeps contacts keeps it. */
 private const val KEY_CONTACTS_OWNER_SUB = "contacts_owner_sub"
 private const val KEY_CONTACTS_OWNER_SRV = "contacts_owner_srv"
+
+/** See [AccountAccess]. */
+private const val KEY_ACCESS_CONFIRMED_WALL = "access_confirmed_wall"
+private const val KEY_ACCESS_CONFIRMED_ELAPSED = "access_confirmed_elapsed"
+private const val KEY_ACCESS_CONFIRMED_BOOT = "access_confirmed_boot"
+private const val KEY_ACCESS_PAUSE = "access_pause"
+
+/** From now on a missing [ACCESS_OPEN_FILE] means a pause. Only an account of an older version is without this. */
+private const val KEY_ACCESS_HAS_FILE = "access_has_file"
+
+/** Goes when a pause can't be saved: a full phone can still delete. */
+@androidx.annotation.VisibleForTesting
+internal const val ACCESS_OPEN_FILE = "access_open"
 
 /** An unpair began and this pairing is not to be used again; the value says whether contacts stay.
  *  In the file the pairing is in, so the two can only be written, or fail, together. */
@@ -96,6 +112,15 @@ data class TlsPin(
     }
 }
 
+/** What to keep when [fresh] replaces [stored]. A pin for the same host that brings no key says nothing
+ *  about the key: losing it would leave the phone without a way to follow the next certificate. */
+internal fun pinToStore(stored: TlsPin?, fresh: TlsPin): TlsPin {
+    if (stored == null || stored.host != fresh.host) return fresh
+    val kept = fresh.copy(relayIdentityKey = fresh.relayIdentityKey ?: stored.relayIdentityKey)
+    if (kept.relayIdentityKey != stored.relayIdentityKey) return kept
+    return kept.copy(statementIssuedAt = maxOf(stored.statementIssuedAt, fresh.statementIssuedAt))
+}
+
 /** Why a request is or is not pinned: "never paired" must not be answered like "pin is gone". */
 sealed interface TlsPinState {
     /** No pairing has ever completed, so there is nothing to pin against yet. */
@@ -126,6 +151,29 @@ sealed interface SecretWrite {
     }
 }
 
+/** The new pairing is not on disk, and nothing else has changed: a pause goes on, and the data stays.
+ *  The server has replaced the old credential by then, so the message says what to do. */
+class PairingNotSavedException :
+    java.io.IOException("This phone could not save the pairing. Free some space and pair again.")
+
+private val SECRET_KEYS = listOf(
+    KEY_DEVICE_SECRET, KEY_DEVICE_SECRET_CIPHERTEXT, KEY_DEVICE_SECRET_SALT, KEY_DEVICE_SECRET_IV,
+    KEY_DEVICE_SECRET_VERSION, KEY_DEVICE_SECRET_PENDING_CIPHERTEXT, KEY_DEVICE_SECRET_PENDING_IV,
+)
+
+/** Everything [SecurePairingStore.savePairing] writes or removes. */
+private val PAIRING_KEYS = SECRET_KEYS + listOf(
+    KEY_SUBSCRIBER_ID, KEY_SERVER_URL, KEY_REGISTRATION_URL, KEY_PAIRING_TOKEN, KEY_DEVICE_ID, KEY_PAIRED_AT,
+    KEY_RECONNECT_SUB, KEY_RECONNECT_SRV, KEY_ACCESS_HAS_FILE,
+)
+
+/** Everything [SecurePairingStore.clearPairing] writes or removes. */
+private val CLEARED_KEYS = PAIRING_KEYS + listOf(
+    KEY_TLS_PIN, KEY_TLS_PINS, KEY_TLS_PIN_HOST, KEY_RELAY_IDENTITY_KEY, KEY_TLS_PIN_STATEMENT_AT,
+    KEY_TLS_PINS_ARE_LEAVES, KEY_LEAVING_KEEPS_CONTACTS,
+    KEY_ACCESS_CONFIRMED_WALL, KEY_ACCESS_CONFIRMED_ELAPSED, KEY_ACCESS_CONFIRMED_BOOT, KEY_ACCESS_PAUSE,
+)
+
 /** Holds pairing proof material in a Keystore-backed EncryptedSharedPreferences file.
  *
  *  CONSTRUCTION IS DISK AND KEYSTORE I/O. It was written `by lazy`, which read as "cheap to
@@ -137,6 +185,13 @@ class SecurePairingStore(context: Context) {
 
     private val _pairing = MutableStateFlow<PairingData?>(null)
     val pairing: StateFlow<PairingData?> = _pairing.asStateFlow()
+
+    private val _access = MutableStateFlow(AccessState())
+
+    /** Persisted, so a restart does not lift a pause or restart the outage clock. */
+    val access: StateFlow<AccessState> = _access.asStateFlow()
+
+    private val accessOpen = java.io.File(context.applicationContext.noBackupFilesDir, ACCESS_OPEN_FILE)
 
     /** Cached for the request hot path. Only [saveTlsPin] and [clearPairing] may write it. */
     @Volatile
@@ -162,6 +217,25 @@ class SecurePairingStore(context: Context) {
     init {
         _pairing.value = readPairing(credentialKeys = null)
         cachedTlsPin = readTlsPin()
+        // An older version kept neither mark. Without them a pause that can't be saved would leave no trace,
+        // so the account opens only once both are on disk. One write, at the first start after the update.
+        val accessIsTracked = prefs.contains(KEY_ACCESS_HAS_FILE) ||
+            (!hasStoredPairing() && reconnectExpectation() == null) ||
+            prefs.edit().trackAccess().commitInTurn()
+        _access.value = AccessState(
+            confirmed = if (prefs.contains(KEY_ACCESS_CONFIRMED_WALL)) {
+                PhoneTime(
+                    prefs.getLong(KEY_ACCESS_CONFIRMED_WALL, 0L),
+                    prefs.getLong(KEY_ACCESS_CONFIRMED_ELAPSED, 0L),
+                    prefs.getInt(KEY_ACCESS_CONFIRMED_BOOT, -1),
+                )
+            } else {
+                null
+            },
+            pause = PauseReason.entries.firstOrNull { it.name == prefs.getString(KEY_ACCESS_PAUSE, null) }
+                // A pause was reported and could not be saved, or one could not be. The server is asked first.
+                ?: PauseReason.OUTAGE.takeIf { !accessIsTracked || (prefs.contains(KEY_ACCESS_HAS_FILE) && !accessOpen.exists()) },
+        )
         _everPaired.value = pairingHistory.getBoolean(KEY_EVER_PAIRED, false)
         // Installs paired before this marker existed: whatever pairing evidence is left counts.
         if (hasStoredPairing() || reconnectExpectation() != null ||
@@ -171,6 +245,48 @@ class SecurePairingStore(context: Context) {
         }
     }
 
+    /** Held while the pairing goes together with its [access], and while [access] is saved. */
+    private val accessWrites = Any()
+
+    /** For [AccountAccess]. What it worked out just before the account went is dropped: it would pause nobody. */
+    internal fun saveAccessOfAccount(access: AccessState) = synchronized(accessWrites) {
+        if (_pairing.value != null || reconnectExpectation() != null) saveAccess(access)
+    }
+
+    fun saveAccess(access: AccessState): Unit = synchronized(accessWrites) {
+        val editor = prefs.edit().removeAccess()
+        access.confirmed?.let {
+            editor.putLong(KEY_ACCESS_CONFIRMED_WALL, it.wallMs)
+                .putLong(KEY_ACCESS_CONFIRMED_ELAPSED, it.elapsedMs)
+                .putInt(KEY_ACCESS_CONFIRMED_BOOT, it.boot)
+        }
+        access.pause?.let { editor.putString(KEY_ACCESS_PAUSE, it.name) }
+        // Without the file the next start is paused, so only a state that is open brings it back.
+        if (access.pause == null) editor.trackAccess() else editor.putBoolean(KEY_ACCESS_HAS_FILE, true)
+        // What the clocks say can be worked out again, and a screen asks for it while opening. What
+        // the server said cannot.
+        if (access.pause == null || access.pause == PauseReason.OUTAGE) {
+            editor.applyInTurn()
+        } else if (!editor.commitInTurn()) {
+            accessOpen.delete()
+            android.util.Log.e("SecurePairingStore", "Could not save the pause; the next recheck tries again")
+        }
+        _access.value = access
+    }
+
+    /** If the file can't be created, the next start is paused. */
+    private fun SharedPreferences.Editor.trackAccess(): SharedPreferences.Editor {
+        if (!accessOpen.exists()) runCatching { accessOpen.createNewFile() }
+        return putBoolean(KEY_ACCESS_HAS_FILE, true)
+    }
+
+    private fun SharedPreferences.Editor.removeAccess(): SharedPreferences.Editor =
+        remove(KEY_ACCESS_CONFIRMED_WALL)
+            .remove(KEY_ACCESS_CONFIRMED_ELAPSED)
+            .remove(KEY_ACCESS_CONFIRMED_BOOT)
+            .remove(KEY_ACCESS_PAUSE)
+            .remove(KEY_ACCESS_HAS_FILE)
+
     private fun markEverPaired() {
         if (!pairingHistory.getBoolean(KEY_EVER_PAIRED, false)) {
             pairingHistory.edit().putBoolean(KEY_EVER_PAIRED, true).commit()
@@ -178,7 +294,8 @@ class SecurePairingStore(context: Context) {
         _everPaired.value = true
     }
 
-    /** Writes the pairing, applying [secret] to the stored `deviceSecret`. */
+    /** Writes the pairing, applying [secret] to the stored `deviceSecret`.
+     *  @throws PairingNotSavedException when it is not on disk; the previous one is still in place. */
     suspend fun savePairing(pairing: PairingData, secret: SecretWrite) {
         withContext(Dispatchers.IO + NonCancellable) {
             val editor = prefs.edit()
@@ -191,6 +308,7 @@ class SecurePairingStore(context: Context) {
                 // names the account, and a marker that outlives it can only name a stale one.
                 .remove(KEY_RECONNECT_SUB)
                 .remove(KEY_RECONNECT_SRV)
+            if (!prefs.contains(KEY_ACCESS_HAS_FILE)) editor.trackAccess()
             if (pairing.deviceId.isNullOrBlank()) editor.remove(KEY_DEVICE_ID) else editor.putString(KEY_DEVICE_ID, pairing.deviceId)
 
             when (secret) {
@@ -212,10 +330,11 @@ class SecurePairingStore(context: Context) {
                 is SecretWrite.Plaintext ->
                     editor.clearWrappedSecret().putString(KEY_DEVICE_SECRET, secret.secret)
             }
-            editor.commit()
+            if (!prefs.commitOrUndo(PAIRING_KEYS, editor)) throw PairingNotSavedException()
             markEverPaired()
+            // In here: a cancelled caller gets no result back from [withContext], and nothing after it runs.
+            _pairing.value = readPairing(credentialKeys = null)
         }
-        _pairing.value = readPairing(credentialKeys = null)
     }
 
     /** Writes the pairing's own secret under the STATED gate posture.
@@ -267,7 +386,7 @@ class SecurePairingStore(context: Context) {
         } else {
             editor.putString(KEY_CONTACTS_OWNER_SUB, owner.subscriberId).putString(KEY_CONTACTS_OWNER_SRV, owner.serverUrl)
         }
-        editor.commit()
+        editor.commitInTurn()
     }
 
     /** Unwraps `deviceSecret`; null if wrapped and [credentialKeys] is wrong. Never throws. */
@@ -303,10 +422,7 @@ class SecurePairingStore(context: Context) {
 
     /** Persists the TOFU pin with its host. */
     suspend fun saveTlsPin(pin: TlsPin) = pinWrites.withLock {
-        val previous = cachedTlsPin
-        val floor = if (previous != null && previous.host == pin.host && previous.relayIdentityKey == pin.relayIdentityKey)
-            maxOf(previous.statementIssuedAt, pin.statementIssuedAt) else pin.statementIssuedAt
-        writeTlsPin(pin.copy(statementIssuedAt = floor))
+        writeTlsPin(pinToStore(cachedTlsPin, pin))
     }
 
     /** Writes [pin] only if [expected] is still the stored pin; false otherwise. A rollover fetched
@@ -334,7 +450,7 @@ class SecurePairingStore(context: Context) {
                 .putLong(KEY_TLS_PIN_STATEMENT_AT, pin.statementIssuedAt)
                 // Every write from here on is leaf-only; this is what retires the legacy set.
                 .putBoolean(KEY_TLS_PINS_ARE_LEAVES, true)
-                .commit()
+                .commitInTurn()
         }
         // Last, and before the suspend returns: a cached pin must never outlive its own durability.
         cachedTlsPin = pin
@@ -381,18 +497,9 @@ class SecurePairingStore(context: Context) {
      *  when that is not on disk. */
     suspend fun markLeaving(keepContacts: Boolean, contactsOwner: ReconnectExpectation? = null): Boolean = pinWrites.withLock {
         withContext(Dispatchers.IO + NonCancellable) {
-            val before = unfinishedLeaving()
             val editor = prefs.edit().putBoolean(KEY_LEAVING_KEEPS_CONTACTS, keepContacts)
             contactsOwner?.let { editor.putString(KEY_CONTACTS_OWNER_SUB, it.subscriberId).putString(KEY_CONTACTS_OWNER_SRV, it.serverUrl) }
-            val saved = editor.commit()
-            if (!saved) {
-                // A commit that failed still changed the copy in memory.
-                val undo = prefs.edit()
-                if (before == null) undo.remove(KEY_LEAVING_KEEPS_CONTACTS) else undo.putBoolean(KEY_LEAVING_KEEPS_CONTACTS, before)
-                if (contactsOwner != null) undo.remove(KEY_CONTACTS_OWNER_SUB).remove(KEY_CONTACTS_OWNER_SRV)
-                undo.commit()
-            }
-            saved
+            prefs.commitOrUndo(listOf(KEY_LEAVING_KEEPS_CONTACTS, KEY_CONTACTS_OWNER_SUB, KEY_CONTACTS_OWNER_SRV), editor)
         }
     }
 
@@ -416,7 +523,7 @@ class SecurePairingStore(context: Context) {
      *  A second reconnect finds no pairing to name and must leave the first marker standing. */
     suspend fun clearPairing(rememberForReconnect: Boolean = false): Boolean = pinWrites.withLock {
         val leaving = _pairing.value
-        val gone = withContext(Dispatchers.IO + NonCancellable) {
+        withContext(Dispatchers.IO + NonCancellable) {
             // Deliberate unpair or reconnect: there genuinely is no pin any more, so the marker goes
             // too and the next pairing gets a clean TOFU window rather than being refused as "lost".
             // Before the commit that ends an unpair, or a stop in between left the marker for good.
@@ -439,23 +546,28 @@ class SecurePairingStore(context: Context) {
                 .remove(KEY_TLS_PIN_STATEMENT_AT)
                 .remove(KEY_TLS_PINS_ARE_LEAVES)
             when {
-                // The mark of an unfinished unpair goes only here: a reconnect doesn't finish one.
+                // The data is gone, so nothing is left to pause. A reconnect keeps the data and with
+                // it the pause; only the pairing that follows ends it. The mark of an unfinished
+                // unpair goes only here too: a reconnect doesn't finish one.
                 !rememberForReconnect -> editor.remove(KEY_RECONNECT_SUB).remove(KEY_RECONNECT_SRV)
-                    .remove(KEY_LEAVING_KEEPS_CONTACTS)
+                    .remove(KEY_LEAVING_KEEPS_CONTACTS).removeAccess()
                 leaving != null -> editor
                     .putString(KEY_RECONNECT_SUB, leaving.subscriberId)
                     .putString(KEY_RECONNECT_SRV, leaving.serverUrl)
                 else -> Unit
             }
-            if (!editor.commit()) return@withContext false
-            if (rememberForReconnect) tlsPinTripwire.edit().clear().commit()
-            true
+            val cleared = synchronized(accessWrites) {
+                prefs.commitOrUndo(CLEARED_KEYS, editor).also {
+                    if (it) {
+                        _pairing.value = null
+                        cachedTlsPin = null
+                        if (!rememberForReconnect) _access.value = AccessState()
+                    }
+                }
+            }
+            if (cleared && rememberForReconnect) tlsPinTripwire.edit().clear().commit()
+            cleared
         }
-        if (gone) {
-            _pairing.value = null
-            cachedTlsPin = null
-        }
-        gone
     }
 
     private fun SharedPreferences.Editor.clearWrappedSecret(): SharedPreferences.Editor =
@@ -475,16 +587,19 @@ class SecurePairingStore(context: Context) {
      *  written in, a process death between them strands the secret under a key no surviving PIN
      *  derives. Staging removes the window instead of narrowing it: for the duration of the change
      *  BOTH wrappings are on disk, [resolveDeviceSecret] tries each, and so the secret is readable
-     *  whether the old or the new PIN ends up authoritative. */
-    suspend fun stagePendingSecret(secret: String, keys: CredentialKeys) {
+     *  whether the old or the new PIN ends up authoritative.
+     *
+     *  @return false when the copy is not on disk; the PIN must not change then. */
+    suspend fun stagePendingSecret(secret: String, keys: CredentialKeys): Boolean =
         withContext(Dispatchers.IO + NonCancellable) {
             val wrapped = CredentialCipher.wrap(secret, keys.current)
-            prefs.edit()
-                .putString(KEY_DEVICE_SECRET_PENDING_CIPHERTEXT, Base64.encodeToString(wrapped.ciphertext, Base64.NO_WRAP))
-                .putString(KEY_DEVICE_SECRET_PENDING_IV, Base64.encodeToString(wrapped.iv, Base64.NO_WRAP))
-                .commit()
+            prefs.commitOrUndo(
+                listOf(KEY_DEVICE_SECRET_PENDING_CIPHERTEXT, KEY_DEVICE_SECRET_PENDING_IV),
+                prefs.edit()
+                    .putString(KEY_DEVICE_SECRET_PENDING_CIPHERTEXT, Base64.encodeToString(wrapped.ciphertext, Base64.NO_WRAP))
+                    .putString(KEY_DEVICE_SECRET_PENDING_IV, Base64.encodeToString(wrapped.iv, Base64.NO_WRAP)),
+            )
         }
-    }
 
     /** Whether a staged wrapping is still on disk.
      *

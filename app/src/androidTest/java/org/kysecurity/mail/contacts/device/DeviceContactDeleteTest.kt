@@ -60,6 +60,44 @@ class DeviceContactDeleteTest {
         accounts.removeAccountBlocking()
     }
 
+    /** The account leaves while a pass is running: what that pass still wanted to write must not come back. */
+    @Test
+    fun aPassWhoseAccountLeavesWritesNothingMore() = runBlocking {
+        val uid = syncRepository.queueCreate(ContactDto(fn = "Leaving Probe"))
+        var left = false
+        val overtaken = DeviceContactRepository(
+            context = context,
+            db = db,
+            syncRepository = syncRepository,
+            groupSyncRepository = GroupSyncRepository(db, GroupsSyncClient(callFactory = OkHttpClient())) {
+                // As an erase does it: the session first, then the rows.
+                org.kysecurity.mail.ProcessState.advanceGeneration()
+                DeviceContactPurge.deleteSyncedRows(context)
+                left = true
+                null
+            },
+        )
+
+        assertEquals(emptyList<String>(), overtaken.syncAll())
+
+        assertEquals(true, left)
+        assertEquals(0, rowsFor(uid))
+    }
+
+    /** Nor does one that was asked for before the account left and got its turn after it. */
+    @Test
+    fun aPassFromBeforeTheAccountLeftDoesNotBegin() = runBlocking {
+        val uid = syncRepository.queueCreate(ContactDto(fn = "Late Probe"))
+        val asked = org.kysecurity.mail.ProcessState.generation()
+        org.kysecurity.mail.ProcessState.advanceGeneration()
+
+        assertEquals(emptyList<String>(), repository.syncAll(asked))
+        assertEquals(0, rowsFor(uid))
+
+        repository.syncAll()
+        assertEquals("the account that is there now syncs", 1, rowsFor(uid))
+    }
+
     /** Rows for [uid], tombstoned or not. */
     private fun rowsFor(uid: String): Int = context.contentResolver.query(
         ContactsContract.RawContacts.CONTENT_URI,

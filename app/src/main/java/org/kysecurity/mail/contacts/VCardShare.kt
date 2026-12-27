@@ -40,10 +40,10 @@ internal val VCARD_SHARE_CHOICES = listOf(
     VCardVersion.V3 to R.string.contacts_vcard_v3,
 )
 
-/** The ACTION_SEND for dialog choice [which]; null when the ephemeral provider is full. */
-internal fun vcardShareIntent(contacts: List<ContactDto>, which: Int, fileName: String): Intent? {
+/** The ACTION_SEND for dialog choice [which]; null when the ephemeral provider is full or the account is paused. */
+internal fun vcardShareIntent(context: android.content.Context, contacts: List<ContactDto>, which: Int, fileName: String): Intent? {
     val vcard = writeVCards(contacts, VCARD_SHARE_CHOICES[which].first)
-    val uri = EphemeralAttachmentBytes.register(vcard.toByteArray(Charsets.UTF_8), VCARD_MIME_TYPE, fileName)
+    val uri = EphemeralAttachmentBytes.registerIfOpen(context, vcard.toByteArray(Charsets.UTF_8), VCARD_MIME_TYPE, fileName)
         ?: return null
     return Intent(Intent.ACTION_SEND)
         .setType(VCARD_MIME_TYPE)
@@ -52,7 +52,7 @@ internal fun vcardShareIntent(contacts: List<ContactDto>, which: Int, fileName: 
 }
 
 private fun launchShare(activity: Activity, contacts: List<ContactDto>, which: Int, fileName: String) {
-    val send = vcardShareIntent(contacts, which, fileName) ?: run {
+    val send = vcardShareIntent(activity, contacts, which, fileName) ?: run {
         Toast.makeText(activity, R.string.attachment_too_many_open, Toast.LENGTH_LONG).show()
         return
     }

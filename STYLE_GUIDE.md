@@ -58,7 +58,7 @@ two of accent, danger, warning and success.
 
 ## 2. Typography
 
-Every platform uses **Space Grotesk** (UI text) and **IBM Plex Mono** (code/log/email-body
+Every platform uses **Space Grotesk** (UI text) and **IBM Plex Mono** (code/log/plain-text email
 text). This is already wired up on Android — `themes.xml` sets
 `@font/space_grotesk` as the app-wide default `fontFamily` (a bundled `.ttf`; the Google
 Fonts provider tied the app to Play services, which could kill it on a GMS update), and
@@ -77,8 +77,11 @@ Plex Mono family — see [§7](#7-android-gaps).
 
 - Space Grotesk → default `TextAppearance` for all UI chrome (toolbar, buttons, labels,
   list rows). Already the global default via `themes.xml`.
-- IBM Plex Mono → email body text, log viewers, code/monospace fields, DAV/URL/secret
+- IBM Plex Mono → plain-text email bodies and code in HTML mail, log viewers, code/monospace fields, DAV/URL/secret
   display (mirrors `.email-reader-body-block`, `.log-line`, `.contacts-dav-url` on web).
+- HTML mail → the system sans-serif, unless the message names a font. A message with colours of its
+  own is shown on white with `#111111` ink (or its own solid page colour) in every theme, never
+  repainted; without colours it uses the active half's `bg` and `inkStrong`.
 - Respect system font-scale (`sp`, never hardcode `px`-equivalent fixed text) even where
   matching a fixed web `rem` scale — accessibility wins over pixel-parity. iOS/Linux make
   the same trade (Dynamic Type / Qt's own scale-respecting font sizing, respectively).

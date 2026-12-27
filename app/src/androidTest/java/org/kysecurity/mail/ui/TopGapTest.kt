@@ -1,6 +1,7 @@
 package org.kysecurity.mail.ui
 
 import android.app.Activity
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.ViewCompat
@@ -8,8 +9,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.FoldersActivity
@@ -24,10 +27,17 @@ import org.kysecurity.mail.contacts.ContactsListActivity
 import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.pgp.PgpKeyActivity
 import org.kysecurity.mail.security.SecuritySettingsActivity
+import org.kysecurity.mail.security.SecurityWipe
 
 /** Each screen's content starts right under the top bar: neither behind it nor a bar's height below. */
 @RunWith(AndroidJUnit4::class)
 class TopGapTest {
+    /** Until then the first screen is built empty and once more, which would end the measuring. */
+    @Before
+    fun startupIsDone() {
+        runBlocking { SecurityWipe.startupVerdict.await() }
+    }
+
     @After
     fun releaseRuntime() = MailRuntime.invalidate()
 
@@ -37,7 +47,12 @@ class TopGapTest {
             ActivityScenario.launch(screen).afterSplash().use { scenario ->
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 var gap: Float? = null
-                scenario.onActivity { gap = gapDp(it) }
+                // The window's insets can arrive after the activity is idle.
+                val until = SystemClock.elapsedRealtime() + 5_000
+                while (gap == null && SystemClock.elapsedRealtime() < until) {
+                    scenario.onActivity { gap = gapDp(it) }
+                    if (gap == null) SystemClock.sleep(50)
+                }
                 "${screen.simpleName}: $gap dp".takeIf { gap == null || gap!! !in -0.5f..24f }
             }
         }

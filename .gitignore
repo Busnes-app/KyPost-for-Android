@@ -61,3 +61,19 @@ app/google-services*.json
 
 # Generated mdBook manual
 /docs/book/
+
+# Local scratch, artifacts, and agent worktrees
+core
+core.[0-9]*
+*.bak
+*.bak-*
+*.orig
+*.rej
+*.patch
+*.tmp
+*.swp
+*.swo
+*.xcf
+Thumbs.db
+playwright-report/
+test-results/

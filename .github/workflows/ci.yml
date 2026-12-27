@@ -47,7 +47,7 @@ jobs:
       # binary out of the tree it is testing. This step is the control that stops a swapped
       # jar running here: it checks the jar against the checksums Gradle publishes for every
       # release. It must come before any ./gradlew invocation.
-      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       # Fail if any other compiled file is tracked (OpenSSF Scorecard Binary-Artifacts).
       - run: scripts/check-no-binaries.sh
 
@@ -60,7 +60,7 @@ jobs:
           java-version: '25'
       # Enhanced caching stores dependency, wrapper, and build-cache entries independently across
       # build-file edits; written from main only, read-only on PRs and merge_group runs.
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: tune Gradle HTTP retries for CI
@@ -156,12 +156,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: tune Gradle HTTP retries for CI
@@ -389,12 +389,12 @@ jobs:
       KYPOST_CI_GRADLE_JVMARGS: -Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: tune Gradle HTTP retries for CI
@@ -463,6 +463,11 @@ jobs:
             . scripts/ci-adb.sh; adb shell pm list packages > /tmp/pkgs.txt || true
             echo "com.google.android.gms packages: $(grep -c com.google.android.gms /tmp/pkgs.txt)"
             if [ "${{ matrix.flavor }}" = KyFdroid ] && { ! grep -q '^package:' /tmp/pkgs.txt || grep -q com.google.android.gms /tmp/pkgs.txt; }; then echo "The KyFdroid leg has Play services, or pm did not answer; it must run on the AOSP default image." >&2; exit 1; fi
+
+            # The boot is reported complete while the first start still goes on. Wait for its end, so that
+            # the PIN below meets a device with nothing else to do: 10 PIN entries were once used up
+            # while the user was still being unlocked (run 51530639433).
+            sh scripts/emulator-ready.sh settle
 
             # EnrollmentVault.ensureKey() returns false on a device with no secure lock
             # screen, BY DESIGN — the envelope's protection IS the lock screen. On a bare
@@ -552,6 +557,10 @@ jobs:
             echo "===== window and input focus after the suite ====="
             . scripts/ci-adb.sh; adb shell dumpsys window displays 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp|mFocusedWindow" || true
             . scripts/ci-adb.sh; adb shell dumpsys input 2>/dev/null | grep -A1 -E "^ *Focus(edApplications|edWindows|Requests):" || true
+
+            # The erase of a removed phone, for real: it ends the process, so it is watched from outside.
+            bash scripts/ci-erase.sh ${{ matrix.flavor }} || echo failed > /tmp/testfail.txt
+            bash scripts/ci-repeat.sh alive
 
             # A coarse regression tripwire, not a benchmark leaderboard. API 34 Play is the one
             # stable representative: running this on all four legs would buy noise, not coverage.

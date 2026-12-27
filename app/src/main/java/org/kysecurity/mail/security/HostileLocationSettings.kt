@@ -87,7 +87,6 @@ class HostileLocationSettings(context: Context) {
     private fun payload(enabled: Boolean): ByteArray = byteArrayOf(if (enabled) 1 else 0)
 
     companion object {
-        /** Named, not inlined: [SecurityWipe] has to retain this file through its final sweep. */
         internal const val PREFS_NAME = "org.kysecurity.mail.hostile_location_settings"
 
         /** Guards [cached] and every posture write, so no read sees a half-applied change. */
@@ -106,6 +105,4 @@ class HostileLocationSettings(context: Context) {
             .putString(KEY_ENABLED_MAC, Base64.encodeToString(mac, Base64.NO_WRAP))
             .commit()
     }
-
-    // No destroy(): SecurityWipe captures and restores the posture instead of tearing it down.
 }

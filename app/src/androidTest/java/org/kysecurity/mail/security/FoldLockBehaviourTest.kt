@@ -18,20 +18,30 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.BuildConfig
 import org.kysecurity.mail.EmailDetailActivity
 import org.kysecurity.mail.InboxActivity
+import org.kysecurity.mail.MainActivity
+import org.kysecurity.mail.ProcessState
 import org.kysecurity.mail.R
 import org.kysecurity.mail.contacts.ContactsRuntime
 import org.kysecurity.mail.contacts.device.DeviceContactsRuntime
+import org.kysecurity.mail.hosted.HostedCallbackActivity
+import org.kysecurity.mail.hosted.HostedSignIn
+import org.kysecurity.mail.hosted.MailHandoff
 import org.kysecurity.mail.mail.MailRuntime
 
 /** Never let this class reach LockoutPolicy.WIPE_THRESHOLD: at most one PIN attempt per test. */
@@ -73,7 +83,7 @@ class FoldLockBehaviourTest {
         assertEquals(
             "Setup failed: the app lock could not be brought to enabled-and-unlocked.",
             UnlockAttemptResult.Success,
-            appLockManager.attemptPin(TEST_PIN.toCharArray()),
+            appLockManager.unlockForTest(TEST_PIN),
         )
         // A background grace window armed by an earlier test class would expire mid-test and lock
         // the app for reasons that have nothing to do with folding.
@@ -149,6 +159,78 @@ class FoldLockBehaviourTest {
         } finally {
             instrumentation.removeMonitor(inboxMonitor)
             instrumentation.removeMonitor(unlockMonitor)
+        }
+    }
+
+    private fun waitingFlow(): MailHandoff {
+        val flow = MailHandoff(ORIGIN, "https://id.staging.krotri.app", "mail", ProcessState.generation())
+        val start = flow.start()
+        flow.authorize(buildJsonObject {
+            put("state", "s1")
+            put("authorize_url", "https://id.staging.krotri.app/authorize?state=s1&client_id=mail&nonce=n1&keyring_pk=${flow.pk}" +
+                "&redirect_uri=$ORIGIN/auth/android/callback&code_challenge_method=S256" +
+                "&code_challenge=${start.getValue("code_challenge").jsonPrimitive.content}")
+        })
+        return flow
+    }
+
+    /** The browser comes back later than the lock allows. Its answer waits for the PIN and is not lost. */
+    @Test
+    fun aBrowserSignInGoesOnAfterTheUnlock() {
+        assumeTrue("Only Krotri builds sign in through the browser.", BuildConfig.HOSTED_SERVER.isNotEmpty())
+        HostedSignIn.waitFor(waitingFlow())
+        appLockManager.lockNow()
+        try {
+            val unlock = awaitCreated(UnlockActivity::class.java) {
+                context.startActivity(
+                    Intent(context, HostedCallbackActivity::class.java)
+                        .setData(android.net.Uri.parse(ANSWER))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            assertNotNull("The locked app never asked for the PIN.", unlock)
+            assertTrue("The unlock prompt never reached RESUMED.", awaitResumed(unlock!!))
+            assertNotNull("The answer was not kept.", HostedSignIn.intentToGoOn(context))
+
+            // Blocked, or it would go on to the real server.
+            val goesOn = instrumentation.addMonitor(HostedCallbackActivity::class.java.name, null, true)
+            val inbox = instrumentation.addMonitor(MainActivity::class.java.name, null, true)
+            try {
+                instrumentation.runOnMainSync {
+                    unlock.findViewById<android.widget.EditText>(R.id.unlockPinField).setText(TEST_PIN)
+                    unlock.findViewById<android.view.View>(R.id.unlockSubmitButton).performClick()
+                }
+                assertTrue("The unlock did not go back to the sign-in.", awaitOnMain { goesOn.hits == 1 })
+                assertEquals("The app opened over the sign-in.", 0, inbox.hits)
+            } finally {
+                instrumentation.removeMonitor(goesOn)
+                instrumentation.removeMonitor(inbox)
+            }
+        } finally {
+            HostedSignIn.resetForNewSession()
+        }
+        assertNull("An ended sign-in still had an answer.", HostedSignIn.intentToGoOn(context))
+    }
+
+    /** Any app can open the callback screen. Without an answer in its address that closes nothing and uses nothing up. */
+    @Test
+    fun anEmptyCallbackLeavesTheAppAndAWaitingAnswerAlone() {
+        assumeTrue("Only Krotri builds sign in through the browser.", BuildConfig.HOSTED_SERVER.isNotEmpty())
+        HostedSignIn.waitFor(waitingFlow())
+        assertTrue(HostedSignIn.keep(ANSWER))
+        val inbox = instrumentation.addMonitor(MainActivity::class.java.name, null, true)
+        val callback = instrumentation.addMonitor(HostedCallbackActivity::class.java.name, null, false)
+        try {
+            context.startActivity(Intent(context, HostedCallbackActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val screen = instrumentation.waitForMonitorWithTimeout(callback, 15_000)
+            assertNotNull("The callback screen never opened.", screen)
+            assertTrue("The callback screen stayed open.", awaitOnMain { screen!!.isFinishing || screen.isDestroyed })
+            assertEquals("It closed what was open in the app.", 0, inbox.hits)
+            assertNotNull("It used up the waiting answer.", HostedSignIn.intentToGoOn(context))
+        } finally {
+            instrumentation.removeMonitor(inbox)
+            instrumentation.removeMonitor(callback)
+            HostedSignIn.resetForNewSession()
         }
     }
 
@@ -348,6 +430,8 @@ class FoldLockBehaviourTest {
 
     private companion object {
         const val TEST_PIN = "482913"
+        const val ORIGIN = "https://mail.staging.krotri.app"
+        const val ANSWER = "$ORIGIN/auth/android/callback?state=s1&code=c1#kh=x"
         const val LAUNCH_TIMEOUT_MS = 15_000L
         const val SETTLE_TIMEOUT_MS = 10_000L
 
@@ -360,6 +444,12 @@ class FoldLockBehaviourTest {
 }
 
 /** Write the tripwire file AFTER the encrypted one, or the teardown arms SecurityWipe. */
+internal suspend fun AppLockManager.unlockForTest(pin: String): UnlockAttemptResult {
+    // A screen of an earlier class may still be leaving, and that locks again.
+    repeat(5) { attemptPin(pin.toCharArray()).let { if (it != UnlockAttemptResult.LockedAgain) return it } }
+    return UnlockAttemptResult.LockedAgain
+}
+
 internal class AppLockSnapshot(
     private val context: Context,
     private val secure: Map<String, Any?>,

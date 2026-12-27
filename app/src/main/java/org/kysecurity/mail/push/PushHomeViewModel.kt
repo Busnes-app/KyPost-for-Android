@@ -11,9 +11,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -35,15 +37,9 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
     private val pairedChannel = Channel<Unit>(Channel.CONFLATED)
     val paired: Flow<Unit> = pairedChannel.receiveAsFlow()
 
-    private val wipedChannel = Channel<String>(Channel.CONFLATED)
-
-    /** The device was erased from here; carries what to tell the user. This screen still holds [graph],
-     *  whose stores can't be read again after a restart, so it must relaunch and never pair with it. */
-    val wiped: Flow<String> = wipedChannel.receiveAsFlow()
-
-    /** Sends [wiped] when a wipe has replaced [graph]. */
-    private fun wipedHere(message: String): Boolean =
-        (PushRuntime.graph(getApplication()) !== graph).also { if (it) wipedChannel.trySend(message) }
+    /** An unpair has finished. Not kept for a stopped screen, which looks again when it is resumed. */
+    private val unpairedEvents = MutableSharedFlow<Unit>()
+    val unpaired: Flow<Unit> = unpairedEvents.asSharedFlow()
 
     val uiState: StateFlow<PushHomeUiState> = combine(
         graph.repository.state,
@@ -79,6 +75,8 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
                 // The pairing token is single-use; only retry a pairing whose initial sync never completed.
                 if (state.lastTokenSyncAtEpochMs == null) {
                     graph.syncCoordinator.resyncActiveTransport()
+                } else {
+                    graph.syncCoordinator.registerIfOwed()
                 }
                 // Re-read delivery mode & drain any queued pull notifications on open.
                 graph.pullCoordinator.pullNowAsync()
@@ -170,7 +168,6 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
     fun cancelApproval() = ApprovalWait.cancel()
 
     private fun reportPairing(result: NativeRegistrationResult) {
-        if (result is NativeRegistrationResult.Error && wipedHere(result.message)) return
         if (result is NativeRegistrationResult.Success) {
             // If the server put this user in pull mode, start fetching immediately.
             graph.pullCoordinator.pullNowAsync()
@@ -226,11 +223,12 @@ class PushHomeViewModel(application: Application) : AndroidViewModel(application
                 // than leave the device pairable with another account's mail and contacts on it.
                 if (result.cleanupIncomplete) {
                     android.util.Log.e("PushHome", "Wiping: unpair could not purge ${result.residue}")
-                    val message = "Could not remove this account's data (${result.residue}); erasing this device instead"
-                    localMessage.value = message
                     org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(getApplication())
-                    wipedHere(message)
+                    return@withContext
                 }
+                // The unpair dropped the endpoint too, and the next pairing needs a new one.
+                autoRegistrationStarted = false
+                unpairedEvents.emit(Unit)
             }
         }
     }

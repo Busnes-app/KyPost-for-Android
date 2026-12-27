@@ -156,16 +156,19 @@ class DeviceApprovalTest {
         val coordinator = coordinator(store, server)
         val pending = register(coordinator)
         store.credentialState = PushRepository.PairingCredentialState.Unavailable
+        val asked = store.phoneTime
 
         val sleeps = mutableListOf<Long>()
         val result = coordinator.awaitApproval(pending, now = { registeredAt }, sleep = {
             sleeps += it
+            if (sleeps.size > 1) store.phoneTime()
             if (sleeps.size == 3) store.credentialState = PushRepository.PairingCredentialState.NotGated
         })
 
         assertTrue(result is NativeRegistrationResult.Success)
         assertEquals("pending-secret", store.currentPairing()?.deviceSecret)
         assertEquals(listOf(3_000L, 1_000L, 1_000L), sleeps)
+        assertEquals("confirmed when the server was asked, not when the phone was unlocked", asked, store.confirmed.single().first)
     }
 
     /** The approval is already on the server, so the request's expiry no longer matters: an unlock

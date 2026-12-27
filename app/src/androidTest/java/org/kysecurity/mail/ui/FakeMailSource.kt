@@ -16,6 +16,7 @@ import org.kysecurity.mail.mail.MailOutcome
 import org.kysecurity.mail.mail.MailPage
 import org.kysecurity.mail.mail.MailSendOutcome
 import org.kysecurity.mail.mail.MailSource
+import org.kysecurity.mail.mail.OwnAddresses
 import org.kysecurity.mail.mail.ScheduledSend
 import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
@@ -30,6 +31,7 @@ internal class FakeMailSource : MailSource {
     val unreadGates = ArrayBlockingQueue<CountDownLatch>(8)
     val completed: MutableList<MailAction> = Collections.synchronizedList(mutableListOf())
     val sends: MutableList<MailDraft> = Collections.synchronizedList(mutableListOf())
+    val sentAs: MutableList<MailAccount?> = Collections.synchronizedList(mutableListOf())
     val wakeAts: MutableList<java.time.Instant> = Collections.synchronizedList(mutableListOf())
     val sendOutcomes = ArrayBlockingQueue<MailOutcome<MailSendOutcome>>(8)
     val draftSaves: MutableList<ClientEncryptedDraft> = Collections.synchronizedList(mutableListOf())
@@ -91,6 +93,7 @@ internal class FakeMailSource : MailSource {
         onCall: (okhttp3.Call) -> Unit,
     ): MailOutcome<MailSendOutcome> {
         sends += draft
+        sentAs += account
         return sendOutcomes.poll(10, TimeUnit.SECONDS) ?: MailOutcome.UpstreamFailure("no stubbed send outcome")
     }
 
@@ -99,8 +102,21 @@ internal class FakeMailSource : MailSource {
     override fun fetchInbox(mailbox: String, limit: Int, forceFullResync: Boolean): MailOutcome<MailFetchResult> = inbox()
     override fun fetchOlder(mailbox: String, limit: Int, before: String): MailOutcome<MailPage> =
         MailOutcome.UpstreamFailure("test relay")
-    override fun fetchMessageBody(messageId: String, folder: String): MailOutcome<MailMessageBody> =
-        MailOutcome.Success(MailMessageBody(html = "", toAddresses = emptyList(), ccAddresses = emptyList()))
+
+    @Volatile
+    var body = MailMessageBody(html = "", toAddresses = emptyList(), ccAddresses = emptyList())
+
+    override fun fetchMessageBody(messageId: String, folder: String): MailOutcome<MailMessageBody> = MailOutcome.Success(body)
+
+    @Volatile
+    var own = OwnAddresses()
+
+    /** The address request fails, as with no connection. */
+    @Volatile
+    var ownFails = false
+
+    override fun ownAddresses(): MailOutcome<OwnAddresses> =
+        if (ownFails) MailOutcome.UpstreamFailure("test relay") else MailOutcome.Success(own)
     override fun listAttachments(messageId: String, folder: String): MailOutcome<List<AttachmentInfo>> =
         MailOutcome.Success(emptyList())
     override fun searchMail(query: String, mailbox: String, limit: Int): MailOutcome<List<Email>> =
@@ -120,8 +136,9 @@ internal class FakeMailSource : MailSource {
         draftSaves += draft
         return draftSaveOutcomes.poll(10, TimeUnit.SECONDS) ?: MailOutcome.UpstreamFailure("test relay")
     }
+    val encryptedSends: MutableList<ClientEncryptedMessage> = Collections.synchronizedList(mutableListOf())
     override fun sendClientEncrypted(message: ClientEncryptedMessage, onCall: (okhttp3.Call) -> Unit): MailOutcome<MailSendOutcome> =
-        MailOutcome.UpstreamFailure("test relay")
+        MailOutcome.UpstreamFailure("test relay").also { encryptedSends += message }
     override fun downloadAttachment(messageId: String, folder: String, index: Int): MailOutcome<DownloadedAttachment> =
         MailOutcome.UpstreamFailure("test relay")
 
@@ -132,4 +149,23 @@ internal class FakeMailSource : MailSource {
         answer: org.kysecurity.mail.mail.Rsvp,
         account: org.kysecurity.mail.mail.MailAccount?,
     ) = org.kysecurity.mail.mail.CalendarAnswer.Failed("test relay")
+}
+
+/** An account on a self-hosted server without keys. Without any pairing Compose can't tell whose
+ *  rules hold, and sends nothing. */
+internal fun selfHostedPgpController(): org.kysecurity.mail.ComposePgpController {
+    val server = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+        okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("")
+            .body(okhttp3.ResponseBody.create(null, "{}")).build()
+    }.build()
+    return org.kysecurity.mail.ComposePgpController(
+        pairingProvider = {
+            org.kysecurity.mail.push.PairingData(
+                subscriberId = "sub-1", serverUrl = "https://mail.example.com", registrationUrl = "",
+                pairingToken = "", deviceId = "d", deviceSecret = "s", pairedAtEpochMs = 0L,
+            )
+        },
+        bootstrapClient = org.kysecurity.mail.pgp.PgpBootstrapClient(callFactory = server),
+        recipientKeyClient = org.kysecurity.mail.pgp.RecipientKeyClient(callFactory = server),
+    )
 }

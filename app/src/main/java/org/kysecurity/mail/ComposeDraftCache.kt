@@ -107,6 +107,15 @@ data class CachedDraft(
     /** From, and whether it must still be chosen: a restore never turns "choose" into the primary. */
     val from: String = "",
     val fromRequired: Boolean = false,
+    /** [from] was known to be masked: the restored screen may not get the addresses again. */
+    val fromMasked: Boolean = false,
+    /** The signature it was given, and whether that still has to go for a masked From. */
+    val signature: String = "",
+    val signatureToGo: Boolean = false,
+    /** A saved draft whose From is not known yet to be masked or not. */
+    val draftUnchecked: Boolean = false,
+    /** An earlier send of it got no answer, so the next one asks first. */
+    val unanswered: org.kysecurity.mail.mail.MailOutcome.SendUnanswered? = null,
 ) {
     /** An untouched compose screen is not worth restoring, and caching it would silently
      *  resurrect an empty draft over a later Reply's prefilled fields. */

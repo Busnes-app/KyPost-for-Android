@@ -26,7 +26,7 @@ class VCardShareTest {
     fun eachChoiceDeliversThatVersionAsANamedReadOnlyVcf() {
         val expected = listOf("4.0", "3.0")
         VCARD_SHARE_CHOICES.forEachIndexed { which, _ ->
-            val send = requireNotNull(vcardShareIntent(listOf(jane), which, "Jane Doe"))
+            val send = requireNotNull(vcardShareIntent(context, listOf(jane), which, "Jane Doe"))
             assertEquals(Intent.ACTION_SEND, send.action)
             assertEquals(VCARD_MIME_TYPE, send.type)
             assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)

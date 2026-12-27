@@ -2,7 +2,12 @@ package org.kysecurity.mail.push
 
 import android.content.Context
 import org.kysecurity.mail.SingletonGraph
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.kysecurity.mail.contacts.isHostedMail
+import org.kysecurity.mail.security.EraseReason
 
 class PushGraph(context: Context) {
     private val appContext = context.applicationContext
@@ -22,10 +27,34 @@ class PushGraph(context: Context) {
         serverUrl = { repository.pairedServerUrl() },
     )
 
+    /** The single [AccountAccess] for the process. */
+    val access = AccountAccess(
+        state = securePairingStore.access,
+        save = securePairingStore::saveAccessOfAccount,
+        credentials = { repository.pairingForAuthenticatedCall() },
+        deviceId = { securePairingStore.pairing.value?.deviceId },
+        calls = { pinnedOrFallbackCallFactory },
+        endAccount = ::endRevokedAccount,
+        clock = { PhoneTime.now(appContext) },
+        // A reconnect keeps the mail without a pairing, and with it the count.
+        hosted = {
+            val server = securePairingStore.pairing.value?.serverUrl ?: securePairingStore.reconnectExpectation()?.serverUrl
+            server?.toHttpUrlOrNull()?.isHostedMail() == true
+        },
+        onPaused = {
+            // The unlocked key and the posted mail, which come back with access, and attachments
+            // handed to another app but not opened yet.
+            org.kysecurity.mail.pgp.EnrollmentSession.clear()
+            org.kysecurity.mail.security.EphemeralAttachmentBytes.resetForNewSession()
+            PushNotificationDispatcher.cancelMail(appContext)
+        },
+    )
+
     // Shares one pinned-or-fallback factory; unpinned only before the first pairing. See [TlsPinState].
     private val pinnedOrFallbackCallFactory: Call.Factory = PushRuntime.callFactoryForTest ?: PinnedOrFallbackCallFactory(
-        pinnedProvider = PinnedCallFactoryProvider(tlsPinProvider = { repository.currentTlsPin() }, rollover = tlsPinRollover),
+        pinnedProvider = PinnedCallFactoryProvider(tlsPinProvider = { repository.currentTlsPin() }, rollover = tlsPinRollover, access = access),
         pinStateProvider = { repository.tlsPinState() },
+        fallback = unpinnedPairingClient(access),
     )
 
     val pullCoordinator = PullSyncCoordinator(
@@ -35,7 +64,6 @@ class PushGraph(context: Context) {
         notifier = { incoming, session -> PushReceiver.show(appContext, incoming, session) },
         ensurePeriodic = { PullScheduler.ensurePeriodic(appContext) },
         refreshCapabilities = { org.kysecurity.mail.pgp.EnrollmentStateWorker.enqueue(appContext) },
-        eraseIfRevoked = { pairing, session -> revokedAccount.eraseIfRevoked(pairing, session) },
     )
     val syncCoordinator = PushSyncCoordinator(
         repository = repository,
@@ -63,6 +91,7 @@ class PushGraph(context: Context) {
         cutReplacedTransport = { repository.cutReplacedTransport() },
         renewUnifiedPush = { UnifiedPushRegistrar.registerAgain(appContext) },
         cutOwed = { repository.cutOwedTransports() },
+        capturePinBaseline = { pin, url -> captureTlsPinBaseline(pin, url, PushRuntime.callFactoryForTest) },
     )
     val mfaResponseClient = MfaResponseClient(callFactory = pinnedOrFallbackCallFactory)
 
@@ -81,17 +110,22 @@ class PushGraph(context: Context) {
         ),
     )
 
-    val revokedAccount = RevokedAccount(
-        callFactory = pinnedOrFallbackCallFactory,
-        currentPairing = { repository.pairingForAuthenticatedCall() },
-        held = { syncCoordinator.withRegistrationsHeld(it) },
-        closeScreens = { org.kysecurity.mail.AccountScreens.closeAll(appContext) },
-        unpair = { begun -> repository.unpairDevice(deregisterClient, serverRemovedIt = true, begun = begun) },
-        wipe = {
-            org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext) is org.kysecurity.mail.security.WipeResult.Complete
-        },
-        tellPerson = { allDeleted -> PushNotificationDispatcher.showAccountRemoved(appContext, allDeleted) },
-    )
+    /** For a device two endpoints agree was revoked: the phone may be lost, so all of the app goes, not only what an
+     *  unpair takes. */
+    internal suspend fun endRevokedAccount(asked: PairingData) = syncCoordinator.withRegistrationsHeld {
+        val current = repository.pairingForAuthenticatedCall()
+        // A registration that finished while this waited gave the device a new credential.
+        if (current?.deviceId != asked.deviceId || current?.deviceSecret != asked.deviceSecret) return@withRegistrationsHeld
+        withContext(NonCancellable) {
+            // Nothing is removed before that is on disk. If it can't be saved, the pause that hides it all stays,
+            // and the next recheck, or the one at the next start, asks again and tries again.
+            if (org.kysecurity.mail.security.SecurityWipe.beginRemoval(appContext)) {
+                org.kysecurity.mail.security.SecurityWipe.wipeAndResetApp(appContext, EraseReason.ACCOUNT_REMOVED)
+            } else {
+                android.util.Log.e("PushGraph", "The phone could not save that the account is ending; it stays paused")
+            }
+        }
+    }
 
     internal companion object {
         /** Internal, not private: [org.kysecurity.mail.security.SecurityWipe] reuses this ceiling. */

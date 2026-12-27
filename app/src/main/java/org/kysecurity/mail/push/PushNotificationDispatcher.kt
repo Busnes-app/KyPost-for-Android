@@ -111,29 +111,39 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
      *  setPublicVersion; [contentSuppressed] is the stronger gate that withholds content from the
      *  notification altogether. [session] is the one it came for: see [postNotification]. */
     fun show(context: Context, payload: PushPayload, session: Long) {
+        val access = PushRuntime.graph(context).access
+        // A push is also the moment the server is likely back.
+        if (access.isPaused) access.recheckOnPush()
         ensureChannel(context)
         if (!notificationsAllowed(context)) return
 
         // The redacted form as the WHOLE notification: the framework's setPublicVersion swap keys
-        // off the keyguard, and neither reason below is the keyguard. See [contentSuppressed].
-        if (contentSuppressed(context)) {
-            postNotification(
-                context,
-                uniqueNotificationId("mail-${payload.messageId}"),
-                redactedNotification(context, payload),
-                session,
-            )
-            return
+        // off the keyguard, and neither reason for it is the keyguard. See [contentSuppressed].
+        val redacted = redactedNotification(context, payload)
+        val full = if (contentSuppressed(context)) redacted else fullNotification(context, payload, redacted)
+        val notificationId = uniqueNotificationId("mail-${payload.messageId}")
+        // Decided and posted in one step, so a pause that begins now finds the row and removes it.
+        access.withPause { pause ->
+            when (pause) {
+                null -> postNotification(context, notificationId, full, session)
+                // Made up by opening the app, so say that much and no more.
+                PauseReason.OUTAGE -> postNotification(context, notificationId, redacted, session)
+                PauseReason.SIGN_IN, PauseReason.ORG_INACTIVE, PauseReason.REVOKED -> Unit
+            }
         }
+    }
 
+    private fun fullNotification(
+        context: Context,
+        payload: PushPayload,
+        redacted: android.app.Notification,
+    ): android.app.Notification {
         val notificationId = uniqueNotificationId("mail-${payload.messageId}")
         val pendingIntent = mailPendingIntent(context, payload, notificationId)
 
         val body = PushPayloadParser.body(payload)
 
-        val redacted = redactedNotification(context, payload)
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(PushPayloadParser.title(payload))
             .setContentText(body)
@@ -146,39 +156,17 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
             .setPublicVersion(redacted)
             .setContentIntent(pendingIntent)
             .build()
-
-        postNotification(context, notificationId, notification, session)
     }
 
-    /** Never one [stableNotificationId] gives out: those are not negative. */
-    internal const val ACCOUNT_REMOVED_ID = -1
-
-    /** The account is gone, so there is nothing to withhold and nothing to open but the app. */
-    fun showAccountRemoved(context: Context, allDeleted: Boolean) {
-        ensureChannel(context)
-        if (!notificationsAllowed(context)) return
-        val id = ACCOUNT_REMOVED_ID
-        val open = PendingIntent.getActivity(
-            context,
-            id,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val text = context.getString(if (allDeleted) R.string.account_removed_text else R.string.account_removed_text_incomplete)
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(context.getString(R.string.account_removed_title))
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setAutoCancel(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(open)
-            .build()
-        postNotification(context, id, notification, org.kysecurity.mail.ProcessState.generation()) // the session after the deletion
+    /** Withdraws posted mail; sign-in approvals stay. */
+    fun cancelMail(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        // A row posted a moment ago may not be listed as active yet.
+        synchronized(assignedIds) { assignedIds.filterValues { it.startsWith("mail-") }.keys.toList() }
+            .forEach { manager.cancel(it) }
+        manager.activeNotifications.filter { it.notification.channelId == CHANNEL_ID }
+            .forEach { manager.cancel(it.tag, it.id) }
     }
-
-    /** [showAccountRemoved] says that nothing is paired, so it ends before something is. */
-    fun dismissAccountRemoved(context: Context) = NotificationManagerCompat.from(context).cancel(ACCOUNT_REMOVED_ID)
 
     /** The tap target for a mail notification. Both forms of the row carry the same one — the
      *  unlock gate is on the Activity, not on which form was tapped. */

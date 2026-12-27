@@ -14,9 +14,8 @@ internal sealed class KeyringImportOutcome {
     /** Not a complete ring naming the committed active key. Nothing was touched. */
     object InvalidRing : KeyringImportOutcome()
 
-    /** A different ring, or legacy material, is already sealed here. Replacement rules for
-     *  conversion and retirement are a server contract that does not exist yet, so the previous
-     *  record is kept and this one is dropped. */
+    /** The ring doesn't keep everything the phone already holds, or that can't be shown; see
+     *  [replacesHeldKeys]. The previous record is kept and this one is dropped. */
     object RefusedIncomparable : KeyringImportOutcome()
 
     object Cancelled : KeyringImportOutcome()
@@ -68,11 +67,13 @@ internal suspend fun importKeyring(
     val lastStep = turn.lastStep()
     val ack = EnrollmentReport.Keyring(ring.materialGeneration, expectedActiveFingerprint.uppercase().filterNot { it.isWhitespace() }, envelopeVersion)
     if (previousHeld) {
-        // Equal inventories or active keys prove nothing about certifications or revocations;
-        // only the identical bytes are known to be the same ring.
+        // Only the identical bytes are the same ring. Another one replaces what is held only if it
+        // keeps all of it.
         val identical = EnrollmentSession.withKeyring { it.original.contentEquals(ring.original) } ?: false
-        if (!identical) return ring.dropWith(KeyringImportOutcome.RefusedIncomparable)
-        when (sealedKind()) {
+        val sealed = sealedKind()
+        if (!identical) {
+            if (!replacesHeldKeys(ring, sealed)) return ring.dropWith(KeyringImportOutcome.RefusedIncomparable)
+        } else when (sealed) {
             // Durable already: nothing to write, and completion is idempotent.
             VaultRecordKind.KEYRING -> {
                 // A dual-active v2 ring may arrive under its other active fingerprint or a new

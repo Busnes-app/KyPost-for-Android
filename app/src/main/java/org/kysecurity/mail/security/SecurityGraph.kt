@@ -17,7 +17,7 @@ class SecurityGraph(context: Context) {
     val appLockManager: AppLockManager = AppLockManager(
         state = appLockStore,
         sealer = biometricUnlockVault,
-        onWipe = { SecurityWipe.wipeAndResetApp(appContext) },
+        onWipe = { SecurityWipe.wipeAndResetApp(appContext, EraseReason.WRONG_PINS) },
     )
 }
 

@@ -5,6 +5,7 @@ import org.kysecurity.mail.ClosableGraph
 import org.kysecurity.mail.SingletonGraph
 import org.kysecurity.mail.contacts.ContactsRuntime
 import org.kysecurity.mail.data.DataRuntime
+import org.kysecurity.mail.push.PushRuntime
 import org.kysecurity.mail.security.HostileLocationSettings
 
 class DeviceContactsGraph(context: Context) : ClosableGraph {
@@ -20,7 +21,8 @@ class DeviceContactsGraph(context: Context) : ClosableGraph {
     )
     val coordinator = DeviceContactSyncCoordinator(
         syncAll = repository::syncAll,
-        enabled = settings::isEnabled,
+        // Paused access keeps the phone's copy as it is.
+        enabled = { settings.isEnabled() && !PushRuntime.graph(appContext).access.isPaused },
         hostileLocationEnabled = { hostileLocationSettings.isEnabled() },
     )
     val observer = DeviceContactObserver(appContext, coordinator)

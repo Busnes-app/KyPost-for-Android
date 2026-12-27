@@ -12,7 +12,8 @@ class EnrollmentRowTest {
         hasSecureLockScreen: Boolean = true,
         status: EnrollmentStatus = EnrollmentStatus.NO_BLOB,
         identity: IdentityCheck = IdentityCheck.ClientProtected("164D5B834E7FE927"),
-    ) = enrollmentRowFor(paired, hostileLocation, hasSecureLockScreen, status, identity)
+        keysChanged: Boolean = false,
+    ) = enrollmentRowFor(paired, hostileLocation, hasSecureLockScreen, status, identity, keysChanged)
 
     @Test
     fun anUnpairedDeviceShowsNothing() {
@@ -37,6 +38,15 @@ class EnrollmentRowTest {
     @Test
     fun anEnrolledDeviceOffersRemoval() {
         assertEquals(EnrollmentRow.Enrolled, row(status = EnrollmentStatus.ENROLLED))
+    }
+
+    @Test
+    fun newerAccountKeysOfferTheCeremonyAgainButOnlyOverAUsableKey() {
+        for (status in listOf(EnrollmentStatus.ENROLLED, EnrollmentStatus.ENROLLED_KEYRING)) {
+            assertEquals(EnrollmentRow.KeysChanged, row(status = status, keysChanged = true))
+        }
+        assertEquals(EnrollmentRow.KeyInvalidated, row(status = EnrollmentStatus.KEY_INVALIDATED, keysChanged = true))
+        assertEquals(EnrollmentRow.NotEnrolled, row(keysChanged = true))
     }
 
     /** A biometric enrollment change or a Keystore invalidation kills the vault key. */

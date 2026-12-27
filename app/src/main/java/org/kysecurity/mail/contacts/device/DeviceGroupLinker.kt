@@ -13,8 +13,12 @@ import kotlinx.coroutines.withContext
 class DeviceGroupLinker(
     private val context: Context,
     private val db: AppDatabase,
+    /** The session the running pass belongs to; see [PhoneBook]. */
+    private val session: () -> Long = org.kysecurity.mail.ProcessState::generation,
 ) {
     private val contentResolver = context.contentResolver
+
+    private fun <T> write(block: () -> T): T = PhoneBook.write(context, session(), block)
 
     /** Reuses the link, else matches an on-device group by TITLE, and only then creates a row. */
     suspend fun ensureAndroidGroupRowId(groupId: String, groupName: String): Long? = withContext(Dispatchers.IO) {
@@ -64,7 +68,7 @@ class DeviceGroupLinker(
             put(ContactsContract.Groups.TITLE, groupName)
             put(ContactsContract.Groups.GROUP_VISIBLE, 1)
         }
-        val resultUri = runCatching { contentResolver.insert(uri, values) }.getOrNull() ?: return null
+        val resultUri = runCatching { write { contentResolver.insert(uri, values) } }.getOrNull() ?: return null
         return resultUri.lastPathSegment?.toLongOrNull()
     }
 
@@ -75,11 +79,13 @@ class DeviceGroupLinker(
             .appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true")
             .build()
         runCatching {
-            contentResolver.delete(
-                uri,
-                "${ContactsContract.Groups._ID} = ? AND ${ContactsContract.Groups.ACCOUNT_TYPE} = ?",
-                arrayOf(link.androidGroupRowId.toString(), DeviceContactAccount.ACCOUNT_TYPE),
-            )
+            write {
+                contentResolver.delete(
+                    uri,
+                    "${ContactsContract.Groups._ID} = ? AND ${ContactsContract.Groups.ACCOUNT_TYPE} = ?",
+                    arrayOf(link.androidGroupRowId.toString(), DeviceContactAccount.ACCOUNT_TYPE),
+                )
+            }
         }.onSuccess { db.groupLinkDao().deleteByGroupId(link.groupId) }
             .onFailure { android.util.Log.e("DeviceContactSync", "Could not delete group ${link.androidGroupRowId}", it) }
         Unit
@@ -117,7 +123,7 @@ class DeviceGroupLinker(
                 .build()
             val values = ContentValues().apply { put(ContactsContract.Groups.TITLE, groupName) }
             runCatching {
-                contentResolver.update(uri, values, "${ContactsContract.Groups._ID} = ?", arrayOf(androidGroupRowId.toString()))
+                write { contentResolver.update(uri, values, "${ContactsContract.Groups._ID} = ?", arrayOf(androidGroupRowId.toString())) }
             }
         }
     }

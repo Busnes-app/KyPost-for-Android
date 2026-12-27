@@ -7,6 +7,7 @@ import org.kysecurity.mail.testing.testTlsHandshake
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Request
 import org.junit.Assert.assertEquals
@@ -269,7 +270,11 @@ class PushSyncCoordinatorOrderingTest {
     @Test
     fun aProvenReplacementPurgesThenActivates() = runBlocking {
         val store = FakePushStore(pairing = existing)
-        val coordinator = coordinator(store, { req -> response(req, body("secret-new"), 200) })
+        val asked = store.phoneTime
+        val coordinator = coordinator(store, { req ->
+            store.phoneTime() // Time goes by before the answer.
+            response(req, body("secret-new"), 200)
+        })
 
         val result = coordinator.attemptPairing(replacement)
 
@@ -278,6 +283,28 @@ class PushSyncCoordinatorOrderingTest {
         // order is the assertion — the purge lands only after the registration succeeded.
         // Twice: this older server answers the new push token with a new secret.
         assertEquals(listOf("clearPairing", "persist:secret-new", "persist:secret-new"), store.events)
+        assertEquals(
+            "each saved credential ends a pause, as of its own request",
+            listOf(asked to 2, asked.copy(elapsedMs = asked.elapsedMs + 2) to 3),
+            store.confirmed,
+        )
+    }
+
+    @Test
+    fun aPairingThatCouldNotBeSavedEndsNoPause() {
+        val store = FakePushStore(pairing = existing).apply { refusesPairings = true }
+        val coordinator = coordinator(store, { req -> response(req, body("secret-again"), 200) })
+
+        val results = runBlocking { listOf(coordinator.attemptPairing(existing), coordinator.syncCurrentPairingToken()) }
+
+        for (result in results) {
+            assertEquals(
+                "This phone could not save the pairing. Free some space and pair again.",
+                (result as NativeRegistrationResult.Error).message,
+            )
+        }
+        assertEquals(emptyList<Any>(), store.confirmed)
+        assertEquals("nothing was removed", emptyList<String>(), store.events)
     }
 
     /** Not a replacement: same account, so the mailbox is never touched. */
@@ -529,5 +556,29 @@ class PushSyncCoordinatorOrderingTest {
         assertEquals(PushSyncCoordinator.CANNOT_SAVE, (result as NativeRegistrationResult.Error).message)
         assertEquals(emptyList<String>(), store.events)
         assertEquals(existing, store.currentPairing())
+    }
+
+    /** No push address could be had, but by then the answer was about another device. */
+    @Test
+    fun aFailedFetchSaysNothingAboutADevicePairedMeanwhile() = runBlocking {
+        val store = FakePushStore(pairing = existing)
+        store.markRegistered("dev-old")
+        val late = coordinator(store, { error("nothing to send") }, token = {
+            store.savePairing(existing.copy(deviceId = "dev-new", deviceSecret = "secret-new"), PushRepository.PairingCredentialState.NotGated)
+            store.markRegistered("dev-new")
+            store.updateSyncState(5L, null)
+            null
+        })
+        assertTrue(late.syncCurrentPairingToken() is NativeRegistrationResult.Error)
+        assertEquals("dev-new", store.state.first().registeredDeviceId)
+        assertNull(store.state.first().syncError)
+
+        val ended = coordinator(store, { error("nothing to send") }, token = { org.kysecurity.mail.ProcessState.advanceGeneration(); null })
+        ended.syncCurrentPairingToken()
+        assertEquals("nor after the session has ended", "dev-new", store.state.first().registeredDeviceId)
+
+        coordinator(store, { error("nothing to send") }, token = { null }).syncCurrentPairingToken()
+        assertNull(store.state.first().registeredDeviceId)
+        assertTrue(store.state.first().syncError != null)
     }
 }

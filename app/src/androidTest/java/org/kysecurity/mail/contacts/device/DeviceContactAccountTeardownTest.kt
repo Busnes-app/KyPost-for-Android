@@ -37,6 +37,22 @@ class DeviceContactAccountTeardownTest {
         assertTrue(accounts.accountExists())
     }
 
+    /** A wipe could not remove it: the next start does, and a new account never takes it over. */
+    @Test
+    fun anAccountThatIsOwedItsRemovalIsNotKept() = runBlocking {
+        assertTrue(accounts.ensureAccount())
+        assertTrue("one in use stays", accounts.finishRemoval())
+        accounts.oweRemoval()
+        assertFalse(accounts.finishRemoval())
+        assertFalse(accounts.accountExists())
+
+        assertTrue(accounts.ensureAccount())
+        accounts.oweRemoval()
+        assertTrue(accounts.ensureAccount())
+        assertTrue("the new one is owed the old one's removal", accounts.finishRemoval())
+        assertTrue(accounts.accountExists())
+    }
+
     @Test
     fun deleteSyncedRows_withNoAccount_isNotAFailure() {
         accounts.removeAccountBlocking()

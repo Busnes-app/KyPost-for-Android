@@ -33,16 +33,24 @@ import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.mail.PendingMail
 import org.kysecurity.mail.mail.QuotedHtmlSanitizer
 import org.kysecurity.mail.mail.addressFromHeader
+import org.kysecurity.mail.mail.quotedSender
+import org.kysecurity.mail.mail.splitHeaderList
 import org.kysecurity.mail.mail.replyAllRecipients
 import org.kysecurity.mail.mail.userFacingMessage
+import org.kysecurity.mail.pgp.AddressKeyClient
+import org.kysecurity.mail.pgp.AddressKeySearch
+import org.kysecurity.mail.pgp.EnrollmentTurn
+import org.kysecurity.mail.pgp.AddressKeyStore
 import org.kysecurity.mail.pgp.AndroidVaultOpener
 import org.kysecurity.mail.pgp.EncryptedMessageReader
+import org.kysecurity.mail.pgp.PairedAddressKeyList
 import org.kysecurity.mail.pgp.PayloadSource
 import org.kysecurity.mail.pgp.PgpMessageState
 import org.kysecurity.mail.pgp.PgpPayloadClient
 import org.kysecurity.mail.ui.observeSplitPane
 import org.kysecurity.mail.pgp.PgpSignatureState
 import org.kysecurity.mail.pgp.ReadOutcome
+import org.kysecurity.mail.pgp.orKeysChanged
 import org.kysecurity.mail.pgp.openWebmail
 import org.kysecurity.mail.pgp.pgpMessageStateOf
 import org.kysecurity.mail.pgp.rendersNothing
@@ -62,6 +70,10 @@ class EmailDetailActivity : LockedActivity() {
 
     // Two threads: a 25 MB attachment download used to block the body render behind it.
     private val ioExecutor = Executors.newFixedThreadPool(2)
+
+    /** An attachment of this screen is saved or opened only while this session lasts. */
+    private val openedSession = ProcessState.generation()
+
     private lateinit var mailRepository: MailRepository
     private lateinit var actionButtons: List<ImageButton>
 
@@ -88,6 +100,8 @@ class EmailDetailActivity : LockedActivity() {
     private lateinit var btnOpenInWebmail: Button
     private lateinit var btnDecryptHere: Button
     private lateinit var btnRetryPayload: Button
+    private lateinit var btnSetUpKeysAgain: Button
+    private lateinit var btnMoreAddresses: Button
     private var lastAppliedTheme: ThemeChoice? = null
     private var lastRenderedHtml: String? = null
 
@@ -96,6 +110,9 @@ class EmailDetailActivity : LockedActivity() {
 
     /** Guards a second [attemptDecrypt] mid-flight from regressing the screen to the padlock. */
     private var decryptJob: Job? = null
+
+    /** Where "Try more addresses" goes on. */
+    private var nextAddresses = 0
 
     /** The message's real body, once the background fetch has answered. Reply/Forward quote this;
      *  see [quoteForReply] for why the 140-character preview was never an acceptable substitute. */
@@ -206,8 +223,8 @@ class EmailDetailActivity : LockedActivity() {
         val emailPreview = intent.getStringExtra("email_preview").orEmpty()
         val emailBodyMode = intent.getStringExtra("email_body_mode").orEmpty()
         // The row's own recipients, so Reply All has them even if the body fetch fails.
-        toRecipients = splitAddresses(intent.getStringExtra("email_sent_to").orEmpty())
-        ccRecipients = splitAddresses(intent.getStringExtra("email_cc").orEmpty())
+        toRecipients = splitHeaderList(intent.getStringExtra("email_sent_to").orEmpty())
+        ccRecipients = splitHeaderList(intent.getStringExtra("email_cc").orEmpty())
         val hasAttachments = intent.getBooleanExtra("email_has_attachments", false)
         val pgpEncrypted = intent.getBooleanExtra("email_pgp_encrypted", false)
         // An unencrypted message was never going to become CLIENT_PROTECTED, so do not hold Reply.
@@ -244,6 +261,11 @@ class EmailDetailActivity : LockedActivity() {
         btnOpenInWebmail = findViewById(R.id.btnOpenInWebmail)
         btnDecryptHere = findViewById(R.id.btnDecryptHere)
         btnRetryPayload = findViewById(R.id.btnRetryPayload)
+        btnSetUpKeysAgain = findViewById(R.id.btnSetUpKeysAgain)
+        btnMoreAddresses = findViewById(R.id.btnMoreAddresses)
+        btnSetUpKeysAgain.setOnClickListener {
+            startActivity(Intent(this, org.kysecurity.mail.pgp.DeviceEnrollmentActivity::class.java))
+        }
         val loading = findViewById<ProgressBar>(R.id.emailBodyLoading)
 
         subjectView.text = emailSubject
@@ -305,11 +327,12 @@ class EmailDetailActivity : LockedActivity() {
             }
             lifecycleScope.launch {
                 val from = replyFrom()
+                val sender = quotedSender(emailSender, from, pgpController.accountAddresses())
                 quotedBodyHtmlAsync(emailPreview) { quoted ->
                     openCompose(
                         to = extractAddress(emailSender),
                         subject = withPrefix(emailSubject, "Re:"),
-                        bodyHtml = quoteForReply(emailSender, quoted),
+                        bodyHtml = quoteForReply(sender, quoted),
                         replyTo = ReplyRef(emailId, emailFolder),
                         kind = ComposeKind.REPLY,
                         from = from,
@@ -323,14 +346,16 @@ class EmailDetailActivity : LockedActivity() {
                 return@setOnClickListener
             }
             lifecycleScope.launch {
-                val recipients =
-                    replyAllRecipients(emailSender, toRecipients, ccRecipients, pgpController.accountAddresses())
                 val from = replyFrom()
+                val account = pgpController.accountAddresses()
+                val own = from.allOwn(emailSender, account)
+                val sender = quotedSender(emailSender, from, account)
+                val recipients = replyAllRecipients(emailSender, toRecipients, ccRecipients, own)
                 quotedBodyHtmlAsync(emailPreview) { quoted ->
                     openCompose(
                         to = recipients.joinToString(", "),
                         subject = withPrefix(emailSubject, "Re:"),
-                        bodyHtml = quoteForReply(emailSender, quoted),
+                        bodyHtml = quoteForReply(sender, quoted),
                         replyTo = ReplyRef(emailId, emailFolder),
                         kind = ComposeKind.REPLY,
                         from = from,
@@ -480,14 +505,15 @@ class EmailDetailActivity : LockedActivity() {
             }
             loading.visibility = android.view.View.GONE
             imagesBlockedBar.visibility = if (hasRemoteImages) View.VISIBLE else View.GONE
-            renderPgpBar(pgpState, pgpDecryptError, serverUrl, webmailUrl, nothingToRender, fetchFailure, emailFolder, emailId, emailSender)
-            renderEncryptionBadge(pgpState)
-            applyReplyForwardAvailability(pgpState)
+            // Before renderPgpBar, which may start a decrypt that looks at whom the message is written to.
             if (content != null) {
                 toRecipients = content.toAddresses
                 ccRecipients = content.ccAddresses
                 showRecipients(toRecipients, ccRecipients)
             }
+            renderPgpBar(pgpState, pgpDecryptError, serverUrl, webmailUrl, nothingToRender, fetchFailure, emailFolder, emailId, emailSender)
+            renderEncryptionBadge(org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(pgpState)?.let { org.kysecurity.mail.pgp.OpenedBadge(it) })
+            applyReplyForwardAvailability(pgpState)
         }
     }
 
@@ -508,15 +534,7 @@ class EmailDetailActivity : LockedActivity() {
         }
         val missing = attachmentInfos.filter { it.index !in downloadedAttachments }
         if (missing.isEmpty()) {
-            quotedBodyHtmlAsync(emailPreview) { quoted ->
-                openCompose(
-                    to = "",
-                    subject = withPrefix(emailSubject, "Fwd:"),
-                    bodyHtml = quoteForForward(emailSender, emailSubject, quoted),
-                    attachments = orderedForwardAttachments(),
-                    kind = ComposeKind.FORWARD,
-                )
-            }
+            openForward(emailSender, emailSubject, emailPreview)
             return
         }
 
@@ -552,16 +570,25 @@ class EmailDetailActivity : LockedActivity() {
                         Toast.LENGTH_LONG,
                     ).show()
                 }
-                // Same sanitize-or-escape hop as the branch above; never interpolate raw sender HTML.
-                quotedBodyHtmlAsync(emailPreview) { quoted ->
-                    openCompose(
-                        to = "",
-                        subject = withPrefix(emailSubject, "Fwd:"),
-                        bodyHtml = quoteForForward(emailSender, emailSubject, quoted),
-                        attachments = orderedForwardAttachments(),
-                        kind = ComposeKind.FORWARD,
-                    )
-                }
+                openForward(emailSender, emailSubject, emailPreview)
+            }
+        }
+    }
+
+    /** Sends from the same address a reply would; the quote is sanitized or escaped, never raw. */
+    private fun openForward(emailSender: String, emailSubject: String, emailPreview: String) {
+        lifecycleScope.launch {
+            val from = replyFrom()
+            val sender = quotedSender(emailSender, from, pgpController.accountAddresses())
+            quotedBodyHtmlAsync(emailPreview) { quoted ->
+                openCompose(
+                    to = "",
+                    subject = withPrefix(emailSubject, "Fwd:"),
+                    bodyHtml = quoteForForward(sender, emailSubject, quoted),
+                    attachments = orderedForwardAttachments(),
+                    kind = ComposeKind.FORWARD,
+                    from = from,
+                )
             }
         }
     }
@@ -657,6 +684,9 @@ class EmailDetailActivity : LockedActivity() {
                 btnRetryPayload.setOnClickListener {
                     attemptDecrypt(mailbox, messageId, sender, unlockIfNeeded = true)
                 }
+                btnMoreAddresses.setOnClickListener {
+                    attemptDecrypt(mailbox, messageId, sender, unlockIfNeeded = true, addressesFrom = nextAddresses)
+                }
                 // Automatic only when the key is already held: unlockIfNeeded = false means this
                 // never raises a biometric sheet on a message the user simply opened.
                 attemptDecrypt(mailbox, messageId, sender, unlockIfNeeded = false)
@@ -686,29 +716,27 @@ class EmailDetailActivity : LockedActivity() {
         }
     }
 
-    /** Shows "Encrypted on arrival" when the decrypted root carries the arrival-seal downgrade
-     *  marker, or "PGP: encrypted" / "PGP: could not decrypt" otherwise. */
-    private fun renderEncryptionBadge(
-        state: PgpMessageState,
-        protection: org.kysecurity.mail.pgp.MessageProtection? = null,
-    ) {
+    /** Null hides it: not encrypted, or not opened yet. */
+    private fun renderEncryptionBadge(badge: org.kysecurity.mail.pgp.OpenedBadge?) {
         pgpProtectionDetails.visibility = View.GONE
         pgpProtectionDetails.text = ""
         pgpEncryptedBadge.setOnClickListener(null)
-        val label = org.kysecurity.mail.pgp.pgpEncryptionBadgeOf(state, protection)
-        pgpEncryptedBadge.visibility = if (label == null) View.GONE else View.VISIBLE
-        if (label == null) return
-        pgpEncryptedBadge.setText(label)
+        pgpEncryptedBadge.isClickable = false
+        pgpEncryptedBadge.visibility = if (badge == null) View.GONE else View.VISIBLE
+        if (badge == null) return
+        pgpEncryptedBadge.setText(badge.label)
         applyStatusBadgeTheme(
             this,
             pgpEncryptedBadge,
-            if (state == PgpMessageState.DECRYPT_FAILED) StatusTone.DANGER else StatusTone.SUCCESS,
+            when {
+                badge.label == R.string.email_pgp_badge_decrypt_failed -> StatusTone.DANGER
+                badge.copies != null -> StatusTone.WARNING
+                else -> StatusTone.SUCCESS
+            },
         )
-        if (protection != null && state != PgpMessageState.DECRYPT_FAILED) {
-            val detailRes = when (protection) {
-                org.kysecurity.mail.pgp.MessageProtection.ARRIVAL -> R.string.email_pgp_protection_arrival_details
-            }
-            pgpProtectionDetails.setText(detailRes)
+        if (badge.protection != null || badge.copies != null) {
+            pgpProtectionDetails.text =
+                badge.copies?.let(::copiesText) ?: getString(R.string.email_pgp_protection_arrival_details)
             pgpEncryptedBadge.isClickable = true
             pgpEncryptedBadge.isFocusable = true
             pgpEncryptedBadge.setOnClickListener {
@@ -716,6 +744,20 @@ class EmailDetailActivity : LockedActivity() {
                     if (pgpProtectionDetails.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             }
         }
+    }
+
+    private fun copiesText(copies: org.kysecurity.mail.pgp.SentCopies): String {
+        fun line(people: org.kysecurity.mail.pgp.CopyRecipients, named: Int, unclear: Int): String {
+            if (people.shown.isEmpty()) return getString(unclear)
+            val list = people.shown.joinToString(", ")
+            return getString(named, if (people.hidden) getString(R.string.email_pgp_copies_others, list) else list)
+        }
+        return listOfNotNull(
+            line(copies.encrypted, R.string.email_pgp_copies_encrypted, R.string.email_pgp_copies_encrypted_unclear)
+                .takeIf { copies.encrypted.any },
+            line(copies.readable, R.string.email_pgp_copies_readable, R.string.email_pgp_copies_readable_unclear),
+            getString(R.string.email_pgp_copies_note),
+        ).joinToString(" ")
     }
 
     /** Shared by [renderPgpBar] and [renderReadOutcome] so the wording cannot drift. */
@@ -733,11 +775,12 @@ class EmailDetailActivity : LockedActivity() {
 
     /** Built lazily: constructing it needs the pairing credential, which is a disk read — so this
      *  itself must only ever run off Main; see [attemptDecrypt]'s `Dispatchers.IO` hop. */
-    private suspend fun encryptedReader(): EncryptedMessageReader? {
+    private suspend fun encryptedReader(turn: EnrollmentTurn): EncryptedMessageReader? {
         val pairing = PushRuntime.graph(this).repository.pairingForAuthenticatedCall() ?: return null
         val deviceId = pairing.deviceId ?: return null
         val deviceSecret = pairing.deviceSecret ?: return null
-        val client = PgpPayloadClient(callFactory = pinnedPairingCallFactory(this))
+        val callFactory = pinnedPairingCallFactory(this)
+        val client = PgpPayloadClient(callFactory = callFactory)
         return EncryptedMessageReader(
             // No wrapper: AndroidVaultOpener.open() owns its own dispatching. See VaultOpenerAndroid.kt.
             opener = AndroidVaultOpener(this@EmailDetailActivity),
@@ -748,22 +791,41 @@ class EmailDetailActivity : LockedActivity() {
             // Load-bearing: without it the signature verdict is only whatever the relay says it is.
             localSignerKeys = org.kysecurity.mail.pgp.RoomLocalSignerKeys(applicationContext),
             refuseLegacy = org.kysecurity.mail.security.CryptoPolicySettings(applicationContext)::refuseLegacy,
+            addressKeys = AddressKeySearch(
+                PairedAddressKeyList(AddressKeyStore(applicationContext), turn) {
+                    AddressKeyClient(callFactory).fetch(pairing.serverUrl, deviceId, deviceSecret)
+                },
+            ),
         )
     }
 
     /** [EncryptedMessageReader.read] is Android-free: dispatching it off Main is the caller's job. */
-    private fun attemptDecrypt(mailbox: String, messageId: String, sender: String, unlockIfNeeded: Boolean) {
+    private fun attemptDecrypt(
+        mailbox: String,
+        messageId: String,
+        sender: String,
+        unlockIfNeeded: Boolean,
+        addressesFrom: Int = 0,
+    ) {
         if (decryptJob?.isActive == true) return
         btnDecryptHere.isEnabled = false
         btnRetryPayload.isEnabled = false
+        btnMoreAddresses.isEnabled = false
+        val writtenTo = (toRecipients + ccRecipients).map(::addressFromHeader)
+        // Before the pairing is read: a message opened for an account that was left is not shown.
+        val turn = EnrollmentTurn()
         decryptJob = lifecycleScope.launch {
-            val reader = withContext(Dispatchers.IO) { encryptedReader() }
+            val reader = withContext(Dispatchers.IO) { encryptedReader(turn) }
             if (reader == null) {
                 renderReadOutcome(ReadOutcome.NotEnrolled)
                 return@launch
             }
             org.kysecurity.mail.pgp.deliverReadOutcome(
-                read = { reader.read(mailbox, messageId, sender, unlockIfNeeded) },
+                read = {
+                    reader.read(mailbox, messageId, sender, unlockIfNeeded, writtenTo, addressesFrom)
+                        .orKeysChanged { org.kysecurity.mail.pgp.accountKeysChanged(applicationContext) }
+                },
+                accountStays = turn::isCurrent,
                 render = ::renderReadOutcome,
             )
         }
@@ -774,7 +836,10 @@ class EmailDetailActivity : LockedActivity() {
         btnDecryptHere.visibility = View.GONE
         btnDecryptHere.isEnabled = true
         btnRetryPayload.visibility = View.GONE
+        btnMoreAddresses.visibility = View.GONE
         btnRetryPayload.isEnabled = true
+        btnMoreAddresses.isEnabled = true
+        nextAddresses = (outcome as? ReadOutcome.MoreAddresses)?.next ?: 0
 
         when (outcome) {
             is ReadOutcome.Decrypted -> {
@@ -788,7 +853,6 @@ class EmailDetailActivity : LockedActivity() {
                     emailBodyToHtml(outcome.body.html ?: plainText.orEmpty(), outcome.body.bodyMode),
                     outcome.body.attachments,
                 )
-                // The same dark-theme override every other body gets, or a sender's colors go black-on-black.
                 val palette = getStoredThemePalette(this)
                 // Through the SAME helper renderBody uses. This path had its own copy of the
                 // stripping decision, with a different guard, on a WebView whose blockNetworkLoads
@@ -803,9 +867,9 @@ class EmailDetailActivity : LockedActivity() {
                 imagesBlockedBar.visibility = if (plainText == null && rendered.hasRemoteImages) View.VISIBLE else View.GONE
                 // The real subject from the encrypted part's protected headers; the envelope one is a placeholder.
                 outcome.body.protectedSubject?.let { subjectView.text = it }
-                if (outcome.protection != null) {
-                    renderEncryptionBadge(PgpMessageState.CLIENT_PROTECTED, outcome.protection)
-                }
+                renderEncryptionBadge(
+                    org.kysecurity.mail.pgp.openedBadge(outcome, inSent = specialFolderOf(emailFolder()) == SpecialFolder.SENT),
+                )
                 // The verdict actually safe to display — see displaySignatureVerdict's KDoc for why
                 // this can differ from outcome.signature itself.
                 val verdict = displaySignatureVerdict(outcome)
@@ -862,6 +926,8 @@ class EmailDetailActivity : LockedActivity() {
             is ReadOutcome.UnsealFailed,
             is ReadOutcome.FetchFailed,
             is ReadOutcome.DecryptFailed,
+            is ReadOutcome.MoreAddresses,
+            ReadOutcome.KeysChanged,
             -> {
                 showLocked(noticeTextFor(outcome))
                 btnOpenInWebmail.visibility = if (webmailUnavailable) View.GONE else View.VISIBLE
@@ -869,6 +935,8 @@ class EmailDetailActivity : LockedActivity() {
         }
         // Routed through the pure decision below so NoEncryptedContent cannot drift into offering Retry.
         btnRetryPayload.visibility = if (showsRetryButton(outcome)) View.VISIBLE else View.GONE
+        btnSetUpKeysAgain.visibility = if (outcome is ReadOutcome.KeysChanged) View.VISIBLE else View.GONE
+        btnMoreAddresses.visibility = if (outcome is ReadOutcome.MoreAddresses) View.VISIBLE else View.GONE
         return true
     }
 
@@ -880,7 +948,7 @@ class EmailDetailActivity : LockedActivity() {
 
     /** Padlock and webmail button appear together, except when [webmailUnavailable]. */
     private fun showLocked(notice: String) {
-        pgpProtectionDetails.visibility = View.GONE
+        renderEncryptionBadge(null)
         webView.visibility = View.GONE
         plainTextScroll.visibility = View.GONE
         // Otherwise the decrypted plaintext DOM from an earlier Decrypted render lives on behind
@@ -978,7 +1046,7 @@ class EmailDetailActivity : LockedActivity() {
 
     /** What this device remembers answering for an earlier revision; None under Hostile Location Protection. */
     private suspend fun priorAnswer(event: CalendarEvent): org.kysecurity.mail.mail.PriorAnswer {
-        val attendee = org.kysecurity.mail.mail.rsvpAttendee(event, ComposePgpController.from(this).accountAddresses())
+        val attendee = rememberedAttendee(event)
             ?: return org.kysecurity.mail.mail.PriorAnswer.None
         return withContext(Dispatchers.IO) {
             if (org.kysecurity.mail.security.SecurityRuntime.graph(this@EmailDetailActivity).hostileLocationSettings.isEnabled()) {
@@ -988,6 +1056,13 @@ class EmailDetailActivity : LockedActivity() {
             }
         }
     }
+
+    /** Whose answer this device remembers. Only a key for that memory: what an answer by mail goes out
+     *  as is decided in [showRsvpDialog]. */
+    private suspend fun rememberedAttendee(event: CalendarEvent): String? = org.kysecurity.mail.mail.rsvpAttendee(
+        event,
+        org.kysecurity.mail.mail.OwnAddresses(ComposePgpController.from(this).accountAddresses()),
+    )
 
     private fun answeredText(answer: Rsvp): String = getString(
         when (answer) {
@@ -1066,7 +1141,7 @@ class EmailDetailActivity : LockedActivity() {
                     return@launch
                 }
                 // Only to remember the answer; KyCalendar works out the attendee itself.
-                val attendee = org.kysecurity.mail.mail.rsvpAttendee(event, ComposePgpController.from(this@EmailDetailActivity).accountAddresses())
+                val attendee = rememberedAttendee(event)
                 submitted = true
                 answerThroughKyCalendar(key, event, answer, part, account, attendee, session)
             } finally {
@@ -1129,6 +1204,15 @@ class EmailDetailActivity : LockedActivity() {
         }
     }
 
+    /** The address an answer by mail goes out as; null when it can't be told, and nothing is mailed. */
+    private suspend fun mailAttendee(event: CalendarEvent, pgp: ComposePgpController): String? {
+        val part = invitePart ?: return null
+        val delivery = withContext(Dispatchers.IO) { mailRepository.delivery(part.messageId, part.folder) } ?: return null
+        // An account without native mailboxes has only the addresses it signs in and sends with.
+        val own = delivery.own.takeIf { it.addresses.isNotEmpty() } ?: org.kysecurity.mail.mail.OwnAddresses(pgp.accountAddresses())
+        return org.kysecurity.mail.mail.rsvpAttendee(event, own, delivery.delivered)
+    }
+
     /** True once the dialog is up; from then on its dismiss listener owns [key]. */
     private suspend fun showRsvpDialog(event: CalendarEvent, fallback: org.kysecurity.mail.mail.MailFallback, key: String): Boolean {
         // The send is bound to the session and account it is confirmed under, read before the
@@ -1136,9 +1220,17 @@ class EmailDetailActivity : LockedActivity() {
         val session = ProcessState.generation()
         val account = withContext(Dispatchers.IO) { mailRepository.currentAccount() }
         val pgp = ComposePgpController.from(this)
-        val attendee = account?.let { org.kysecurity.mail.mail.rsvpAttendee(event, pgp.accountAddresses()) }
+        val attendee = account?.let { mailAttendee(event, pgp) }
         if (attendee == null) {
             Toast.makeText(this, R.string.rsvp_no_address, Toast.LENGTH_LONG).show()
+            return false
+        }
+        val rememberAs = rememberedAttendee(event) ?: attendee
+        // The reply is readable, so nobody on this server may get it. Nothing else has asked yet.
+        val checked = pgp.hostedCheck(listOf(event.organizer))
+        val permitted = if (checked.account == account) org.kysecurity.mail.pgp.readableReply(checked.check) else org.kysecurity.mail.pgp.ReadableReply.UNKNOWN
+        if (permitted != org.kysecurity.mail.pgp.ReadableReply.ALLOWED) {
+            if (!isFinishing && !isDestroyed) explainNoMailReply(permitted, event.organizer)
             return false
         }
         // Answering as an alias must also send from it, or the organizer sees a stranger reply.
@@ -1162,7 +1254,8 @@ class EmailDetailActivity : LockedActivity() {
                 if (!rsvpTracker.confirmMail(key)) return@setPositiveButton
                 sending = true
                 val draft = org.kysecurity.mail.mail.rsvpDraft(event, attendee, answer, java.time.Instant.now(), sendAs)
-                sendRsvp(key, draft, account, session) { rememberAnswer(applicationContext, event, attendee, answer) }
+                    .let { if (checked.check == org.kysecurity.mail.pgp.HostedCheck.NotHosted) it else it.copy(to = oneFormOf(it.to)) }
+                sendRsvp(key, draft, account, session) { rememberAnswer(applicationContext, event, rememberAs, answer) }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .setOnDismissListener {
@@ -1172,6 +1265,20 @@ class EmailDetailActivity : LockedActivity() {
             }
             .showThemed()
         return true
+    }
+
+    private fun explainNoMailReply(why: org.kysecurity.mail.pgp.ReadableReply, organizer: String) {
+        rsvpDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setMessage(
+                when (why) {
+                    org.kysecurity.mail.pgp.ReadableReply.ON_THIS_SERVER -> getString(R.string.rsvp_mail_on_this_server, organizer)
+                    org.kysecurity.mail.pgp.ReadableReply.NO_ADDRESS -> getString(R.string.rsvp_mail_no_address, organizer)
+                    else -> getString(R.string.rsvp_mail_unchecked)
+                },
+            )
+            .setPositiveButton(android.R.string.ok, null)
+            .setOnDismissListener { rsvpDialog = null }
+            .showThemed()
     }
 
     /** On the mail executor, so leaving the screen does not cancel a reply already on its way. */
@@ -1347,6 +1454,7 @@ class EmailDetailActivity : LockedActivity() {
                                                 part.name,
                                                 part.mimeType,
                                                 snapshot,
+                                                openedSession,
                                             )
                                         } finally {
                                             decryptedAttachmentSave.finish(snapshot)
@@ -1393,6 +1501,11 @@ class EmailDetailActivity : LockedActivity() {
         ioExecutor.execute {
             val outcome = mailRepository.downloadAttachment(emailId, emailFolder, info.index)
             val downloaded = (outcome as? MailOutcome.Success)?.value
+            // It ended during a pause or after the session: nothing is kept, and no message may name the file.
+            if (!ProcessState.isCurrent(openedSession) || org.kysecurity.mail.push.PushRuntime.graph(this).access.isPaused) {
+                downloaded?.bytes?.fill(0)
+                return@execute
+            }
             if (downloaded == null) {
                 val message = outcome.userFacingMessage() ?: getString(R.string.attachment_save_failed, info.name)
                 runOnUiThread {
@@ -1404,11 +1517,12 @@ class EmailDetailActivity : LockedActivity() {
                 // Not cached for forwarding: base64 makes an immutable String, and a String cannot be zeroed.
                 org.kysecurity.mail.security.AttachmentAction.VIEW_EPHEMERAL -> runOnUiThread {
                     // Registering and launching the chooser is cheap and needs an Activity context.
-                    if (!isFinishing && !isDestroyed) viewAttachmentEphemerally(downloaded)
+                    if (!isFinishing && !isDestroyed && ProcessState.isCurrent(openedSession)) viewAttachmentEphemerally(downloaded)
+                    else downloaded.bytes.fill(0)
                 }
                 org.kysecurity.mail.security.AttachmentAction.SAVE_TO_DOWNLOADS -> {
                     val saved = org.kysecurity.mail.security.saveAttachmentToDownloads(
-                        this, downloaded.name, downloaded.mimeType, downloaded.bytes,
+                        this, downloaded.name, downloaded.mimeType, downloaded.bytes, openedSession,
                     )
                     val message = if (saved) getString(R.string.attachment_saved, info.name) else getString(R.string.attachment_save_failed, info.name)
                     runOnUiThread {
@@ -1444,7 +1558,7 @@ class EmailDetailActivity : LockedActivity() {
         // Null when the held-plaintext ceiling is reached — say so rather than launching a chooser
         // for a URI that will fail to open. See EphemeralAttachmentBytes.register.
         val uri = org.kysecurity.mail.security.EphemeralAttachmentBytes
-            .register(downloaded.bytes, mimeType, downloaded.name)
+            .registerIfOpen(this, downloaded.bytes, mimeType, downloaded.name)
             ?: run {
                 Toast.makeText(this, R.string.attachment_too_many_open, Toast.LENGTH_LONG).show()
                 return
@@ -1566,12 +1680,18 @@ class EmailDetailActivity : LockedActivity() {
         finish()
     }
 
-    /** Where this message was delivered, as the server reports it; null when it cannot tell. */
-    private suspend fun replyFrom(): String? = withContext(Dispatchers.IO) {
-        mailRepository.replyFrom(emailId(), emailFolder(), toRecipients.joinToString(", "), ccRecipients.joinToString(", "))
+    /** The From an answer to this message opens with, from where the server says it was delivered. */
+    private suspend fun replyFrom(): org.kysecurity.mail.mail.ReplyFrom {
+        val inSent = specialFolderOf(emailFolder()) == SpecialFolder.SENT
+        val account = if (inSent) pgpController.accountAddresses() else emptyList()
+        return withContext(Dispatchers.IO) {
+            mailRepository.replyFrom(
+                emailId(), emailFolder(), senderHeader, toRecipients.joinToString(", "), ccRecipients.joinToString(", "),
+                inSent, account,
+            )
+        }
     }
 
-    /** [from] null means the reply must choose its From; blank is the account default. */
     private fun openCompose(
         to: String,
         subject: String,
@@ -1582,12 +1702,13 @@ class EmailDetailActivity : LockedActivity() {
         bcc: String = "",
         sourceDraft: ReplyRef? = null,
         kind: ComposeKind = ComposeKind.NEW,
-        from: String? = "",
+        from: org.kysecurity.mail.mail.ReplyFrom = org.kysecurity.mail.mail.ReplyFrom(""),
     ) {
         val intent = ComposeActivity.internalIntent(this)
         intent.putExtra(ComposeActivity.EXTRA_KIND, kind.name)
-        intent.putExtra(ComposeActivity.EXTRA_FROM, from.orEmpty())
-        intent.putExtra(ComposeActivity.EXTRA_FROM_REQUIRED, from == null)
+        intent.putExtra(ComposeActivity.EXTRA_FROM, from.address.orEmpty())
+        intent.putExtra(ComposeActivity.EXTRA_FROM_REQUIRED, from.address == null)
+        intent.putExtra(ComposeActivity.EXTRA_FROM_MASKED, from.masked)
         intent.putExtra(ComposeActivity.EXTRA_TO, to)
         intent.putExtra(ComposeActivity.EXTRA_SUBJECT, subject)
         intent.putExtra(ComposeActivity.EXTRA_BODY_HTML, bodyHtml)
@@ -1697,22 +1818,22 @@ class EmailDetailActivity : LockedActivity() {
                     attachments = attachments, cc = draft.protectedCc, bcc = draft.protectedBcc,
                     sourceDraft = source,
                     // The draft's own From; without one it must be chosen again.
-                    from = extractAddress(intent.getStringExtra("email_sender").orEmpty()).ifBlank { null },
+                    from = org.kysecurity.mail.mail.ReplyFrom(extractAddress(intent.getStringExtra("email_sender").orEmpty()).ifBlank { null }),
                 )
                 finish()
             }
         }
     }
 
-    private fun quoteForReply(sender: String, quoted: String): String =
-        "<br><br><div>${TextUtils.htmlEncode(sender)} wrote:</div>" +
+    private fun quoteForReply(sender: String?, quoted: String): String =
+        "<br><br>" + sender?.let { "<div>${TextUtils.htmlEncode(it)} wrote:</div>" }.orEmpty() +
             "<blockquote style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\">" +
             quoted +
             "</blockquote>"
 
-    private fun quoteForForward(sender: String, subject: String, quoted: String): String =
-        "<br><br><div>---------- Forwarded message ----------</div>" +
-            "<div>From: ${TextUtils.htmlEncode(sender)}</div>" +
+    private fun quoteForForward(sender: String?, subject: String, quoted: String): String =
+        "<br><br><div>$FORWARD_LINE</div>" +
+            sender?.let { "<div>From: ${TextUtils.htmlEncode(it)}</div>" }.orEmpty() +
             "<div>Subject: ${TextUtils.htmlEncode(subject)}</div><br>" +
             quoted
 
@@ -1811,21 +1932,35 @@ internal fun renderableBody(
     isDark: Boolean,
     keepInlineDataImages: Boolean = false,
 ): RenderableBody {
-    val stripped = blockExternalResources(body, keepInlineDataImages = keepInlineDataImages, dangerColor = palette.danger)
-    val keptImages = blockExternalResources(body, keepImages = true, keepInlineDataImages = keepInlineDataImages, dangerColor = palette.danger)
+    // From the body as sent: the cleaned one also carries this app's own marker colours.
+    val paper = org.kysecurity.mail.mail.mailPaperOf(body)
+    val light = DEFAULT_THEME_CHOICE.pair.light
+    val dangerColor = if (paper == null) palette.danger else light.danger
+    val dangerGround = if (paper == null) palette.bg else "#ffffff"
+    val stripped = blockExternalResources(body, keepInlineDataImages = keepInlineDataImages, dangerColor = dangerColor, dangerGround = dangerGround)
+    val keptImages = blockExternalResources(body, keepImages = true, keepInlineDataImages = keepInlineDataImages, dangerColor = dangerColor, dangerGround = dangerGround)
     return RenderableBody(
-        stripped = buildEmailBodyHtml(stripped, palette, monoFontFace, isDark),
+        stripped = buildEmailBodyHtml(stripped, palette, monoFontFace, isDark, paper),
         // What "Show images" loads: images restored, every OTHER remote resource still stripped.
         // The unmodified body is deliberately never retained — re-loading it is what turned a
         // request for pictures into a request for iframes, fonts and stylesheets as well.
-        withImages = buildEmailBodyHtml(keptImages, palette, monoFontFace, isDark),
+        withImages = buildEmailBodyHtml(keptImages, palette, monoFontFace, isDark, paper),
         hasRemoteImages = stripped != keptImages,
     )
 }
 
-/** Wildcard `!important` rules win only because [stripImportant] removes the email's own first. */
-internal fun buildEmailBodyHtml(bodyToRender: String, palette: ThemePalette, monoFontFace: String, isDark: Boolean): String {
-    val darkModeOverrideCss = if (isDark) {
+/** A message with colours of its own gets [paper] and is left alone, in every theme. Any other gets
+ *  the theme's pair; in the dark, wildcard `!important` rules hold it there, and win only because
+ *  [stripImportant] removes the email's own first. */
+internal fun buildEmailBodyHtml(
+    bodyToRender: String,
+    palette: ThemePalette,
+    monoFontFace: String,
+    isDark: Boolean,
+    paper: org.kysecurity.mail.mail.MailPaper? = null,
+): String {
+    val forceTheme = isDark && paper == null
+    val darkModeOverrideCss = if (forceTheme) {
         """
         html, body {
             background-color: ${palette.bg} !important;
@@ -1842,7 +1977,7 @@ internal fun buildEmailBodyHtml(bodyToRender: String, palette: ThemePalette, mon
     } else {
         ""
     }
-    val body = if (isDark) stripImportant(bodyToRender) else bodyToRender
+    val body = if (forceTheme) stripImportant(bodyToRender) else bodyToRender
     return """
         <html>
         <head>
@@ -1851,16 +1986,17 @@ internal fun buildEmailBodyHtml(bodyToRender: String, palette: ThemePalette, mon
             <style>
                 $monoFontFace
                 body {
-                    font-family: 'IBM Plex Mono', monospace;
+                    font-family: sans-serif;
                     font-size: 16px;
                     line-height: 1.5;
-                    color: ${palette.inkStrong};
-                    background-color: ${palette.bg};
+                    color: ${paper?.ink ?: palette.inkStrong};
+                    background-color: ${paper?.ground ?: palette.bg};
                     margin: 0;
-                    padding: 8px;
+                    padding: ${if (paper == null) "8px" else "12px"};
                     word-break: break-word;
                 }
-                a { color: ${palette.accent}; }
+                pre, code, kbd, samp, tt, div.kypost-plain-text { font-family: 'IBM Plex Mono', monospace; }
+                a { color: ${if (paper == null) palette.accent else "inherit"}; }
                 img { max-width: 100%; height: auto; }
                 pre { white-space: pre-wrap; }
                 div.kypost-plain-text {
@@ -1963,6 +2099,9 @@ internal fun softWrapPlainText(text: String): String = LONG_PLAIN_TOKEN.replace(
  *  stylesheets and CSS `url()` stay stripped whatever the WebView's network flags say. Clearing
  *  `blockNetworkLoads` alone would re-enable all of them, which is not what that button asks for.
  *
+ *  A blocked image leaves a neutral box with its alt text, and one that was never meant to be
+ *  seen leaves nothing ([org.kysecurity.mail.mail.standInForBlockedImage]).
+ *
  *  Fails CLOSED, matching [org.kysecurity.mail.mail.QuotedHtmlSanitizer]: markup this cannot parse
  *  is markup whose resource URLs it cannot have removed, and handing it back unchanged gave a
  *  sender who can break jsoup every beacon this function exists to strip. */
@@ -1973,6 +2112,8 @@ internal fun blockExternalResources(
     keepInlineDataImages: Boolean = false,
     // The active half's danger, for the mismatched-link marker; a palette value, never sender input.
     dangerColor: String = DEFAULT_THEME_CHOICE.pair.light.danger,
+    // What the marker's text stands on, so it reads on a sender's coloured cell too.
+    dangerGround: String = DEFAULT_THEME_CHOICE.pair.light.bg,
     /** Injectable so the fail-closed path can be PROVEN rather than assumed: jsoup is too tolerant
      *  to be made to throw from a test fixture, and "it fails closed" is exactly the kind of claim
      *  that must not rest on reading the code. */
@@ -1989,17 +2130,12 @@ internal fun blockExternalResources(
     // reads; inputs and selects carry no reading text and go whole.
     document.select("input, select").remove()
     document.select("form, button, textarea").unwrap()
-    // Text naming one address over an href to another is the oldest phish in mail. Advisory: the
-    // tap still goes through the confirm dialog, which shows the real host either way.
-    document.select("a[href]").forEach { anchor ->
-        val real = org.kysecurity.mail.mail.linkTextMismatch(anchor.text(), anchor.attr("href")) ?: return@forEach
-        anchor.attr("style", anchor.attr("style") + ";outline:2px solid $dangerColor")
-        anchor.after(org.jsoup.nodes.Element("span").attr("style", "color:$dangerColor").text(" \u26A0 $real"))
-    }
     // `track` fetches over the network exactly like its sibling `source`, and never as an image.
     val resourceTags = if (keepImages && !keepInlineDataImages) "video, audio, source, track, embed, object" else "img, video, audio, source, track, embed, object"
     // Charge the entire URL, including prefix/padding, without decoding or copying its payload.
     var inlineImageCharsLeft = MemoryBudget.INLINE_IMAGE_BYTES * 4L / 3L
+    // Each box is far longer than the shortest <img>; past this many, an image just loses its URL.
+    var standInsLeft = 300
     document.select(resourceTags).forEach { element ->
         val src = element.attr("src")
         val inlinePrefix = org.kysecurity.mail.pgp.INLINE_DATA_IMAGE_PREFIXES.firstOrNull { src.startsWith(it) }
@@ -2012,13 +2148,32 @@ internal fun blockExternalResources(
             }
         if (keepsInline) inlineImageCharsLeft -= src.length
         // Allow explicit remote images on opt-in; other schemes cannot bypass the data budget.
-        val keepsSrc = keepsInline || (keepImages && element.tagName() == "img" &&
-            (src.startsWith("https://", ignoreCase = true) ||
-                src.startsWith("http://", ignoreCase = true) || src.startsWith("//")))
+        val keepsSrc = keepsInline || (keepImages && element.tagName() == "img" && isRemoteUrl(src))
+        val blocksImage = !keepsSrc && element.tagName() == "img" && (src.isNotBlank() || element.hasAttr("srcset"))
         if (!keepsSrc) element.removeAttr("src")
         element.removeAttr("srcset")
+        if (blocksImage && standInsLeft-- > 0 && !org.kysecurity.mail.mail.standInForBlockedImage(element)) element.remove()
         element.removeAttr("poster")
         element.removeAttr("data")
+    }
+    // The old way to put a picture behind a table: an image like any other, so it goes and comes
+    // back with them. Only a remote one on an element that shows it, or the bar would offer nothing.
+    document.select("[background]").forEach { element ->
+        val shows = element.tagName() in BACKGROUND_PICTURE_TAGS && isRemoteUrl(element.attr("background"))
+        if (!keepImages || !shows) element.removeAttr("background")
+    }
+    // Text naming one address over an href to another is the oldest phish in mail. Advisory: the
+    // tap still goes through the confirm dialog, which shows the real host either way.
+    document.select("a[href]").forEach { anchor ->
+        // An image that cannot load shows its alt text, so that is held to the same. Whatever still
+        // has a picture to load was let through above, before "Show images" too; a box of ours is SVG.
+        val shown = listOf(anchor.text()) + anchor.select("img[alt]")
+            .filter { !LOADABLE_IMAGE.containsMatchIn(it.attr("src")) }
+            .map { it.attr("alt") }
+        val real = shown.firstNotNullOfOrNull { org.kysecurity.mail.mail.linkTextMismatch(it, anchor.attr("href")) }
+            ?: return@forEach
+        anchor.attr("style", anchor.attr("style") + ";outline:2px solid $dangerColor")
+        anchor.after(org.jsoup.nodes.Element("span").attr("style", "color:$dangerColor;background-color:$dangerGround").text(" \u26A0 $real"))
     }
     document.select("link").forEach { it.removeAttr("href") }
     // `[style]` is an ATTRIBUTE selector: it matches `<div style=...>` and NOT `<style>`. Both
@@ -2035,6 +2190,13 @@ internal fun blockExternalResources(
     document.outputSettings().prettyPrint(false)
     return document.body().html()
 }
+
+private val BACKGROUND_PICTURE_TAGS = setOf("table", "thead", "tbody", "tfoot", "tr", "td", "th")
+
+private fun isRemoteUrl(url: String): Boolean =
+    url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true) || url.startsWith("//")
+
+private val LOADABLE_IMAGE = Regex("""^(?:(?:https?:)?//|data:image/(?!svg))""", RegexOption.IGNORE_CASE)
 
 /** Strips every remote-loading CSS construct from one declaration block or `<style>` body.
  *
@@ -2147,8 +2309,11 @@ private fun escapeEmailText(text: String): String = text
 /** A plain body quoted into a reply: escaped text with its line breaks, never parsed as HTML. */
 internal fun quotedPlainText(body: String): String = escapeEmailText(body).replace("\n", "<br>")
 
-/** True only for [ReadOutcome.FetchFailed]; NoEncryptedContent is terminal, so no Retry. */
-internal fun showsRetryButton(outcome: ReadOutcome): Boolean = outcome is ReadOutcome.FetchFailed
+/** True for [ReadOutcome.FetchFailed], for [ReadOutcome.KeysChanged], which reads once the keys
+ *  were set up again, and for a decrypt that says another try may work. NoEncryptedContent is terminal, so no Retry. */
+internal fun showsRetryButton(outcome: ReadOutcome): Boolean =
+    outcome is ReadOutcome.FetchFailed || outcome is ReadOutcome.KeysChanged ||
+        (outcome is ReadOutcome.DecryptFailed && outcome.tryAgain)
 
 /** Why a read left the message unread: a string resource and its format argument, or null for an
  *  outcome that is not a failure.
@@ -2177,6 +2342,8 @@ internal fun readFailureNotice(outcome: ReadOutcome): Pair<Int, String?>? = when
     // ..._here_failed, not ..._decrypt_failed: the latter is the SERVER's decrypt error, rendered
     // by renderPgpBar. A reader who cannot tell which machine failed cannot act on either.
     is ReadOutcome.DecryptFailed -> R.string.email_pgp_decrypt_here_failed to outcome.message
+    ReadOutcome.KeysChanged -> R.string.encryption_keys_changed to null
+    is ReadOutcome.MoreAddresses -> R.string.email_pgp_more_addresses to null
     // Not failures: the screen goes on offering Decrypt, and a notice there would be an error
     // message for the user's own choice.
     is ReadOutcome.Decrypted, ReadOutcome.NeedsUnlock, ReadOutcome.Cancelled -> null

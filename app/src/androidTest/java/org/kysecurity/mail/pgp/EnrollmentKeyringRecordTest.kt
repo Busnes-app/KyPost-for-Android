@@ -73,6 +73,32 @@ class EnrollmentKeyringRecordTest {
         assertNull("no stored acknowledgement: nothing may be reported", enrollmentReportFor(status, vault.keyringAck()))
     }
 
+    /** The note about newer keys is about one record: a newer acknowledgement answers it, and a record
+     *  that is replaced or destroyed takes it along. Another store reads it, as after a restart. */
+    @Test
+    fun theNoteAboutNewerKeysLivesAndDiesWithTheRecord() {
+        fun changed() = EnrollmentVault(context).keysChanged()
+        val ack = EnrollmentReport.Keyring(materialGeneration = 2L, fingerprint = "A".repeat(40), envelopeVersion = 5)
+        assertFalse(changed())
+
+        vault.store(ByteArray(12), ByteArray(48), VaultRecordKind.KEYRING)
+        vault.storeKeyringAck(ack)
+        vault.markKeysChanged(3)
+        assertTrue(changed())
+        vault.storeKeyringAck(ack.copy(materialGeneration = 3))
+        assertFalse(changed())
+
+        vault.markKeysChanged(4)
+        vault.clearKeysChanged()
+        assertFalse(changed())
+
+        for (gone in listOf({ vault.store(ByteArray(12), ByteArray(48), VaultRecordKind.KEYRING) }, { vault.destroy().isEmpty() })) {
+            vault.markKeysChanged(4)
+            assertTrue(gone())
+            assertFalse(changed())
+        }
+    }
+
     /** The values the worker acknowledges live beside the record and die with it: a record
      *  replaced or destroyed must not leave a stale acknowledgement for a ring no longer held. */
     @Test
@@ -92,6 +118,22 @@ class EnrollmentKeyringRecordTest {
         vault.storeKeyringAck(ack)
         assertTrue(vault.destroy().isEmpty())
         assertNull("destroy removes it", vault.keyringAck())
+    }
+
+    /** The list names the account's private addresses: kept across starts, gone with the keys. */
+    @Test
+    fun theListOfPrivateAddressesIsKeptEncryptedAndGoesWithTheKeys() {
+        val list = PairedAddressKeyList(AddressKeyStore(context), EnrollmentTurn()) { null }
+        assertNull(list.kept())
+        list.keep("private.1@example.test")
+        assertEquals("private.1@example.test", AddressKeyStore(context).read())
+        val file = File(context.dataDir, "shared_prefs/address_keys.xml")
+        assertFalse("not readable on disk", file.readText().contains("example.test"))
+
+        assertTrue(EnrollmentTeardown.destroy(context).isEmpty())
+        assertFalse(file.exists())
+        list.keep("private.1@example.test")
+        assertNull("a read that began before the teardown keeps nothing", AddressKeyStore(context).read())
     }
 
     /** A deliberate teardown is the one thing that may tell the server "not enrolled"; the marker

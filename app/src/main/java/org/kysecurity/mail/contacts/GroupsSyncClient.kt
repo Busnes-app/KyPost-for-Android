@@ -38,7 +38,9 @@ class GroupsSyncClient(
         return when (code) {
             200 -> {
                 val decoded = runCatching { json.decodeFromString<GroupsListResponseDto>(rawBody) }.getOrNull()
-                decoded?.let { GroupsSyncResult.Success(it.groups) } ?: GroupsSyncResult.Retryable("Malformed groups sync response")
+                // A group without an id would leave the one held here looking deleted.
+                decoded?.takeIf { list -> list.groups.none { it.id.isBlank() } }
+                    ?.let { GroupsSyncResult.Success(it.groups) } ?: GroupsSyncResult.Retryable("Malformed groups sync response")
             }
             400 -> GroupsSyncResult.BadRequest(rawBody.ifBlank { "Malformed request" })
             401 -> GroupsSyncResult.Unauthorized("Bad secret or unknown device")

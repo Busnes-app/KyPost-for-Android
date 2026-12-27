@@ -82,7 +82,7 @@ class EncryptedMessageReaderTest {
         assertEquals(null, outcome.protection)
         assertEquals(
             org.kysecurity.mail.R.string.email_pgp_badge_encrypted,
-            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, outcome.protection),
+            openedBadge(outcome, inSent = false)?.label,
         )
     }
 
@@ -106,7 +106,7 @@ class EncryptedMessageReaderTest {
         assertEquals(null, verifiedOutcome.protection)
         assertEquals(
             org.kysecurity.mail.R.string.email_pgp_badge_encrypted,
-            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, verifiedOutcome.protection),
+            openedBadge(verifiedOutcome, inSent = false)?.label,
         )
 
         val arrivalMime = "Content-Type: multipart/mixed; protected-headers=\"v1\"; x-kypost-seal=\"arrival-v1\"; boundary=\"pgpmail-seal1\"\r\n" +
@@ -121,7 +121,7 @@ class EncryptedMessageReaderTest {
         assertEquals(MessageProtection.ARRIVAL, arrivalOutcome.protection)
         assertEquals(
             org.kysecurity.mail.R.string.email_pgp_badge_encrypted_on_arrival,
-            pgpEncryptionBadgeOf(PgpMessageState.CLIENT_PROTECTED, arrivalOutcome.protection),
+            openedBadge(arrivalOutcome, inSent = false)?.label,
         )
     }
 
@@ -758,5 +758,42 @@ class EncryptedMessageReaderTest {
         val outcome = read(r, unlockIfNeeded = false)
 
         assertTrue("expected Decrypted, got $outcome", outcome is ReadOutcome.Decrypted)
+    }
+
+    /** The headers that record copies count in Sent, where only this account's own mail is. */
+    @Test
+    fun recordedCopiesReachTheBadgeOnlyInSent() {
+        fun opened(headers: String): ReadOutcome.Decrypted {
+            val encrypted = PgpEncryptor.encrypt(
+                plaintext = "${headers}Content-Type: text/plain; charset=utf-8\r\n\r\nBody\r\n".toByteArray(Charsets.UTF_8),
+                recipientPublicKeys = listOf(TestPgpPrivateKey.ARMORED_PUBLIC),
+                armoredSigningKey = null,
+            ) as EncryptResult.Ok
+            return read(reader(payloads = FakePayloadSource(successPayload(encrypted = encrypted.armored))).first) as ReadOutcome.Decrypted
+        }
+        val readable = "X-KyPost-Readable-Recipients: b@y.test\r\n"
+        val both = opened("X-KyPost-Encrypted-Recipients: a@x.test\r\n$readable")
+        assertEquals(listOf("b@y.test"), both.sentCopies?.readable?.shown)
+        assertEquals(org.kysecurity.mail.R.string.email_pgp_badge_partly_encrypted, openedBadge(both, inSent = true)?.label)
+        assertEquals(both.sentCopies, openedBadge(both, inSent = true)?.copies)
+        assertEquals(org.kysecurity.mail.R.string.email_pgp_badge_not_end_to_end, openedBadge(opened(readable), inSent = true)?.label)
+        assertEquals(OpenedBadge(org.kysecurity.mail.R.string.email_pgp_badge_encrypted), openedBadge(both, inSent = false))
+    }
+
+    /** What a server seals for its Sent folder: the original inside a wrapper that carries the header. */
+    @Test
+    fun aSealedCopyOfAReadableMessageSaysSo() {
+        val sealed = "Subject: Hi\r\nX-KyPost-Readable-Recipients: b@y.test\r\n" +
+            "Content-Type: multipart/mixed; boundary=\"pgpmail-1\"; protected-headers=\"v1\"\r\n\r\n" +
+            "--pgpmail-1\r\nFrom: me@x.test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nBody\r\n--pgpmail-1--\r\n"
+        val copies = requireNotNull(PgpMimeReader.read(sealed.toByteArray(Charsets.UTF_8))).sentCopies
+        assertEquals(listOf("b@y.test"), copies?.readable?.shown)
+        assertEquals(false, copies?.encrypted?.any)
+    }
+
+    @Test
+    fun aMessageThatWasOnlySignedHasNoEncryptionBadge() {
+        val signed = ReadOutcome.Decrypted(DecryptedBody(html = null, plain = "x", protectedSubject = null), PgpSignatureState.UNCHECKED, "")
+        assertEquals(null, openedBadge(signed, inSent = true))
     }
 }

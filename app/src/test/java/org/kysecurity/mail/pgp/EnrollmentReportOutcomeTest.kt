@@ -67,7 +67,7 @@ class EnrollmentReportOutcomeTest {
     fun aRefusedAcknowledgementGivesUp() {
         assertEquals(
             EnrollmentReportOutcome.GIVE_UP,
-            enrollmentReportOutcome(EnrollmentCallResult.Conflict),
+            enrollmentReportOutcome(EnrollmentCallResult.Conflict()),
         )
     }
 
@@ -94,5 +94,21 @@ class EnrollmentReportOutcomeTest {
             EnrollmentReportOutcome.GIVE_UP,
             enrollmentReportOutcome(EnrollmentCallResult.NotFound),
         )
+    }
+
+    /** Only a refusal that names a newer generation is about newer keys. */
+    @Test
+    fun aNewerGenerationIsReadFromARefusalOnly() {
+        val held = EnrollmentReport.Keyring(materialGeneration = 2L, fingerprint = "A".repeat(40), envelopeVersion = 5)
+        fun conflict(generation: Long?, required: Boolean = false) = EnrollmentCallResult.Conflict(generation, required)
+
+        assertEquals(3L, newerGeneration(held, conflict(3)))
+        assertEquals(1L, newerGeneration(EnrollmentReport.Legacy, conflict(1, required = true)))
+
+        for (answer in listOf(conflict(2), conflict(1), conflict(null), EnrollmentCallResult.Ok, EnrollmentCallResult.Failed("timeout"))) {
+            assertEquals("$answer", null, newerGeneration(held, answer))
+        }
+        assertEquals(null, newerGeneration(EnrollmentReport.Legacy, conflict(3)))
+        assertEquals(null, newerGeneration(EnrollmentReport.NotEnrolled, conflict(3, required = true)))
     }
 }

@@ -3,12 +3,18 @@ package org.kysecurity.mail.ui
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.kysecurity.mail.CachedDraft
 import org.kysecurity.mail.ComposeActivity
 import org.kysecurity.mail.ComposeDraftCache
+import org.kysecurity.mail.ComposePgpController
+import org.kysecurity.mail.pgp.PgpBootstrapClient
+import org.kysecurity.mail.pgp.RecipientKeyClient
+import org.kysecurity.mail.push.PairingData
 
 /**
  * The editor exports its HTML asynchronously. A configuration change destroys the Activity before
@@ -49,6 +55,44 @@ class ComposeDraftSurvivesTeardownTest {
                 assertTrue(restored.to.contains("recipient@example.com"))
                 assertTrue(restored.subject == "Quarterly numbers")
             }
+        }
+    }
+
+    /** Two rotations before the account's custody is known: the draft still says Encrypt and Sign. */
+    @Test
+    fun encryptAndSignSurviveBeforeCustodyIsKnown() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        ComposeActivity.pgpControllerForTest = ComposePgpController(
+            pairingProvider = {
+                PairingData(
+                    subscriberId = "sub-1", serverUrl = "https://relay.example.com", registrationUrl = "",
+                    pairingToken = "", deviceId = "d", deviceSecret = "s", pairedAtEpochMs = 0L,
+                )
+            },
+            bootstrapClient = PgpBootstrapClient(callFactory = { throw IOException("offline") }),
+            recipientKeyClient = RecipientKeyClient(callFactory = { throw IOException("offline") }),
+        )
+        ComposeDraftCache.take()
+        ComposeDraftCache.save(
+            CachedDraft(
+                to = "recipient@example.com", cc = "", bcc = "", subject = "Quarterly numbers", bodyHtml = "",
+                attachments = emptyList(), encrypt = true, sign = true,
+            ),
+        )
+        try {
+            ActivityScenario.launch<ComposeActivity>(ComposeActivity.internalIntent(context)).use { scenario ->
+                repeat(2) {
+                    scenario.recreate()
+                    scenario.onActivity { activity ->
+                        val restored = activity.restoredDraftForTest
+                        assertTrue("Encrypt was lost: $restored", restored?.encrypt == true)
+                        assertTrue("Sign was lost: $restored", restored?.sign == true)
+                    }
+                }
+            }
+        } finally {
+            ComposeActivity.pgpControllerForTest = null
+            ComposePgpController.resetSessionCache()
         }
     }
 

@@ -3,7 +3,6 @@ package org.kysecurity.mail.mail
 import org.kysecurity.mail.Email
 import org.kysecurity.mail.ProcessScopedState
 import org.kysecurity.mail.ProcessState
-import org.kysecurity.mail.splitAddresses
 import org.kysecurity.mail.data.EmailDao
 import org.kysecurity.mail.data.EmailEntity
 import org.kysecurity.mail.data.toEntity
@@ -381,17 +380,31 @@ class MailRepository(
         relaySource.fetchConversations(folder, limit)
     fun conversationsEnabled(): MailOutcome<Boolean> = relaySource.conversationsEnabled()
     fun setConversationsEnabled(enabled: Boolean): MailOutcome<Boolean> = relaySource.setConversationsEnabled(enabled)
-    fun ownAddresses(): MailOutcome<List<String>> = relaySource.ownAddresses()
+    fun ownAddresses(): MailOutcome<OwnAddresses> = relaySource.ownAddresses()
+    fun mailboxAddresses(account: MailAccount): MailOutcome<List<String>> = relaySource.mailboxAddresses(account)
 
-    /** The From a reply to [id] defaults to, as the server reports where it was delivered; null
-     *  when it cannot be told, and the user must choose. Asked fresh: a cached body has no receipt. */
-    fun replyFrom(id: String, folder: String, sentTo: String, cc: String): String? {
+    /** Where [id] was delivered, and the user's own addresses; null when either cannot be told.
+     *  Asked fresh: a cached body has no receipt. */
+    fun delivery(id: String, folder: String): Delivery? {
         val body = relaySource.fetchMessageBody(id, folder) as? MailOutcome.Success ?: return null
-        val delivered = body.value.deliveredTo
-        // Without a receipt nothing is masked: the default stands if the addresses are unknown.
-        val own = (relaySource.ownAddresses() as? MailOutcome.Success)?.value
-            ?: if (delivered == null) emptyList() else return null
-        return replyFromAddress(sentTo, cc, own, delivered)
+        val own = relaySource.ownAddresses() as? MailOutcome.Success ?: return null
+        return Delivery(own.value, body.value.deliveredTo)
+    }
+
+    /** The From a reply to or forward of [id] opens with; its address is null when that cannot be
+     *  told, and the user must choose. So it is for mail in Sent ([inSent]) written from an address
+     *  neither the mailbox nor the [account] lists any more. */
+    fun replyFrom(
+        id: String, folder: String, sender: String, sentTo: String, cc: String,
+        inSent: Boolean, account: List<String>,
+    ): ReplyFrom {
+        val delivery = delivery(id, folder) ?: return ReplyFrom(null, own = null)
+        val own = delivery.own
+        if (inSent && delivery.delivered == null && sentFromUnlisted(sender, own, account)) {
+            return ReplyFrom(null, own = own, unlistedSender = true)
+        }
+        val from = replyFromAddress(sender, sentTo, cc, own, delivery.delivered, inSent)
+        return ReplyFrom(from, masked = from != null && own.isMasked(from), own = own, delivered = delivery.delivered.orEmpty())
     }
     fun sendDelaySeconds(): MailOutcome<Int> = relaySource.sendDelaySeconds()
     fun createFolder(parent: String, name: String): MailOutcome<Unit> = relaySource.createFolder(parent, name)
@@ -444,8 +457,8 @@ class MailRepository(
         // The cache is the only source of these: no relay response ever populates them — not the
         // inbox listing, and not /api/mail/body, which carries body and bodyMode alone. Taking the
         // response's empties is what makes Reply All reply to the sender alone.
-        val to = splitAddresses(row.sentTo)
-        val cc = splitAddresses(row.cc)
+        val to = splitHeaderList(row.sentTo)
+        val cc = splitHeaderList(row.cc)
         val cached = row.body?.takeIf { it.isNotBlank() }
         if (cached == null && !row.pgpEncrypted) {
             val fetched = relaySource.fetchMessageBody(id, folder)
@@ -629,9 +642,11 @@ private fun MailOutcome<*>.failureOrNull(): MailOutcome<Nothing>? = when (this) 
     is MailOutcome.BadRequest -> this
     is MailOutcome.CertificateMismatch -> this
     is MailOutcome.ClientSideNeeded -> this
+    is MailOutcome.EncryptionRequired -> this
     is MailOutcome.PickupFallbackNeeded -> this
     is MailOutcome.ActionRejected -> this
     is MailOutcome.ReplyThreadingRefused -> this
+    is MailOutcome.SendUnanswered -> this
     is MailOutcome.RateLimited -> this
     is MailOutcome.EncryptionSetupRequired -> this
 }

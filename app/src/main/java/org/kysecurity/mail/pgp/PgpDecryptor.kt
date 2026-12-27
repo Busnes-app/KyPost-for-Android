@@ -64,7 +64,37 @@ internal sealed class DecryptResult {
         override fun hashCode() = System.identityHashCode(this)
     }
 
-    data class Failed(val message: String) : DecryptResult()
+    /** [noKey]: the message names no key this device holds, so another key might open it. */
+    data class Failed(val message: String, val noKey: Boolean = false) : DecryptResult()
+}
+
+/** One recipient of a message, as the message names it. [fingerprint] is uppercase, and null where
+ *  the message has only a key ID. */
+internal class MessageKey(val keyId: Long, val fingerprint: String?, val algorithm: Int) {
+    val hidden: Boolean get() = keyId == 0L && fingerprint == null
+}
+
+/** The recipients of one message, read once: a message may name thousands, and a list of private
+ *  addresses may hold as many. */
+internal class MessageKeys(keys: Iterable<MessageKey>) {
+    private val prints = HashSet<String>()
+    private val ids = HashSet<String>()
+    private val hidden = HashSet<Int>()
+
+    init {
+        for (key in keys) when {
+            key.fingerprint != null -> prints += key.fingerprint
+            key.hidden -> hidden += key.algorithm
+            else -> ids += "%016X".format(key.keyId)
+        }
+    }
+
+    /** Whether one is the key with [print]: by its whole fingerprint, or by the ID taken from it. */
+    fun names(version: Int, print: String): Boolean =
+        print in prints || (if (version == 4) print.takeLast(16) else print.take(16)) in ids
+
+    /** Whether one names no key and is for a key of this [algorithm]. */
+    fun hides(algorithm: Int): Boolean = algorithm in hidden
 }
 
 /** Bc* operators, never Jce*: Android's stripped "BC" JCE provider makes the Jce path differ. */
@@ -107,10 +137,7 @@ internal object PgpDecryptor {
         val factory = org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory(
             PGPUtil.getDecoderStream(armoredMessage.byteInputStream(Charsets.UTF_8)),
         )
-        var obj = factory.nextObject()
-        val encryptedList = (obj as? PGPEncryptedDataList)
-            ?: (factory.nextObject() as? PGPEncryptedDataList)
-            ?: return DecryptResult.Failed("not an encrypted OpenPGP message")
+        val encryptedList = encryptedDataOf(factory) ?: return DecryptResult.Failed("not an encrypted OpenPGP message")
 
         // Try every recipient packet: a message may be encrypted to several keys, only one of
         // which is ours, and the packet order is the sender's choice.
@@ -162,7 +189,8 @@ internal object PgpDecryptor {
             if (clear != null) break
         }
         if (clear == null || encrypted == null) {
-            return DecryptResult.Failed(if (refused) REFUSED_KEY else "this message is not encrypted to a key on this device")
+            return if (refused) DecryptResult.Failed(REFUSED_KEY)
+            else DecryptResult.Failed("this message is not encrypted to a key on this device", noKey = true)
         }
 
         val literal = readLiteral(clear, signerPublicKeys, ours)
@@ -180,6 +208,21 @@ internal object PgpDecryptor {
 
         DecryptResult.Ok(plaintext, signature)
     }.getOrElse { DecryptResult.Failed(it.message ?: "could not decrypt this message") }
+
+    /** Whom [armoredMessage] is encrypted to. Empty for anything that is not an encrypted message. */
+    fun messageKeys(armoredMessage: String): List<MessageKey> = runCatching {
+        val factory = org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory(
+            PGPUtil.getDecoderStream(armoredMessage.byteInputStream(Charsets.UTF_8)),
+        )
+        encryptedDataOf(factory)?.encryptedDataObjects?.asSequence().orEmpty()
+            .filterIsInstance<PGPPublicKeyEncryptedData>()
+            .map { MessageKey(it.keyIdentifier.keyId, it.keyIdentifier.fingerprint?.takeIf { f -> f.isNotEmpty() }?.let(::hexUpper), it.algorithm) }
+            .toList()
+    }.getOrDefault(emptyList())
+
+    /** The encrypted data, which one marker packet may precede. */
+    private fun encryptedDataOf(factory: org.bouncycastle.openpgp.PGPObjectFactory): PGPEncryptedDataList? =
+        (factory.nextObject() as? PGPEncryptedDataList) ?: (factory.nextObject() as? PGPEncryptedDataList)
 
     /** A signature that fails to parse is ABSENT; one that fails to verify is INVALID.
      *  [heldKeys]: fingerprints of every key this device holds, see [heldKeyFingerprints]. */

@@ -17,6 +17,7 @@ import org.kysecurity.mail.security.LockedActivity
 
 class PasswordPairingActivity : LockedActivity() {
     private lateinit var pairButton: Button
+    override val openWhilePaused = true
 
     override fun onCreateUnlocked(savedInstanceState: Bundle?) {
         setContentView(R.layout.activity_password_pairing)

@@ -3,7 +3,9 @@ package org.kysecurity.mail.push
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import org.kysecurity.mail.KyPostApp
 import org.kysecurity.mail.ProcessState
+import org.kysecurity.mail.security.SecurityWipe
 
 /** What both push services do with a message that arrived. One place, because the two copies drifted: only
  *  one of them tied what it stored to the account it came for. */
@@ -14,8 +16,22 @@ internal object PushReceiver {
     fun receive(context: Context, route: String, scope: CoroutineScope, data: () -> Map<String, String>) {
         // Before the check: an unpair that begins after it ends this session, and with it all of the below.
         val generation = ProcessState.generation()
+        if (SecurityWipe.startupVerdict.isCompleted) return take(context, route, scope, generation, data())
+        // The start may still have to finish an erase. Not in [scope]: that ends with the service.
+        val app = (context.applicationContext as KyPostApp).appScope
+        app.launch {
+            SecurityWipe.startupVerdict.await()
+            take(context, route, app, generation, data())
+        }
+    }
+
+    private fun take(context: Context, route: String, scope: CoroutineScope, generation: Long, values: Map<String, String>) {
+        // Before the graph, which opens the stores that the erase deletes.
+        if (SecurityWipe.wipeOwed(context)) {
+            android.util.Log.e(TAG, "Dropping push: a wipe is not finished")
+            return
+        }
         val graph = PushRuntime.graph(context)
-        val values = data()
         when (graph.repository.pushVerdict(route, values[DEVICE_FIELD], graph.syncCoordinator.replacing)) {
             PushVerdict.TAKE -> Unit
             PushVerdict.PULL -> {

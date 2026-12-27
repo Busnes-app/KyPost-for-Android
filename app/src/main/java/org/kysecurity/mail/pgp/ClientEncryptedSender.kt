@@ -183,7 +183,7 @@ internal class ClientEncryptedSender(
             if (signer != null && PgpFingerprint.of(signer.publicKey) != expected) return@withSigner EncryptedBundle.NotTheAccounts
             val bundle = encryptAll(signer, sign, protectedContent, groups, keys, fields, from, date, boundaryToken)
             if (bundle !is EncryptedBundle.Ok || (sendAt == null && !held)) return@withSigner bundle
-            signer?.let { encryptDraftCopy(it, draft, fields, from, date) }?.let { bundle.copy(draftCopy = it) }
+            signer?.let { encryptDraftCopy(it, draft, fields, from, date, sign) }?.let { bundle.copy(draftCopy = it) }
                 ?: EncryptedBundle.Failed("could not encrypt the copy for Drafts")
         } ?: return ClientSendOutcome.NotEnrolled
         val bundle = when (ciphertexts) {
@@ -205,6 +205,7 @@ internal class ClientEncryptedSender(
                     armoredMessage = sentCopyArmored,
                     boundaryToken = boundaryToken,
                 ),
+                signed = sign,
                 mode = draft.mode.ifBlank { "html" },
                 materialGeneration = EnrollmentSession.withKeyring { it.materialGeneration },
                 sendAt = sendAt,

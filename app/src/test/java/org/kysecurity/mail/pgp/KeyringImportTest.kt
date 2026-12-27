@@ -24,8 +24,8 @@ class KeyringImportTest {
     private val ringBytes = ring.toString().toByteArray(Charsets.UTF_8)
     private val active = ring["activeFingerprint"]!!.jsonPrimitive.content
 
-    /** The same keys, one generation later: a valid ring this device cannot prove comparable. */
-    private val laterRingBytes = JsonObject(ring + ("materialGeneration" to JsonPrimitive(3))).toString().toByteArray(Charsets.UTF_8)
+    /** The same keys in the same generation, written differently: what changed can't be told. */
+    private val otherRingBytes = JsonObject(ring - "format" + ("format" to ring.getValue("format"))).toString().toByteArray(Charsets.UTF_8)
 
     private val sealer = FakeVaultSealer()
     private val transport = FakeEnrollmentTransport()
@@ -198,7 +198,7 @@ class KeyringImportTest {
     fun aDifferentRingIsRefusedAndThePreviousOneKept() = runBlocking {
         EnrollmentSession.putKeyring(requireNotNull(parsePgpKeyring(ringBytes, active)))
 
-        val outcome = import(bytes = laterRingBytes, opener = opener(OpenOutcome.Opened), sealed = VaultRecordKind.KEYRING)
+        val outcome = import(bytes = otherRingBytes, opener = opener(OpenOutcome.Opened), sealed = VaultRecordKind.KEYRING)
 
         assertEquals(KeyringImportOutcome.RefusedIncomparable, outcome)
         assertTrue(sealer.received.isEmpty())

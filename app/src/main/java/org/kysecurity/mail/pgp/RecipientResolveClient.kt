@@ -1,6 +1,7 @@
 package org.kysecurity.mail.pgp
 
 import org.kysecurity.mail.executeSync
+import org.kysecurity.mail.mail.KEY_LOOKUP_LIMIT_MESSAGE
 import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.push.pairingEndpoint
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,7 @@ sealed class ResolveResult {
      *  endpoint is categorically the wrong one. No retry from this device changes it. */
     object NotClientProtected : ResolveResult()
 
-    /** 413 — more addresses than the server's per-send cap. */
+    /** 413 — more addresses than the server's per-send cap — or 429, too many new ones today. */
     data class TooMany(val message: String) : ResolveResult()
 
     data class Failed(val message: String) : ResolveResult()
@@ -101,6 +102,7 @@ class RecipientResolveClient(
 
             409 -> ResolveResult.NotClientProtected
             413 -> ResolveResult.TooMany(errorMessage(rawBody) ?: "Too many recipients")
+            429 if isKeyLookupLimit(code, rawBody) -> ResolveResult.TooMany(KEY_LOOKUP_LIMIT_MESSAGE)
             else -> ResolveResult.Failed("Recipient key lookup failed ($code)")
         }
     }

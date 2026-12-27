@@ -62,6 +62,7 @@ private val basePairingClient: OkHttpClient by lazy {
         .followRedirects(false)
         .followSslRedirects(false)
         .addInterceptor(BodySizeLimitInterceptor())
+        .addInterceptor(SlowReplyInterceptor)
         .build()
 }
 
@@ -98,6 +99,22 @@ fun pairingHttpClient(posture: PinPosture, callTimeoutMillis: Long? = null): OkH
  *  large enough for those, which meant every small JSON endpoint was also allowed to return tens
  *  of megabytes. Attach with `.tag(BodyLimit::class.java, BodyLimit(n))`. */
 class BodyLimit(val maxBytes: Long)
+
+/** For a request the server may answer only after half a minute or more: it hands the mail on first, or fetches
+ *  the file. OkHttp gives up after 10 s of silence otherwise. Attach with `.tag(SlowReply::class.java, SlowReply)`. */
+object SlowReply {
+    const val TIMEOUT_SECONDS = 90
+}
+
+internal object SlowReplyInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        if (chain.request().tag(SlowReply::class.java) == null) return chain.proceed(chain.request())
+        return chain
+            .withReadTimeout(SlowReply.TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+            .withWriteTimeout(SlowReply.TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+            .proceed(chain.request())
+    }
+}
 
 internal class BodySizeLimitInterceptor(
     private val defaultMaxBytes: Long = MemoryBudget.JSON_RESPONSE_BYTES,

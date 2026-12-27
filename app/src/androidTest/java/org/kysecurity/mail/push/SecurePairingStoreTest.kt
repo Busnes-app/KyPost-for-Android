@@ -35,6 +35,8 @@ class SecurePairingStoreTest {
     fun clearAnyExistingState() {
         context.deleteSharedPreferences("push_pairing_secure")
         runBlocking { SecurePairingStore(context).clearPairing() }
+        // Its store still writes to the deleted file, and later tests would read another one.
+        PushRuntime.invalidate()
     }
 
     @Test
@@ -45,6 +47,23 @@ class SecurePairingStoreTest {
         val reloaded = SecurePairingStore(context).pairing.value
 
         assertEquals(pairing, reloaded)
+    }
+
+    /** A restart must not lift a pause, and a reconnect must not be a way around one. */
+    @Test
+    fun aPauseOutlivesARestartAndAReconnectButNotTheData() = runBlocking {
+        val paused = AccessState(PhoneTime(5_000L, 400L, 3), pause = PauseReason.OUTAGE)
+        val store = SecurePairingStore(context)
+        store.savePairing(pairing, gateEnabled = false)
+        store.saveAccess(paused)
+        assertEquals(paused, SecurePairingStore(context).access.value)
+
+        store.clearPairing(rememberForReconnect = true)
+        assertEquals(paused, SecurePairingStore(context).access.value)
+
+        store.clearPairing()
+        assertEquals(AccessState(), store.access.value)
+        assertEquals(AccessState(), SecurePairingStore(context).access.value)
     }
 
     @Test
@@ -64,6 +83,19 @@ class SecurePairingStoreTest {
         store.clearPairing()
         assertNull(store.currentTlsPin())
         assertNull(SecurePairingStore(context).currentTlsPin())
+    }
+
+    /** The browser sign-in stores the leaf it saw and no key. */
+    @Test
+    fun aPinWithoutAKeyLeavesTheLearnedOneOnDisk() = runBlocking {
+        val store = SecurePairingStore(context)
+        store.saveTlsPin(TlsPin("server.example.com", setOf("sha256/AAAA"), "key", 50))
+
+        store.saveTlsPin(TlsPin("server.example.com", setOf("sha256/BBBB")))
+
+        val expected = TlsPin("server.example.com", setOf("sha256/BBBB"), "key", 50)
+        assertEquals(expected, store.currentTlsPin())
+        assertEquals(expected, SecurePairingStore(context).currentTlsPin())
     }
 
     /** Installs written before chain pinning hold one leaf pin under the old single-String key.

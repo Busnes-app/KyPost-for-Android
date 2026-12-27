@@ -10,6 +10,7 @@ import org.kysecurity.mail.pgp.withVerifiedRevocation
 import org.kysecurity.mail.push.PairingData
 import org.kysecurity.mail.push.ReconnectExpectation
 import org.kysecurity.mail.signon.relayOrigin
+import org.kysecurity.mail.mail.addressKey
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -173,6 +174,11 @@ class ContactSyncRepository(
         while (pullFrom != null) {
             val result = client.pull(pairing.serverUrl, deviceId, deviceSecret, pullFrom)
             val response = (result as? ContactSyncResult.Success)?.response ?: return@run failureOutcome(result)
+            // A server that has never held a contact cannot be the one these came from: a lost or
+            // replaced book, not a deletion of every contact.
+            if (pullFrom == 0L && !response.tooOld && response.cursor == 0L && db.contactDao().getAll().any { it.rev > 0 }) {
+                return@run ContactSyncOutcome.Retry("The server's address book is empty. The contacts on this device were kept.")
+            }
             applyDelta(session, pairing.subscriberId, response, emptyList(), snapshot = pullFrom == 0L)
             pullFrom = if (response.tooOld && pullFrom != 0L) 0L else null
         }
@@ -249,10 +255,43 @@ class ContactSyncRepository(
 
     /** "No": the held contacts are removed from this device; [account]'s are pulled next. */
     suspend fun removeKeptContacts(account: ReconnectExpectation): Boolean = answerKeptContacts(account) {
+        clearHeldContacts()
+    }
+
+    private suspend fun clearHeldContacts() {
         db.contactDao().clearAll()
         db.pendingContactChangeDao().clearAll()
         db.groupDao().clearAll()
         db.importedDeviceContactDao().clearAll()
+    }
+
+    /** What the phone holds that is not known to be [account]'s, or null when there is nothing: contacts, and
+     *  groups and unsent changes even without one. Owners don't count once nothing of theirs is left. */
+    internal suspend fun heldForAnother(account: ReconnectExpectation): Int? {
+        if (ownerStore?.contactsOwner() == account) return null
+        val contacts = db.contactDao().allUids().size
+        val rest = db.pendingContactChangeDao().getAllPending().isNotEmpty() || db.groupDao().getAll().isNotEmpty()
+        return contacts.takeIf { it > 0 || rest }
+    }
+
+    /** The user's answer when [account] could not sign in for them. False, changing nothing, once session
+     *  [session] has ended, another account is paired or reconnecting, or they are [account]'s. For callers that hold
+     *  the registrations ([org.kysecurity.mail.push.PushSyncCoordinator.withRegistrationsHeld]): a sign-in stores its
+     *  account and the owner under that lock. */
+    internal suspend fun removeHeldForAnother(account: ReconnectExpectation, session: Long): Boolean = syncMutex.withLock {
+        val store = ownerStore ?: return@withLock false
+        if (heldForAnother(account) == null) return@withLock false
+        val removed = db.withTransaction {
+            // Asked here: whoever was paired while the question was open has their own contacts in these tables, and
+            // somebody who is reconnecting still has theirs.
+            val stored = store.storedAccount()
+            if (!ProcessState.isCurrent(session) || stored != null && stored != account) return@withTransaction false
+            clearHeldContacts()
+            db.contactSyncStateDao().clearAll()
+            true
+        }
+        if (removed) store.setContactsOwner(null)
+        removed
     }
 
     private suspend fun answerKeptContacts(account: ReconnectExpectation, change: suspend () -> Unit): Boolean =
@@ -404,11 +443,11 @@ class ContactSyncRepository(
      *  not fingerprint is pinned with an empty fingerprint, which the sender refuses. */
     private suspend fun recordVerifiedKey(contact: ContactDto) {
         val key = contact.pgpKey?.takeIf { it.isNotBlank() } ?: return
-        val addresses = contact.emails.map { it.value.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        val addresses = contact.emails.map { addressKey(it.value) }.filter { it.isNotEmpty() }.distinct()
         if (addresses.isEmpty()) return
         val fingerprint = PgpFingerprint.compute(key).orEmpty()
         val dao = db.recipientPinDao()
-        dao.deleteForAddresses(addresses)
+        dao.deleteForAddresses(addresses + addresses.flatMap { dao.forAddress(it) }.map { it.address })
         dao.upsertAll(addresses.map { RecipientPinEntity(it, fingerprint, key, confirmed = true) })
     }
 
@@ -416,7 +455,7 @@ class ContactSyncRepository(
     internal suspend fun recordRevocations(synced: ContactDto) {
         val key = synced.pgpKey?.takeIf { it.isNotBlank() } ?: return
         val dao = db.recipientPinDao()
-        val revoked = synced.emails.map { it.value.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        val revoked = synced.emails.map { addressKey(it.value) }.filter { it.isNotEmpty() }.distinct()
             .flatMap { dao.forAddress(it) }
             .mapNotNull { pin -> withVerifiedRevocation(pin.publicKey, key)?.let { pin.copy(publicKey = it) } }
         if (revoked.isNotEmpty()) dao.upsertAll(revoked)
@@ -454,20 +493,21 @@ class ContactSyncRepository(
             return
         }
 
+        val changed = response.changed.orEmpty()
         db.withTransaction {
             requireSession(session)
             // Keys verified on this device live in recipient_pins. Sync never adds to them; the one
             // thing it may do is revoke one, and that is stored here, with the sync that brought
             // it, so it holds after the synced contact itself is replaced or removed.
-            val incomingEntities = response.changed.map { dto ->
+            val incomingEntities = changed.map { dto ->
                 dto.toEntity(previous = db.contactDao().getByUid(dto.uid))
             }
             db.contactDao().upsertAll(incomingEntities)
-            response.changed.forEach { recordRevocations(it) }
-            val removed = response.deleted.map { it.uid }.toMutableSet()
+            changed.forEach { recordRevocations(it) }
+            val removed = response.deleted.orEmpty().map { it.uid }.toMutableSet()
             if (snapshot) {
                 // Queued changes are not on the server yet; everything else absent was deleted there.
-                val keep = response.changed.mapTo(HashSet()) { it.uid } +
+                val keep = changed.mapTo(HashSet()) { it.uid } +
                     db.pendingContactChangeDao().getAllPending().map { it.localUid }
                 removed += db.contactDao().allUids().filterNot { it in keep }
             }

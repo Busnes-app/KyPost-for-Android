@@ -1,5 +1,6 @@
 package org.kysecurity.mail.contacts.device
 
+import org.kysecurity.mail.ProcessState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -9,7 +10,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 class DeviceContactSyncCoordinator(
-    private val syncAll: suspend () -> List<String>,
+    /** Gets the session of the request, which may have ended before the pass begins. */
+    private val syncAll: suspend (Long) -> List<String>,
     private val enabled: () -> Boolean,
     // Device sync writes into the OS contacts provider, which the in-memory database does not cover.
     private val hostileLocationEnabled: () -> Boolean = { false },
@@ -28,10 +30,14 @@ class DeviceContactSyncCoordinator(
     /** A request that arrived mid-sync: that sync may already have read past its change. */
     private var rerun = false
 
+    /** Of the newest request. */
+    private var session = 0L
+
     private fun syncAllowed(): Boolean = enabled() && !hostileLocationEnabled()
 
     /** True when the caller must run a pass; false when the running pass will run once more. */
-    private fun claimPass(): Boolean = synchronized(lock) {
+    private fun claimPass(asked: Long): Boolean = synchronized(lock) {
+        session = asked
         if (running) {
             rerun = true
             false
@@ -51,16 +57,17 @@ class DeviceContactSyncCoordinator(
 
     fun syncNowAsync() {
         if (!syncAllowed()) return
-        if (claimPass()) scope.launch { runBoundedSync("syncNow") } else onFoundRunning()
+        if (claimPass(ProcessState.generation())) scope.launch { runBoundedSync("syncNow") } else onFoundRunning()
     }
 
     fun syncWithDebounce() {
         if (!syncAllowed()) return
+        val asked = ProcessState.generation()
         debounceJob?.cancel()
         debounceJob = scope.launch {
             delay(debounceMs)
             // Checked again: sync may have been turned off, or protection on, during the wait.
-            if (syncAllowed() && claimPass()) runBoundedSync("debounced")
+            if (syncAllowed() && claimPass(asked)) runBoundedSync("debounced")
         }
     }
 
@@ -83,7 +90,7 @@ class DeviceContactSyncCoordinator(
     private suspend fun runOnce(trigger: String) {
         val failedStages = withTimeoutOrNull(SYNC_TIMEOUT_MS) {
             try {
-                syncAll()
+                syncAll(synchronized(lock) { session })
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

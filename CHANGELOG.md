@@ -4,7 +4,76 @@
 
 - Notifications now arrive in the builds without Google services, sign-in requests included. The app
   could not read the server's UnifiedPush messages and dropped them.
-- If the server says that this phone was removed from the account, the app checks with a second request before it deletes mail, contacts and keys, closes every open screen of the account and then shows a notification. If something could not be deleted, the notification says so, the next start of the phone or app tries again, and no account can be added before that. Any other refusal keeps everything. It asks each time you open the app, at most every 15 minutes.
+- A forward now goes out from the address the message came to, as a reply does. If the app can't tell which
+  of your addresses that is, or a draft's From address is no longer yours, it asks before anything is sent.
+- If your mailbox has masked addresses, a reply or forward no longer quotes one of your own addresses as the
+  sender, and quotes anybody else's without the name. It never quotes one that you have since paused or deleted.
+- Mail from a masked address is never signed, nor is its draft, and it gets no signature text. If you switch to a masked address
+  while writing, an unedited signature is taken out. If other text of your own is left, or you open a
+  saved draft from a masked address, the app asks you to check the text for your name first.
+- Reply all leaves out every address of your mailbox, masked addresses included.
+- A calendar answer by mail comes from the address that was invited, masked and tagged addresses included.
+- Encrypted mail to one of your private addresses can be opened here, once your server gives such addresses
+  a key. The app keeps the list of these addresses encrypted, so mail you could open before also opens
+  offline. If a message doesn't say which address it is for, the app tries 20 of them, and a button tries more.
+- HTML mail that brings its own colours is shown in them, on a white page or the page colour it asks for,
+  in light and dark. The dark theme no longer repaints it. Mail without colours follows the theme as
+  before. HTML mail uses the system font; plain text and code stay in IBM Plex Mono.
+- A blocked image leaves a grey box in its size with its description. Hidden and tracking-size images leave
+  nothing.
+- "Show images" also shows pictures behind a table or its cells, and is offered when a message has only those.
+- A linked picture that is part of an encrypted message no longer gets an address warning for its hidden description.
+- After "Unpair device" you can sign in again right away. On a phone that gets its mail notifications
+  through a push app, the sign-in buttons stayed off until the pairing screen was opened again, and
+  the app could close itself when it then asked the push app for a new address.
+- On hosted servers, when you come back to the app after more than five minutes, your mail appears once the
+  server has confirmed your access. Without a connection it appears after three seconds at most.
+  An open dialog or menu waits with it.
+- On hosted servers, Encrypt turns on by itself when a recipient has a key there, and stays on. An
+  address on the server without a key can't be sent to yet. Compose names anyone outside who gets a
+  readable copy before it is sent. A message to both kinds of people is kept and can be finished in
+  webmail. If the keys can't be checked, nothing is sent. Nobody on the service's mail domain or your
+  own gets a readable copy, whatever the server says. An address nothing can be sent to is named,
+  with what is wrong with it. A Sent copy from webmail says who got a
+  readable copy instead of just "encrypted". On hosted servers a calendar reply by mail goes only to
+  people outside. With a mail key kept on the server, mail to people there and drafts are written in
+  webmail. Self-hosted servers keep their rules for sending.
+- Compose takes more kinds of addresses, such as long and international domains, and a comma inside a
+  quoted name no longer splits a recipient or stops you while you type it. A key checked in person
+  is found however an international domain is written. An account without a mail key opens webmail from Compose
+  without saving a draft. A message is called encrypted only after it was opened.
+- When your mail keys changed, the app says so in Security settings and on a message it can't open, and
+  you can set up encryption again without removing the old keys first. The phone's keys are replaced only
+  if the new ones include every key and every revocation it already has; otherwise nothing changes.
+- If the phone can't save a new PIN, the app lock or a security setting, the app now says so and shows
+  what is really in force.
+- When two separate checks confirm that this phone was removed from your account, or after too many wrong PINs,
+  Android now resets the app: mail, contacts, keys, drafts that weren't saved, all settings and the app lock
+  are gone, and settings are back to their defaults. Attachments you saved from the app and the contacts it
+  synced to the phone are deleted too. The app says what happens and then closes; the next start is the sign-in
+  page. If an attachment can't be deleted, the app says so before it closes. If erasing is interrupted, the
+  next start finishes it. A message with a send time is still sent by the server.
+- Sending, saving a draft and loading attachments wait up to 90 seconds for a slow server instead of 10. If no answer
+  comes after a message went out, the app says that it may already have been sent and asks before sending it again.
+- Screens open faster: the app asks the phone's key store less often and prepares its database in the background.
+- Signing in with a Krotri account now sets up notifications right away and opens the inbox. The
+  sign-in goes on after you unlock the app or turn the phone. If another account or its contacts are
+  in the way, the app says so and offers to remove the contacts. A sign-in that fails leaves no
+  device behind on the server, and signing in again removes the phone's earlier one.
+- Before a message with files is sent, the app checks whether your organization's server lets files go to
+  its recipients. If not, it says so and names them. Pictures inside the text count as files.
+- If you leave the app while your PIN or fingerprint is being checked, it stays locked.
+- A draft that is restored twice in a row keeps Encrypt and Sign.
+- Mail, contacts, keys and pairing now stay on the phone when the server gives an unexpected
+  answer. They are deleted only when you unpair, or when two separate checks confirm the phone
+  was removed from your account. Every open screen of the account then closes and a notification
+  says whether everything is gone. If something could not be deleted, the next start tries again,
+  and no account can be added before that. When your sign-in expires or your organization is not
+  active, the app hides them behind an "Access paused" screen until that changes. Krotri accounts
+  also need a connection after the phone restarts and at least once every 24 hours; without one,
+  the app opens again as soon as the server answers. The phone's date and time settings play no
+  part in this. Self-hosted accounts stay open however long their server is away. A
+  refresh with missing data no longer clears the inbox, contacts or groups.
 - Security settings no longer sometimes starts behind the top bar.
 - Removed the empty strip under the top bar on Inbox, message, Contacts and most settings screens.
 - The Krotri Mail logo and the search arrow and icon are now visible on light themes.
@@ -97,6 +166,8 @@
 
 ### Fixed
 
+- A new notification address from Firebase is no longer lost when the app isn't open: the app finishes telling the
+  server. With a Krotri account it also tries again at the next start or return if it could not.
 - Before sending an encrypted message or saving an encrypted draft, the app checks that the PGP key
   on this device is your account's current one, and again after you unlock the key. If it cannot
   check, or the key is a different one, nothing is sent or saved and it says why. No migration.

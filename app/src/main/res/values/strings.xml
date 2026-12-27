@@ -132,6 +132,9 @@
     <string name="compose_send">Send</string>
     <string name="compose_attach">Attach</string>
     <string name="compose_attachments_too_large">Attachments too large (max 25 MB total)</string>
+    <string name="compose_files_not_yet">New accounts can\'t send files until 7 days after their first payment.</string>
+    <!-- 1: recipients, 2: the Drive app's name -->
+    <string name="compose_files_outside">Files can\'t be sent to outside recipients (%1$s). Remove them and share them with %2$s instead.</string>
     <string name="compose_attachment_unreadable">Couldn\'t read %1$s</string>
     <string name="email_attachments">Attachments</string>
     <string name="email_images_blocked_message">Images are blocked to protect your privacy.</string>
@@ -175,6 +178,9 @@
     <string name="rsvp_kycalendar_conflict">The event changed since this invitation. Open the message again and answer again.</string>
     <string name="rsvp_kycalendar_failed">Not answered: %1$s</string>
     <string name="rsvp_failed">RSVP not sent: %1$s</string>
+    <string name="rsvp_mail_on_this_server">%1$s is on this mail server, where people get only encrypted mail, and an answer by mail can\'t be encrypted. Nothing was sent. Write to the organizer instead.</string>
+    <string name="rsvp_mail_unchecked">Couldn\'t check whether the organizer can get an unencrypted answer. Nothing was sent. Try again.</string>
+    <string name="rsvp_mail_no_address">%1$s isn\'t an address mail can go to. Nothing was sent.</string>
     <string name="rsvp_no_address">Couldn\'t confirm your account address, so no RSVP was sent. Try again.</string>
     <string name="calendar_create_event">Create event from this email</string>
     <string name="calendar_no_app">No calendar app can add this event</string>
@@ -195,6 +201,8 @@
     <string name="email_pgp_no_encrypted_content">This message doesn\'t carry any encrypted content. Open it in webmail if you expected something here.</string>
     <string name="email_pgp_no_readable_content">This signed message doesn\'t carry any readable content. Open it in webmail if you expected something here.</string>
     <string name="email_pgp_decrypt_here_failed">This message couldn\'t be decrypted on this device: %1$s</string>
+    <string name="email_pgp_more_addresses">The most likely keys did not fit this message. There are more to try.</string>
+    <string name="email_pgp_more_addresses_button">Try more addresses</string>
     <string name="email_pgp_not_client_protected">Your key is held by the server, not this device, so this message can\'t be opened here. Open it in webmail.</string>
     <string name="email_pgp_reply_disabled">Replying to encrypted mail isn\'t available in the app yet — use webmail.</string>
     <string name="email_pgp_decrypt_failed">This message is encrypted and couldn\'t be decrypted: %1$s</string>
@@ -214,6 +222,14 @@
     <string name="pgp_qr_bind_confirm_button">Bind key</string>
     <string name="email_pgp_badge_encrypted">PGP: encrypted</string>
     <string name="email_pgp_badge_encrypted_on_arrival">Encrypted on arrival</string>
+    <string name="email_pgp_badge_partly_encrypted">Partly encrypted</string>
+    <string name="email_pgp_badge_not_end_to_end">Not end-to-end encrypted</string>
+    <string name="email_pgp_copies_encrypted">Encrypted copy for: %1$s.</string>
+    <string name="email_pgp_copies_encrypted_unclear">Some people got an encrypted copy; this message doesn\'t say clearly who.</string>
+    <string name="email_pgp_copies_readable">Readable copy for: %1$s.</string>
+    <string name="email_pgp_copies_readable_unclear">Some people got a readable copy; this message doesn\'t say clearly who.</string>
+    <string name="email_pgp_copies_others">%1$s, and others who can\'t be shown</string>
+    <string name="email_pgp_copies_note">The server could read that copy while delivering it. The copy stored here is encrypted.</string>
     <string name="email_pgp_badge_decrypt_failed">PGP: could not decrypt</string>
     <string name="email_pgp_signature_invalid">Signing Key Mismatch</string>
     <string name="email_pgp_signature_confirmed">Key verified by QR Code</string>
@@ -292,6 +308,19 @@
     <string name="compose_handoff_no_webmail">Couldn\'t work out this server\'s web address.</string>
     <string name="compose_handoff_no_handler">No app on this device can open webmail.</string>
     <!-- Client-custody send: no pickup-link fallback, which stores plaintext for 7 days. -->
+    <string name="compose_hosted_title">Not sent</string>
+    <string name="compose_hosted_no_key">%1$s can\'t get mail from here: there is no encryption key this app can use, or no such address.</string>
+    <string name="compose_hosted_mixed">No encryption key for %1$s. The others get this message encrypted, and this app can\'t send both kinds in one message. Continue in webmail, or write to them separately.</string>
+    <string name="compose_hosted_readable">Readable copy for %1$s: no encryption key is available, so the server can read it while delivering.</string>
+    <string name="compose_hosted_readable_choice">Encrypt is off, so %1$s gets a readable copy, though there is a key. The server can read it while delivering.</string>
+    <string name="compose_hosted_readable_stop">Not sent yet. See who gets a readable copy, then press Send again.</string>
+    <string name="compose_hosted_unknown">Couldn\'t check who can get encrypted mail. Nothing is sent until that works. Try again.</string>
+    <string name="compose_hosted_too_many">One message can go to at most 100 people here. Take some out, or send it in parts.</string>
+    <string name="compose_hosted_needs_webmail">Someone here gets only encrypted mail, and this app can\'t encrypt for your account. Nothing was sent. Continue in webmail.</string>
+    <string name="compose_hosted_address_ip">%1$s can\'t be sent to: an IP address can\'t stand after the @. Use an address with a domain name.</string>
+    <string name="compose_hosted_address_letters">%1$s can\'t be sent to: the part before the @ can only have letters from a to z, digits and signs, no accents or other scripts. Ask them for an address without those.</string>
+    <string name="compose_hosted_address_form">%1$s can\'t be sent to: write one address as name@example.com, without anything around it.</string>
+    <string name="compose_hosted_nothing_sent">%1$s\n\nNothing was sent.</string>
     <string name="compose_pgp_no_key_title">No key for some recipients</string>
     <string name="compose_pgp_no_key_body">We don\'t have a usable PGP key for %1$s, so nothing was sent.\n\nOn this account your key never leaves your devices, so your server can\'t send them a link on your behalf. Add their key in Contacts, or continue in webmail.</string>
     <string name="compose_pgp_no_key_webmail">Continue in webmail</string>
@@ -314,6 +343,9 @@
     <string name="compose_from_title">Send from</string>
     <string name="compose_from_required">Choose which of your addresses this comes from.</string>
     <string name="compose_from_not_kept_in_draft">Drafts can\'t keep this From address. Send it now, or switch From to your main address to save it.</string>
+    <string name="compose_from_check_text_title">Check your text</string>
+    <string name="compose_from_check_text">This message comes from a masked address. Take out anything that names you, such as a signature.</string>
+    <string name="compose_from_masked_unsigned">Mail from a masked address isn\'t signed: a signature would name your key.</string>
     <string name="compose_from_unavailable">Couldn\'t load your addresses: %1$s</string>
     <!-- Send delay (KyPost-Server #668): the message is held, then sent; Cancel sending is the only wording. -->
     <string name="compose_sending_in">Sending in %1$ds</string>
@@ -323,6 +355,10 @@
     <string name="compose_sending_canceled_later">Sending canceled. Edit it and send again. It will be saved to Drafts shortly.</string>
     <string name="compose_already_sent">Already sent</string>
     <string name="compose_cancel_sending_failed">Couldn\'t cancel sending: %1$s</string>
+    <string name="compose_unanswered_title">Sent or not?</string>
+    <string name="compose_unanswered_body">The server did not answer in time. This message may already have been sent. Check Sent before you send it again.</string>
+    <string name="compose_unanswered_held_body">The server did not answer in time. This message may already be scheduled or sent. Check Scheduled and Sent before you send it again.</string>
+    <string name="compose_unanswered_again">Send again</string>
     <string name="compose_send_success">Email sent successfully</string>
     <string name="compose_schedule">Schedule send</string>
     <string name="compose_save_draft">Save draft</string>
@@ -719,6 +755,7 @@
     <string name="unlock_pin_hint">PIN</string>
     <string name="unlock_button">Unlock</string>
     <string name="unlock_wrong_pin">Wrong PIN</string>
+    <string name="unlock_locked_again">The app was locked again meanwhile. Enter your PIN.</string>
     <string name="unlock_locked_out">Too many attempts — try again in %1$s</string>
     <string name="unlock_use_pin_button">Use PIN</string>
     <string name="unlock_biometric_unavailable">Fingerprint unlock is unavailable — enter your PIN</string>
@@ -750,14 +787,7 @@
     <string name="security_change_pin_button">Change PIN</string>
     <string name="security_pin_incorrect">Incorrect PIN</string>
 
-    <!-- Shown when a PIN check anywhere in the app reaches the wrong-attempt threshold and the
-         destructive reset runs. Every PIN entry point can trigger it, not just the unlock screen,
-         so the user must be told what happened rather than seeing "Incorrect PIN". -->
-    <string name="security_start_wiped_notice">Local data on this device has been erased.</string>
-    <string name="security_start_wipe_incomplete_notice">Erasing local data did not finish; it will be retried when the app next starts.</string>
-    <string name="security_wiped_notice">Too many wrong PIN attempts. Local data on this device has been erased.</string>
-    <string name="security_wipe_incomplete_notice">Too many wrong PIN attempts. Erasing local data did not finish; it will be retried when the app next starts.</string>
-    <string name="security_wipe_incomplete_final_notice">Erasing local data did not finish and will not be retried automatically. Some data may still be on this device — reinstall the app to remove it.</string>
+    <string name="security_wipe_incomplete_final_notice">Erasing local data did not finish and will not be retried automatically. Some data may still be on this device.</string>
     <string name="security_wipe_threshold_button">Erase after: %1$s</string>
     <string name="security_wipe_threshold_never">Never erase</string>
     <string name="security_wipe_threshold_dialog_title">Erase after wrong PINs</string>
@@ -770,6 +800,10 @@
     <string name="security_wipe_blocked_close">Close</string>
     <string name="security_wipe_blocked_open_settings">App info</string>
     <string name="security_verifier_unavailable">This device\'s secure key store has changed, so your PIN can no longer be checked. This attempt was not counted. Reinstall the app to set it up again.</string>
+    <string name="security_pin_not_saved">This phone could not save the new PIN, so nothing was changed. Free some space and try again.</string>
+    <string name="security_pin_maybe_saved">This phone could not save the new PIN. Your old PIN should still work. If it stops working, try the new one. Free some space before you change the PIN again.</string>
+    <string name="security_lock_not_saved">This phone could not save the app lock, so it is off. Free some space and try again. If the app still asks for a PIN later, use the one you just chose.</string>
+    <string name="security_setting_not_saved">This phone could not save the change, so the setting is as it was. Free some space and try again.</string>
     <string name="security_change_pin_secret_unreadable">Your PIN was not changed. The paired credential could not be read with your current PIN, and changing it would make this device unable to reach the server. Unpair and pair again to fix this.</string>
     <string name="security_hostile_location_confirm_enable_title">Turn on Hostile Location Protection?</string>
     <string name="security_hostile_location_confirm_enable_body">This erases every message cached on this device, contact changes not yet synced, and the keys you verified in person. It removes the contacts this app added to your phone and restarts the app. Mail is kept in memory only from now on.</string>
@@ -885,6 +919,7 @@
     <string name="security_section_notifications">Notifications</string>
     <string name="security_section_crypto">Encryption strength</string>
     <string name="security_refuse_legacy_title">Refuse legacy encryption</string>
+    <string name="encryption_keys_changed">Your mail keys changed. Set up encryption on this phone again.</string>
     <string name="security_encryption_section">Encrypted mail</string>
     <string name="security_encryption_hostile_location">Not available while Hostile Location Protection is on.</string>
     <string name="security_encryption_no_lock_screen">Set a screen lock before this device can hold a key for your encrypted mail.</string>
@@ -900,6 +935,7 @@
     <string name="security_encryption_remove">Remove from this device</string>
     <string name="security_encryption_remove_title">Remove encrypted mail from this device?</string>
     <string name="security_encryption_remove_body">This device will stop holding a key for your encrypted mail. Your mail and your account\'s key are not affected, and you can set this device up again at any time.</string>
+    <string name="security_encryption_remove_body_keys_changed">Your mail keys changed, and the new ones may not open all your older mail. If you remove the keys on this phone, that mail could become unreadable for good.\n\nTo get the new keys, choose \"Set up again\" instead. This phone keeps its keys until the new ones are saved.</string>
     <string name="security_encryption_remove_confirm">Remove</string>
     <string name="security_encryption_removed">Removed from this device</string>
     <string name="security_encryption_webmail_failed">Couldn\'t open webmail on this device</string>
@@ -928,10 +964,24 @@
     <string name="book_link_required">Mail needs a verified sign-in link. Enable Open supported links for Mail and try again.</string>
     <string name="book_browser">Install a supported version of Chrome or Firefox to sign in.</string>
     <string name="book_signin_failed">Could not unlock this account. Check the account and device lock, then sign in again.</string>
+    <string name="hosted_signin_other_account">This phone is connected to another Mail account. Open Pairing in Settings and choose Unpair device, then sign in again.</string>
+    <string name="hosted_signin_contacts_title">Remove the other account\'s contacts?</string>
+    <plurals name="hosted_signin_contacts_message">
+        <item quantity="one">This phone still has %1$d contact that doesn\'t belong to this account. Remove it, then sign in again. Changes that were never synced are lost.</item>
+        <item quantity="other">This phone still has %1$d contacts that don\'t belong to this account. Remove them, then sign in again. Changes that were never synced are lost.</item>
+    </plurals>
+    <string name="hosted_signin_groups_message">This phone still has contact groups or unsent changes that don\'t belong to this account. Remove them, then sign in again. Changes that were never synced are lost.</string>
+    <string name="hosted_signin_contacts_remove">Remove</string>
+    <string name="hosted_signin_contacts_removed">Contacts removed. Sign in again.</string>
     <string name="book_migrate">Open Contacts in webmail once to encrypt your existing address book. Then refresh here.</string>
-    <string name="account_removed_title">This phone was removed from your account</string>
-    <string name="account_removed_text_incomplete">Not everything of this account could be deleted from this phone yet. Restart the phone and open the app: it then tries again. Until that is done, no account can be added.</string>
-    <string name="account_removed_text">Mail, contacts and keys on this phone were deleted. To use it again, pair it or sign in again.</string>
+    <string name="erase_account_removed">This account was removed from this phone. Its mail, contacts, keys, drafts and saved attachments are being deleted, with the settings and the app lock. A message whose sending you delayed is still sent. The app closes when it is done.</string>
+    <string name="erase_wrong_pins">Too many wrong PINs. All data of this app is being deleted from this phone, with the settings and the app lock. The app closes when it is done. Set it up again to use it.</string>
+    <string name="erase_other">All data of this app is being deleted from this phone. The app closes when it is done. Set it up again to use it.</string>
+    <string name="erase_incomplete">Deleting did not finish. It goes on when the app is next opened. Until then some data may still be on this phone.</string>
+    <plurals name="erase_files_left">
+        <item quantity="one">%1$d attachment you saved hasn\'t been removed. If it is still in the Downloads folder, delete it yourself.</item>
+        <item quantity="other">%1$d attachments you saved haven\'t been removed. If they are still in the Downloads folder, delete them yourself.</item>
+    </plurals>
     <string name="book_failed">Contacts could not sync. Your pending edits are still on this device.</string>
     <string name="book_conflict">Choose which version to keep</string>
     <string name="book_deleted_groups">Keeping the phone version will leave out groups deleted in webmail.</string>
@@ -941,4 +991,14 @@
     <string name="book_web">Keep web version</string>
     <string name="book_later">Decide later</string>
     <string name="book_pending">Saved on this phone. Refresh Contacts to sync.</string>
+    <string name="access_paused_title">Access paused</string>
+    <string name="access_paused_outage">Connect to the internet to open your mail. The server has to confirm this phone after a restart, and at least once every 24 hours. Nothing was deleted, and your mail comes back by itself.</string>
+    <string name="access_paused_org_inactive">Your organization isn\'t active right now, so mail and contacts are hidden on this phone. Nothing was deleted. They come back when your organization is active again.</string>
+    <string name="access_paused_sign_in">Your sign-in has expired, so mail and contacts are hidden on this phone. Nothing was deleted. Sign in again to see them.</string>
+    <string name="access_paused_revoked">The server says this phone was removed from your account. Mail and contacts are hidden while this is checked. If a second check agrees, they are erased from this phone, with unsaved drafts, the attachments saved from the app, its settings and the app lock.</string>
+    <string name="access_paused_checking">Checking…</string>
+    <string name="access_paused_unchanged">Access is still paused.</string>
+    <string name="access_paused_retry">Try again</string>
+    <string name="access_paused_sign_in_action">Sign in again</string>
+    <string name="access_paused_pairing">Pairing options</string>
 </resources>

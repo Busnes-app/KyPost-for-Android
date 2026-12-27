@@ -31,6 +31,7 @@ class ComposeDraftEditTest {
         ComposeSend.resetForNewSession()
         MailRuntime.invalidate()
         MailRuntime.sourceForTest = source
+        ComposeActivity.pgpControllerForTest = selfHostedPgpController()
     }
 
     @After
@@ -38,6 +39,8 @@ class ComposeDraftEditTest {
         ComposeDraftCache.clear()
         ComposeSend.resetForNewSession()
         MailRuntime.sourceForTest = null
+        ComposeActivity.pgpControllerForTest = null
+        org.kysecurity.mail.ComposePgpController.resetSessionCache()
         MailRuntime.invalidate()
     }
 

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.kysecurity.mail.ProcessState
 
 /** Every registration here mints a new `deviceSecret` and invalidates the previous one. */
 class PushSyncCoordinator(
@@ -125,6 +126,7 @@ class PushSyncCoordinator(
 
         // NonCancellable: the server has already invalidated the previous secret by the time it answers.
         withContext(NonCancellable) { whileReplacing(isReplacement) {
+            val asked = repository.phoneTime()
             val result = registrationClient.register(
                 pairing = registering,
                 token = credential.token,
@@ -134,7 +136,7 @@ class PushSyncCoordinator(
             )
             // A 202 is held for web approval: nothing is stored or purged until awaitApproval sees it approved.
             if (result !is NativeRegistrationResult.Success) return@whileReplacing result
-            finishPairing(pairing, result, credential, credentialState, isReplacement, replaced)
+            finishPairing(pairing, result, asked, credential, credentialState, isReplacement, replaced)
         } }
     }
 
@@ -143,12 +145,16 @@ class PushSyncCoordinator(
     private suspend fun finishPairing(
         pairing: PairingData,
         result: NativeRegistrationResult.Success,
+        /** From before the request [result] answers. */
+        asked: PhoneTime,
         credential: PushRegistrationCredential,
         credentialState: PushRepository.PairingCredentialState,
         isReplacement: Boolean,
         /** The replaced account's pairing with its secret, read when [credentialState] was. */
         replaced: PairingData?,
     ): NativeRegistrationResult {
+        // An erase that began during the request deletes what would be saved from here on.
+        erasedMeanwhile()?.let { return it }
         // NOTHING is destroyed until the replacement is proven. Purging first meant a
         // replacement that failed at the FCM token fetch — offline, say — had already deleted
         // the mail, contacts, keys and pairing of the account that was working a moment ago.
@@ -179,8 +185,11 @@ class PushSyncCoordinator(
         // that order: a pin with no pairing is inert, but a pairing with no pin reads as
         // NeverPaired, and every credentialed call then goes out through the unpinned TOFU
         // window until some later resync happens to repair it.
-        result.tlsPin?.let { repository.saveTlsPin(capturePinBaseline(it, pairing.serverUrl)) }
-        persistSuccess(pairing, result, credentialState)
+        val pin = result.tlsPin?.let { capturePinBaseline(it, pairing.serverUrl) }
+        // Again: the lines above ask the network.
+        erasedMeanwhile()?.let { return it }
+        pin?.let { repository.saveTlsPin(it) }
+        persistSuccess(pairing, result, asked, credentialState)?.let { return it }
         // After the replacement purge above, which clears the endpoint along with the pairing.
         recordUnifiedPush(credential.transport, credential.token, credential.p256dh, credential.auth)
         // The server just got the credential that was cut above.
@@ -190,7 +199,7 @@ class PushSyncCoordinator(
                 .onFailure { android.util.Log.e("PushSyncCoordinator", "Could not ask for a new UnifiedPush endpoint", it) }
         } else if (isReplacement) {
             fetchRegistrationCredential()?.let { syncLocked(it.token, it.transport, it.p256dh, it.auth) }
-                ?: repository.updateSyncState(lastSyncAtEpochMs = null, syncError = UNAVAILABLE_CREDENTIAL)
+                ?: notRegistered(UNAVAILABLE_CREDENTIAL)
         }
         return result
     }
@@ -213,6 +222,10 @@ class PushSyncCoordinator(
         return null
     }
 
+    /** A wipe for wrong PINs doesn't wait for the registrations, so one can begin while the server answers. */
+    private fun erasedMeanwhile(): NativeRegistrationResult.Error? =
+        if (wipeOwed()) NativeRegistrationResult.Error(PHONE_WAS_RESET) else null
+
     /** [registrationRefusal] for the hosted sign-in, before its code is spent. In turn with registrations, or it
      *  could delete the token of a pairing made meanwhile. For an account that is paired already, call
      *  [registerPairedAccount]: a yes may just have deleted the token that its server has. */
@@ -222,6 +235,18 @@ class PushSyncCoordinator(
      *  of the app after an old route was owed; safe to call at any time, also without an account. */
     suspend fun registerPairedAccount() {
         if (mayRegister() && repository.state.first().pairing != null) resyncActiveTransport()
+    }
+
+    private val owedGate = Mutex()
+
+    /** After a browser sign-in, at the start and on every return to the app: gives the server this phone's push
+     *  address if it has none yet ([PushState.registrationOwed]), or if this phone has not learned the key that
+     *  signs the next certificate, which comes with the reply. One at a time, so the second of two callers finds
+     *  it done. */
+    suspend fun registerIfOwed() = owedGate.withLock {
+        val state = repository.state.first()
+        val keyMissing = state.pairedWithHosted && (repository.currentTlsPin()?.statementIssuedAt ?: 0L) <= 0L
+        if (state.registrationOwed || keyMissing) registerPairedAccount()
     }
 
     /** Polls `pairing-status` for [pending] until the user approves it on the web, it is denied,
@@ -242,8 +267,9 @@ class PushSyncCoordinator(
                 val remaining = pending.expiresAtEpochMs - now()
                 if (remaining <= 0) return notApproved()
                 sleep(waitMs.coerceAtMost(remaining))
+                val asked = repository.phoneTime()
                 waitMs = when (val status = registrationClient.pairingStatus(pending)) {
-                    is PairingStatus.Approved -> return finishApproved(pending, status, now, sleep)
+                    is PairingStatus.Approved -> return finishApproved(pending, status, asked, now, sleep)
                     PairingStatus.Rejected -> return notApproved()
                     is PairingStatus.Waiting -> pollMs(status.pollIntervalSeconds ?: pending.pollIntervalSeconds)
                     is PairingStatus.Retry -> maxOf(
@@ -264,6 +290,7 @@ class PushSyncCoordinator(
     private suspend fun finishApproved(
         pending: NativeRegistrationResult.Pending,
         status: PairingStatus.Approved,
+        asked: PhoneTime,
         now: () -> Long,
         sleep: suspend (Long) -> Unit,
     ): NativeRegistrationResult {
@@ -271,7 +298,7 @@ class PushSyncCoordinator(
             while (repository.currentCredentialState() is PushRepository.PairingCredentialState.Unavailable) {
                 sleep(1_000L)
             }
-            val done = completeApproval(pending, status, now())
+            val done = completeApproval(pending, status, asked, now())
             // Locked again before the registration gate was free: wait for the next unlock.
             if (done is NativeRegistrationResult.Error && done.message == CREDENTIAL_GATE_DEFERRAL) continue
             return done
@@ -281,6 +308,7 @@ class PushSyncCoordinator(
     private suspend fun completeApproval(
         pending: NativeRegistrationResult.Pending,
         approved: PairingStatus.Approved,
+        asked: PhoneTime,
         nowEpochMs: Long,
     ): NativeRegistrationResult = registrationGate.withLock {
         // An erase since the request was made may be the reason.
@@ -306,7 +334,7 @@ class PushSyncCoordinator(
         // told apart only by the device ID it names.
         withContext(NonCancellable) {
             whileReplacing(isReplacement) {
-                finishPairing(pending.pairing, success, pending.credential, credentialState, isReplacement, replaced)
+                finishPairing(pending.pairing, success, asked, pending.credential, credentialState, isReplacement, replaced)
             }
         }
     }
@@ -318,25 +346,51 @@ class PushSyncCoordinator(
 
     private fun pollMs(seconds: Long) = seconds.coerceIn(1L, MAX_POLL_MS / 1_000L) * 1_000L
 
+    /** The error to report when the pairing could not be saved, else null. */
     private suspend fun persistSuccess(
         pairing: PairingData,
         result: NativeRegistrationResult.Success,
+        asked: PhoneTime,
         credentialState: PushRepository.PairingCredentialState,
-    ) {
-        repository.savePairing(
-            pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
-            credentialState,
-        )
+    ): NativeRegistrationResult.Error? {
+        erasedMeanwhile()?.let { return it }
+        try {
+            repository.saveConfirmedPairing(
+                pairing.copy(deviceId = result.deviceId ?: pairing.deviceId, deviceSecret = result.deviceSecret),
+                credentialState,
+                asked,
+            )
+        } catch (e: PairingNotSavedException) {
+            return NativeRegistrationResult.Error(e.message.orEmpty())
+        }
         persistDelivery(pairing, result)
         repository.updateTransport(result.transport)
-        repository.updateSyncState(lastSyncAtEpochMs = result.syncedAtEpochMs, syncError = null)
+        registered(result.deviceId ?: pairing.deviceId, result.syncedAtEpochMs)
+        return null
     }
 
+    private suspend fun registered(deviceId: String?, atEpochMs: Long) {
+        repository.markRegistered(deviceId)
+        repository.updateSyncState(lastSyncAtEpochMs = atEpochMs, syncError = null)
+    }
+
+    private suspend fun notRegistered(error: String?) {
+        if (wipeOwed()) return // It would create the stores again.
+        repository.markRegistered(null)
+        repository.updateSyncState(lastSyncAtEpochMs = null, syncError = error)
+    }
+
+    /** Takes [registrationGate], so never call it from inside. */
     suspend fun syncCurrentPairingToken(): NativeRegistrationResult {
+        val session = ProcessState.generation()
+        val device = repository.state.first().pairing?.deviceId
         val credential = fetchRegistrationCredential()
-            ?: run {
-                repository.updateSyncState(lastSyncAtEpochMs = null, syncError = UNAVAILABLE_CREDENTIAL)
-                return NativeRegistrationResult.Error(UNAVAILABLE_CREDENTIAL)
+            ?: return registrationGate.withLock {
+                // This can take a while. A device paired meanwhile is none of this answer's business.
+                if (ProcessState.isCurrent(session) && repository.state.first().pairing?.deviceId == device) {
+                    notRegistered(UNAVAILABLE_CREDENTIAL)
+                }
+                NativeRegistrationResult.Error(UNAVAILABLE_CREDENTIAL)
             }
 
         return syncAndPersist(
@@ -352,7 +406,12 @@ class PushSyncCoordinator(
         transport: PushTransport? = null,
         p256dh: String? = null,
         auth: String? = null,
-    ): NativeRegistrationResult = syncAndPersist(token = token, transport = transport, p256dh = p256dh, auth = auth)
+    ): NativeRegistrationResult = registrationGate.withLock {
+        erasedMeanwhile()?.let { return@withLock it }
+        // Owed from here on: the process may end, or the app be locked, before the server has it.
+        repository.markRegistered(null)
+        syncLocked(token, transport, p256dh, auth)
+    }
 
     /** Resyncs on the active transport; to force FCM call [syncCurrentPairingToken] directly. */
     suspend fun resyncActiveTransport(): NativeRegistrationResult {
@@ -410,6 +469,7 @@ class PushSyncCoordinator(
         p256dh: String?,
         auth: String?,
     ): NativeRegistrationResult {
+        erasedMeanwhile()?.let { return it }
         // Read INSIDE the gate, not by the caller before it: a registration that completed while
         // this one queued replaced the deviceSecret, and re-registering with the stale one is the
         // request the server rejects.
@@ -428,7 +488,7 @@ class PushSyncCoordinator(
                 rawPairing.copy(registrationUrl = resolution.registrationUrl)
             NativeRegistrationEndpointResolver.Resolution.MissingServerUrl -> {
                 val error = NativeRegistrationResult.Error("Stored pairing has no server URL")
-                repository.updateSyncState(lastSyncAtEpochMs = null, syncError = error.message)
+                notRegistered(error.message)
                 return error
             }
         }
@@ -437,7 +497,7 @@ class PushSyncCoordinator(
         val credentialState = repository.currentCredentialState()
         if (credentialState is PushRepository.PairingCredentialState.Unavailable) {
             val deferred = credentialGateDeferral()
-            repository.updateSyncState(lastSyncAtEpochMs = null, syncError = deferred.message)
+            notRegistered(deferred.message)
             return deferred
         }
 
@@ -459,17 +519,19 @@ class PushSyncCoordinator(
         // refreshes with its own secret. Only a server without the route (null: 404) gets register.
         registrationClient.refresh(pairing = pairing, token = token, transport = transport, p256dh = p256dh, auth = auth)
             ?.let { refreshed ->
+                erasedMeanwhile()?.let { return it }
                 if (refreshed is NativeRegistrationResult.Success) {
                     // Same secret, and no delivery mode in the reply: keep the stored ones.
                     refreshed.transport?.let { repository.updateTransport(it) }
-                    repository.updateSyncState(lastSyncAtEpochMs = refreshed.syncedAtEpochMs, syncError = null)
+                    registered(pairing.deviceId, refreshed.syncedAtEpochMs)
                     refreshTlsPin(refreshed.tlsPin, pairing.serverUrl)
                     recordUnifiedPush(transport, token, p256dh, auth)
                 } else if (refreshed is NativeRegistrationResult.Error) {
-                    repository.updateSyncState(lastSyncAtEpochMs = null, syncError = refreshed.message)
+                    notRegistered(refreshed.message)
                 }
                 return refreshed
             }
+        val asked = repository.phoneTime()
         val result = registrationClient.register(
             pairing = pairing,
             token = token,
@@ -479,16 +541,18 @@ class PushSyncCoordinator(
         )
         when (result) {
             is NativeRegistrationResult.Success -> {
-                persistSuccess(pairing, result, credentialState)
+                persistSuccess(pairing, result, asked, credentialState)?.let { failed ->
+                    // The same disk may refuse this too; the caller has the message either way.
+                    runCatching { notRegistered(failed.message) }
+                    return failed
+                }
                 refreshTlsPin(result.tlsPin, pairing.serverUrl)
                 recordUnifiedPush(transport, token, p256dh, auth)
             }
-            is NativeRegistrationResult.Error -> repository.updateSyncState(lastSyncAtEpochMs = null, syncError = result.message)
+            is NativeRegistrationResult.Error -> notRegistered(result.message)
             // A resync re-registers an approved device, so a 202 here is a server fault. Store nothing.
-            is NativeRegistrationResult.Pending -> repository.updateSyncState(
-                lastSyncAtEpochMs = null,
-                syncError = "The server asked to approve this device again; scan a new pairing code",
-            )
+            is NativeRegistrationResult.Pending ->
+                notRegistered("The server asked to approve this device again; scan a new pairing code")
         }
         return result
     }
@@ -523,7 +587,7 @@ class PushSyncCoordinator(
         val floor = if (key == stored?.relayIdentityKey) stored?.statementIssuedAt ?: 0 else 0
         val baseline = next.copy(statementIssuedAt = floor)
         val ready = if (key != null && floor <= 0) capturePinBaseline(baseline, serverUrl) else baseline
-        if (ready != stored) repository.saveTlsPin(ready)
+        if (ready != stored && !wipeOwed()) repository.saveTlsPin(ready)
     }
 
     private suspend fun persistDelivery(pairing: PairingData, result: NativeRegistrationResult.Success) {
@@ -534,6 +598,8 @@ class PushSyncCoordinator(
     companion object {
         /** The stored sync error of a registration deferred because the app was locked. */
         const val CREDENTIAL_GATE_DEFERRAL = "Unlock with your PIN to sync push registration"
+
+        const val PHONE_WAS_RESET = "This app is being erased from this phone. Open it again and start over."
 
         /** Nothing was changed for the account that was to be replaced. */
         const val CANNOT_SAVE = "This phone could not save the change of account. Free some storage and try again."

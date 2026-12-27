@@ -13,6 +13,9 @@ object AppLockOffer {
     private const val PREFS_NAME = "org.kysecurity.mail.app_lock_offer"
     private const val KEY_OFFERED = "offered"
 
+    /** On the inbox's Intent, after a first sign-in in the browser. */
+    const val EXTRA_AFTER_SIGN_IN = "org.kysecurity.mail.OFFER_APP_LOCK"
+
     /** Spent when shown, not when answered, so a rotation or Back cannot turn it into a nag.
      *  Returns whether it was shown. */
     fun showIfDue(activity: Activity): Boolean {
