@@ -310,7 +310,7 @@ Owns production Android app code and resources.
   the primary address (`ownAddresses` lists it first), or the list is empty; an unloaded list is
   loaded first. The chosen From goes as `from` on
   `/api/mail/send` and as the From of client-encrypted deliveries and drafts. `EXTRA_FROM*` are read
-  from in-app launches only. A masked From (`EXTRA_FROM_MASKED` until the addresses are loaded, then
+  from in-app launches only. A masked From (`EXTRA_FROM_MASKED` or `CachedDraft.fromMasked` until the addresses are loaded, then
   `OwnAddresses.isMasked`) hides Sign, which then counts as off, and gets no signature text; a From still
   to be chosen gets none either. Switching to a masked one takes out the signature the draft was given
   (`CachedDraft.signature`, whatever the setting says by now) or the current one (`takeSignatureOut`).

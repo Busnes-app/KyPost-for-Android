@@ -159,7 +159,8 @@ class ComposeActivity : LockedActivity() {
     private var fromRequired = false
     /** The primary mailbox's addresses, the From choices; null until loaded. */
     private var ownAddresses: org.kysecurity.mail.mail.OwnAddresses? = null
-    /** The From this screen opened with, if it is a masked address: known before [ownAddresses] is. */
+    /** The From this screen opened or was restored with, if it is a masked address: known before
+     *  [ownAddresses] is. */
     private var openedMaskedFrom: String? = null
     /** The account can sign here; [renderSign] still hides Sign for a masked From. */
     private var canSign = false
@@ -492,6 +493,7 @@ class ComposeActivity : LockedActivity() {
         restored?.let {
             composeFrom = it.from
             fromRequired = it.fromRequired
+            if (it.fromMasked) openedMaskedFrom = it.from
             insertedSignature = it.signature
             signatureToGo = it.signatureToGo
             draftUnchecked = it.draftUnchecked
@@ -2272,6 +2274,7 @@ class ComposeActivity : LockedActivity() {
         sourceDraft = sourceDraft,
         from = composeFrom,
         fromRequired = fromRequired && composeFrom.isBlank(),
+        fromMasked = fromIsMasked(),
         signature = insertedSignature,
         signatureToGo = signatureToGo,
         draftUnchecked = draftUnchecked,

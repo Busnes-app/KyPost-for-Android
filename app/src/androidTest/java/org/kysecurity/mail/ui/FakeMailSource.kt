@@ -111,7 +111,12 @@ internal class FakeMailSource : MailSource {
     @Volatile
     var own = OwnAddresses()
 
-    override fun ownAddresses(): MailOutcome<OwnAddresses> = MailOutcome.Success(own)
+    /** The address request fails, as with no connection. */
+    @Volatile
+    var ownFails = false
+
+    override fun ownAddresses(): MailOutcome<OwnAddresses> =
+        if (ownFails) MailOutcome.UpstreamFailure("test relay") else MailOutcome.Success(own)
     override fun listAttachments(messageId: String, folder: String): MailOutcome<List<AttachmentInfo>> =
         MailOutcome.Success(emptyList())
     override fun searchMail(query: String, mailbox: String, limit: Int): MailOutcome<List<Email>> =
