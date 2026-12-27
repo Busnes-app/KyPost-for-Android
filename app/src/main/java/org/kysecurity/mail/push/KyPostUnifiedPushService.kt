@@ -7,6 +7,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
 import org.kysecurity.mail.KyPostApp
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
@@ -14,10 +17,20 @@ import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 
+/** One Web Push record (RFC 8291), more than the server can send. */
+private const val MAX_WEB_PUSH_CHARS = 4096
+
+/** The data of a UnifiedPush message, the same as Firebase hands on. KyPost-Server sends
+ *  `{"title":…,"body":…,"data":{…}}`; the fields alone are taken too. Empty when it is neither, or
+ *  longer than Web Push allows. */
+internal fun unifiedPushData(text: String): Map<String, String> = runCatching {
+    require(text.length <= MAX_WEB_PUSH_CHARS)
+    val message = Json.parseToJsonElement(text).jsonObject
+    Json.decodeFromJsonElement<Map<String, String>>(message["data"] as? JsonObject ?: message)
+}.getOrDefault(emptyMap())
+
 /** UnifiedPush events. PushService is the current API; MessagingReceiver is deprecated. */
 class KyPostUnifiedPushService : PushService() {
-    private val json = Json { ignoreUnknownKeys = true }
-
     override fun onCreate() {
         super.onCreate()
         // PushNotificationDispatcher.show() calls ensureChannel itself, which is why mail worked
@@ -137,10 +150,7 @@ class KyPostUnifiedPushService : PushService() {
         // After the decryption check on purpose: a key mismatch means nothing will ever be readable
         // on this channel, and the heartbeat polling for it is the recovery.
         PushReceiver.receive(applicationContext, UNIFIED_PUSH_TRANSPORT, (applicationContext as KyPostApp).appScope) {
-            val text = String(message.content, Charsets.UTF_8)
-            runCatching { json.decodeFromString<Map<String, String>>(text) }
-                .onFailure { android.util.Log.w(TAG, "Dropping UnifiedPush message: not a valid JSON string map") }
-                .getOrDefault(emptyMap())
+            unifiedPushData(String(message.content, Charsets.UTF_8))
         }
     }
 }
