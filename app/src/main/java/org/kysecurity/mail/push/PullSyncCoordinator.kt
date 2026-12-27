@@ -115,9 +115,13 @@ class PullSyncCoordinator(
                 // heartbeat runs one period after the threshold, and nothing since the last push
                 // may be dropped.
                 minCreatedAtEpochMs = if (heartbeat) now - 2 * PUSH_QUIET_THRESHOLD_MS else 0L,
-                // A test isn't in the history, so only its age tells that push has brought it: then push
-                // has been quiet for no longer than the test is old.
-                minTestCreatedAtEpochMs = if (heartbeat) now - PUSH_QUIET_THRESHOLD_MS + 1 else 0L,
+                // A test isn't in the history, so only its age tells that push has brought it: then a push
+                // was received after it was made. The threshold is for a server whose clock is ahead.
+                minTestCreatedAtEpochMs = if (heartbeat) {
+                    1 + maxOf(now - PUSH_QUIET_THRESHOLD_MS, state.lastPushReceivedAtEpochMs ?: 0L)
+                } else {
+                    0L
+                },
             )
             is PullResult.Unauthorized -> {
                 repository.updateSyncState(lastSyncAtEpochMs = null, syncError = result.message)

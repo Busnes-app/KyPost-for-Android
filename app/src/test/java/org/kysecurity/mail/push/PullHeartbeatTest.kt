@@ -211,6 +211,13 @@ class PullHeartbeatTest {
         missed.coordinator.pullOnce()
         assertEquals(listOf(IncomingPush.Test), missed.shown)
 
+        // Asked for by a push that could not be used: that may have been the test, an earlier one was shown.
+        for ((createdAt, expected) in listOf(now - 10 to emptyList<IncomingPush>(), now - 9 to listOf(IncomingPush.Test))) {
+            val asked = Harness(pushModeStore(lastPushAt = now - 10), now, answer("push", createdAt))
+            asked.coordinator.pullOnce(evenIfHealthy = true)
+            assertEquals(expected, asked.shown)
+        }
+
         // Nothing but the pull brings it here, however late.
         val store = FakePushStore(pairing = pairing)
         store.updateDelivery(DeliveryMode.PULL, null)
