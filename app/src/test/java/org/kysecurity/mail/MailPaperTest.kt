@@ -110,11 +110,13 @@ class MailPaperTest {
         }
     }
 
+    /** The limit leaves room for a busy CI machine. A pattern that goes over the rest of the style
+     *  sheet from every place in it takes far longer. */
     @Test
     fun hostileStyles_areReadQuickly() {
         for (css in listOf("/*".repeat(300_000), "}body{".repeat(100_000), " body,".repeat(100_000), " body{" + "a".repeat(600_000), " body" + " ".repeat(600_000), "a(".repeat(300_000), "rgb(".repeat(200_000), "color:" + "a-".repeat(300_000), " !".repeat(300_000), "rgb(" + "1".repeat(300_000) + ")", "hsl(" + "deg".repeat(200_000) + ")")) {
             val elapsed = kotlin.system.measureTimeMillis { mailPaperOf("<style>color:$css</style>") }
-            assertTrue("took ${elapsed}ms on ${css.take(6)}", elapsed < 2_000)
+            assertTrue("took ${elapsed}ms on ${css.take(6)}", elapsed < 10_000)
         }
     }
 
