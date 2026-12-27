@@ -31,6 +31,11 @@ class UnifiedPushDataTest {
     }
 
     @Test
+    fun theTestButtonIsRecognised() {
+        assertEquals(IncomingPush.Test, route("""{"body":"Test","data":{"url":"/config?tab=notifications"},"title":"KyPost"}"""))
+    }
+
+    @Test
     fun theFieldsAloneAreRead() {
         assertEquals("m1", (route("""{"messageId":"m1","senderName":"Bob"}""") as IncomingPush.Mail).payload.messageId)
     }
@@ -46,7 +51,7 @@ class UnifiedPushDataTest {
     @Test
     fun nothingElseIsRead() {
         for (text in listOf("", "no JSON", "[]", "null", "{}", """{"title":"KyPost","body":"Test"}""", """{"data":"m1"}""",
-            """{"messageId":{"a":"b"}}""", """{"body":"Test","data":{"url":"/config?tab=notifications"},"title":"KyPost"}""")) {
+            """{"messageId":{"a":"b"}}""", """{"body":"Test","data":{"url":"/read"},"title":"KyPost"}""")) {
             assertNull(text, route(text))
         }
     }

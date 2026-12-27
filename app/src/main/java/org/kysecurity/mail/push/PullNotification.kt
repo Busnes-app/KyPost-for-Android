@@ -85,16 +85,21 @@ object PullNotificationProcessor {
         val nextCursor: Long,
     )
 
-    /** [minCreatedAtEpochMs] drops entries older than it; those without a `createdAt` stay. */
+    /** [minCreatedAtEpochMs] drops entries older than it, [minTestCreatedAtEpochMs] test notifications; those
+     *  without a `createdAt` stay. */
     fun prepare(
         response: PullNotificationsResponse,
         currentCursor: Long,
         nowEpochMs: Long = System.currentTimeMillis(),
         minCreatedAtEpochMs: Long = 0L,
+        minTestCreatedAtEpochMs: Long = 0L,
     ): Prepared {
         val payloads = response.notifications
             .filter { it.seq > currentCursor }
-            .filter { (parseRfc3339Millis(it.createdAt) ?: Long.MAX_VALUE) >= minCreatedAtEpochMs }
+            .filter {
+                val oldest = if (IncomingPushRouter.isTest(it.data)) minTestCreatedAtEpochMs else minCreatedAtEpochMs
+                (parseRfc3339Millis(it.createdAt) ?: Long.MAX_VALUE) >= oldest
+            }
             .distinctBy { it.seq }
             .sortedBy { it.seq }
             .map { IncomingPushRouter.route(it, nowEpochMs) }

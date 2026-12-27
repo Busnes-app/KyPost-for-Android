@@ -115,6 +115,13 @@ class PullSyncCoordinator(
                 // heartbeat runs one period after the threshold, and nothing since the last push
                 // may be dropped.
                 minCreatedAtEpochMs = if (heartbeat) now - 2 * PUSH_QUIET_THRESHOLD_MS else 0L,
+                // A test isn't in the history, so only its age tells that push has brought it: then a push
+                // was received after it was made. The threshold is for a server whose clock is ahead.
+                minTestCreatedAtEpochMs = if (heartbeat) {
+                    1 + maxOf(now - PUSH_QUIET_THRESHOLD_MS, state.lastPushReceivedAtEpochMs ?: 0L)
+                } else {
+                    0L
+                },
             )
             is PullResult.Unauthorized -> {
                 repository.updateSyncState(lastSyncAtEpochMs = null, syncError = result.message)
@@ -145,6 +152,7 @@ class PullSyncCoordinator(
         response: PullNotificationsResponse,
         now: Long,
         minCreatedAtEpochMs: Long,
+        minTestCreatedAtEpochMs: Long,
     ): PullOutcome {
         // The response mode is authoritative: a flip to PULL makes the next tick poll unconditionally.
         repository.updateDelivery(response.mode, endpoint)
@@ -154,6 +162,7 @@ class PullSyncCoordinator(
             currentCursor = cursor,
             nowEpochMs = now,
             minCreatedAtEpochMs = minCreatedAtEpochMs,
+            minTestCreatedAtEpochMs = minTestCreatedAtEpochMs,
         )
         for (incoming in prepared.incoming) {
             // Persist to in-app history AND hand off to the system notification manager

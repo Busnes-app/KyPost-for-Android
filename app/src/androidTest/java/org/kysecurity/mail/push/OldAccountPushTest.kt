@@ -21,12 +21,14 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kysecurity.mail.ProcessState
+import org.kysecurity.mail.R
 import org.kysecurity.mail.pgp.EnrollmentVault
 import org.kysecurity.mail.security.PhoneReset
 import org.kysecurity.mail.security.SecurityWipe
@@ -86,6 +88,8 @@ class OldAccountPushTest {
     private val challenge = mapOf("type" to "mfa_challenge", "challengeId" to "challenge-of-the-old-account")
 
     private val oldPush = mapOf("messageId" to "m1", "senderName" to "Old Sender", "emailSubject" to "Old subject")
+
+    private val test = mapOf("url" to "/config?tab=notifications")
 
     /** As Firebase's service hands it on. That service isn't in the Google-free builds these tests run on. */
     private fun anOldPushArrivesByFirebase(push: Map<String, String> = oldPush) {
@@ -275,7 +279,7 @@ class OldAccountPushTest {
         unpair(serverRemovedIt = true)
         repo.savePairing(pairing("new"))
         assertFalse(owedOnDisk())
-        for (push in listOf(oldPush, challenge)) {
+        for (push in listOf(oldPush, challenge, test)) {
             anOldPushArrivesByFirebase(push + ("deviceId" to "device-old"))
             assertFalse("$push", shown())
             assertNull("a push of the old account counts", repo.state.first().lastPushReceivedAtEpochMs)
@@ -286,6 +290,23 @@ class OldAccountPushTest {
             anOldPushArrivesByFirebase(oldPush + ("deviceId" to "device-new"))
         }
         assertTrue("the paired account's own push", shown())
+    }
+
+    /** The test button in the server's settings: shown in the app's own words, and proof that push works. */
+    @Test
+    fun theServersTestIsShownAndCounts(): Unit = runBlocking {
+        val posted = mutableListOf<Notification>()
+        PushNotificationDispatcher.postingForTest = { posted += it }
+        anOldPushArrives("""{"title":"From the message","body":"From the message","data":{"url":"/config?tab=notifications"}}""")
+
+        val row = posted.single()
+        assertEquals(context.getString(R.string.test_notification_title), row.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(context.getString(R.string.test_notification_text), row.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertNotNull(repo.state.first().lastPushReceivedAtEpochMs)
+        assertEquals("it isn't mail", emptyList<Any>(), repo.state.first().history)
+        PushNotificationDispatcher.cancelMail(context)
+        Thread.sleep(500)
+        assertFalse(shown())
     }
 
     /** An older server names no device, and a pairing made with a very old one doesn't know its own ID. */
@@ -308,7 +329,7 @@ class OldAccountPushTest {
         // What was posted for a moment only, other apps and Android's history may keep.
         val posted = mutableListOf<String?>()
         PushNotificationDispatcher.postingForTest = { posted += it.extras.getString(Notification.EXTRA_TITLE) }
-        for (route in listOf(CHANNEL_TRANSPORT, UNIFIED_PUSH_TRANSPORT)) for (push in listOf(oldPush, challenge)) {
+        for (route in listOf(CHANNEL_TRANSPORT, UNIFIED_PUSH_TRANSPORT)) for (push in listOf(oldPush, challenge, test)) {
             repo.savePairing(pairing("old"))
             // It is found to be the paired account's; the unpair comes before its first write.
             val later = Later { runBlocking { unpair(serverRemovedIt = true) } }
@@ -343,7 +364,7 @@ class OldAccountPushTest {
     @Test
     fun anUnpairThatBeginsAsAPushIsShownEndsTheSessionAfterwards(): Unit = runBlocking {
         firebaseReachable = true
-        for (push in listOf(oldPush, challenge)) {
+        for (push in listOf(oldPush, challenge, test)) {
             repo.savePairing(pairing("old"))
             val session = ProcessState.generation()
             var unpairing: Thread? = null

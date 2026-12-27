@@ -819,6 +819,8 @@
 
     <!-- MFA approval. The notification carries no detail and no inline actions: approving a
          sign-in requires opening the app and re-authenticating. -->
+    <string name="test_notification_title">Test notification</string>
+    <string name="test_notification_text">A test message from your mail server reached this phone.</string>
     <string name="mfa_notification_title">Approve sign-in</string>
     <string name="mfa_notification_burst_title">Many sign-in requests</string>
     <string name="mfa_notification_burst_body">Your account has many sign-in requests open at once. If this wasn\'t you, deny it and change your password.</string>

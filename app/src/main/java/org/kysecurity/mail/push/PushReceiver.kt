@@ -67,5 +67,6 @@ internal object PushReceiver {
             Unit
         }
         is IncomingPush.Mail -> PushNotificationDispatcher.show(context, incoming.payload, generation)
+        IncomingPush.Test -> PushNotificationDispatcher.showTest(context, generation)
     }
 }
