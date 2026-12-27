@@ -495,9 +495,11 @@ Owns production Android app code and resources.
   names its key tries the records with that subkey, newest first and one at a time, and asks the server again when no
   kept one is right. One that hides its recipient tries the addresses it is written to, then the newest others. One
   tap tries 20 records and calculates 20 named keys. The list only grows, up to 10,000 records: an empty or shorter
-  answer removes nothing, and a 200 without `records`, or one with more than 20,000 records, is no answer. It is kept encrypted (`AddressKeyStore`) so old mail opens
+  answer removes nothing, and a 200 without `records`, or one with more than 20,000 records, is no answer. After an answer the server isn't
+  asked again for a minute, after a failed request for ten seconds; until then a tap still tries the records that are here
+  and says that the list could not be loaded. It is kept encrypted (`AddressKeyStore`) so old mail opens
   offline, is written only through an `EnrollmentTurn` taken before the pairing is read, and goes in `EnrollmentTeardown.destroy`. Records, calculated
-  keys and the time of the last answer live in the held ring and go with it (`PgpKeyring.wipe`).
+  keys and the times of the last answer and failure live in the held ring and go with it (`PgpKeyring.wipe`).
   A message opened while the keys went, or for an account that was left meanwhile, is wiped and not shown
   (`AddressKeySearch`, and `accountStays` in `ReadOutcomeDelivery`).
   An unlock takes `EnrollmentSession.epoch` before it reads the record, and installs only if nothing
