@@ -167,8 +167,34 @@ class AddressKeySearchTest {
     @Test fun withoutAListTheMessageSaysSoAndCanBeTriedAgain() {
         val list = FakeList(answer = null)
         assertTrue(failure(read(messageTo(address(1)), list)).tryAgain)
+        clock += 10_000
         list.answer = listOf(record(address(1)))
         assertOpened(read(messageTo(address(1)), list))
+    }
+
+    @Test fun afterAFailedRequestTheNextOneWaitsTenSeconds() {
+        val list = FakeList(listOf(record(address(1))))
+        assertOpened(read(messageTo(address(1)), list))
+        clock += 60_000
+        // No answer, then one that is refused because it is too long.
+        for (failed in listOf(null, List(2 * ADDRESS_RECORD_LIMIT + 1) { AddressRecordDto() })) {
+            list.answer = failed
+            list.fetched = 0
+            assertTrue(failure(read(messageTo(address(2)), list)).tryAgain)
+            clock += 9_999
+            assertTrue(failure(read(messageTo(address(2)), list)).tryAgain)
+            // A record that is already here is still tried, also when the message names no key.
+            assertOpened(read(messageTo(address(1), hidden = true), list))
+            assertEquals(1, list.fetched)
+            clock += 1
+        }
+        list.answer = listOf(record(address(2)))
+        assertOpened(read(messageTo(address(2)), list))
+        assertEquals(2, list.fetched)
+        // The answer ends the short wait, and the minute begins.
+        clock += 59_999
+        assertFalse(failure(read(messageTo(address(3)), list)).tryAgain)
+        assertEquals(2, list.fetched)
     }
 
     /** What is known about the message stays, whether or not the list could be loaded. */
@@ -387,6 +413,7 @@ class AddressKeySearchTest {
         val others = List(2 * ADDRESS_RECORD_LIMIT) { AddressRecordDto() }
         val list = FakeList(others + record(address(1)))
         assertTrue(failure(read(messageTo(address(1)), list)).message.contains("could not be loaded"))
+        clock += 10_000
         list.answer = others.drop(1) + record(address(1))
         assertOpened(read(messageTo(address(1)), list))
     }
@@ -408,7 +435,7 @@ class AddressKeySearchTest {
         val keys = requireNotNull(EnrollmentSession.withKeyring { it.addressKeys })
         assertTrue(keys.calculated.isNotEmpty() && keys.records.isNotEmpty())
         EnrollmentSession.clear()
-        assertTrue(keys.calculated.isEmpty() && keys.records.isEmpty() && !keys.readKept && keys.loadedAt == null)
+        assertTrue(keys.calculated.isEmpty() && keys.records.isEmpty() && !keys.readKept && keys.loadedAt == null && keys.failedAt == null)
     }
 
     private companion object {
