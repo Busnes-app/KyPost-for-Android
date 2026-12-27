@@ -36,6 +36,14 @@ class UnifiedPushDataTest {
     }
 
     @Test
+    fun nothingLongerThanAWebPushMessageIsRead() {
+        val mail = """{"messageId":"m1"}"""
+        assertEquals("m1", (route(mail.padEnd(4096)) as IncomingPush.Mail).payload.messageId)
+        assertNull(route(mail.padEnd(4097)))
+        assertNull(route("[".repeat(4096)))
+    }
+
+    @Test
     fun nothingElseIsRead() {
         for (text in listOf("", "no JSON", "[]", "null", "{}", """{"title":"KyPost","body":"Test"}""", """{"data":"m1"}""",
             """{"messageId":{"a":"b"}}""", """{"body":"Test","data":{"url":"/config?tab=notifications"},"title":"KyPost"}""")) {

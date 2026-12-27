@@ -17,9 +17,14 @@ import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 
+/** One Web Push record (RFC 8291), more than the server can send. */
+private const val MAX_WEB_PUSH_CHARS = 4096
+
 /** The data of a UnifiedPush message, the same as Firebase hands on. KyPost-Server sends
- *  `{"title":…,"body":…,"data":{…}}`; the fields alone are taken too. Empty when it is neither. */
+ *  `{"title":…,"body":…,"data":{…}}`; the fields alone are taken too. Empty when it is neither, or
+ *  longer than Web Push allows. */
 internal fun unifiedPushData(text: String): Map<String, String> = runCatching {
+    require(text.length <= MAX_WEB_PUSH_CHARS)
     val message = Json.parseToJsonElement(text).jsonObject
     Json.decodeFromJsonElement<Map<String, String>>(message["data"] as? JsonObject ?: message)
 }.getOrDefault(emptyMap())
