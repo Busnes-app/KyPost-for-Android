@@ -248,6 +248,14 @@ class FoldLockBehaviourTest {
             0,
             activities.unlockPromptsCreated.get(),
         )
+        // On a phone the message covers the inbox, which stops only some time after the message has
+        // resumed. Locked before that, it never starts again below, so its gate never runs.
+        if (context.resources.configuration.screenWidthDp < 840) {
+            assertTrue(
+                "Precondition: the primary never stopped behind the message.",
+                awaitOnMain { !activities.isStarted(primary) },
+            )
+        }
 
         appLockManager.lockNow()
 
