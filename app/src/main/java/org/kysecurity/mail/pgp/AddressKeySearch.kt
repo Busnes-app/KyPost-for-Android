@@ -83,6 +83,9 @@ internal class AddressKeys(val secrets: Map<String, PGPSecretKeyRing>) {
     @Volatile var unkept: List<AddressRecord> = emptyList()
     @Volatile var readKept = false
     @Volatile var loadedAt: Long? = null
+
+    /** When a request last failed, null after one that was answered. */
+    @Volatile var failedAt: Long? = null
     val calculated = ConcurrentHashMap<Calculation, Calculated>()
 
     /** One search at a time: the next one finds the list and the keys the first one got. */
@@ -93,6 +96,7 @@ internal class AddressKeys(val secrets: Map<String, PGPSecretKeyRing>) {
         unkept = emptyList()
         readKept = false
         loadedAt = null
+        failedAt = null
         calculated.clear()
     }
 
@@ -121,6 +125,9 @@ internal const val ADDRESS_KEY_LIMIT = 20
  *  the ring is held. */
 internal const val ADDRESS_RECORD_LIMIT = 10_000
 private const val LIST_FRESH_MS = 60_000L
+
+/** The wait after a failed request. Short, for somebody whose connection comes back. */
+private const val LIST_RETRY_MS = 10_000L
 
 private val JSON = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
@@ -279,14 +286,20 @@ internal class AddressKeySearch(
             keys.readKept = true
         }
 
-        /** False: the server did not answer. */
+        /** False: the server did not answer, now or a moment ago. */
         private suspend fun refresh(): Boolean {
             keys.loadedAt?.let { if (now() - it < LIST_FRESH_MS) return true }
+            keys.failedAt?.let { if (now() - it < LIST_RETRY_MS) return false }
             // One with more than can be held is refused as a whole, so none is left out unsaid.
-            val answer = list.fetch()?.takeIf { it.size <= 2 * ADDRESS_RECORD_LIMIT } ?: return false
+            val answer = list.fetch()?.takeIf { it.size <= 2 * ADDRESS_RECORD_LIMIT }
             // The keys went while the list was on its way: nothing of this account stays behind.
             if (locked()) return true
+            if (answer == null) {
+                keys.failedAt = now()
+                return false
+            }
             keys.loadedAt = now()
+            keys.failedAt = null
             if (merge(answer)) runCatching { list.keep(JSON.encodeToString(ListSerializer(AddressRecord.serializer()), keys.records)) }
             return true
         }
