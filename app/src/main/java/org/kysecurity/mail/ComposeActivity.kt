@@ -195,6 +195,11 @@ class ComposeActivity : LockedActivity() {
      *  Nothing is sent, saved or handed off until it is. */
     private var signatureToGo = false
 
+    /** Opened from Drafts, where another app may have put a signature in, and [ownAddresses] has not
+     *  told yet whether its From is masked. Send waits for that. */
+    private var draftUnchecked = false
+    private var checkTextDialog: AlertDialog? = null
+
     /** What [ComposeDraftCache] handed this instance on the way in, so a test can assert that a
      *  teardown did not throw the draft away. Holds no plaintext the cache did not already hold. */
     @androidx.annotation.VisibleForTesting
@@ -489,6 +494,7 @@ class ComposeActivity : LockedActivity() {
             fromRequired = it.fromRequired
             insertedSignature = it.signature
             signatureToGo = it.signatureToGo
+            draftUnchecked = it.draftUnchecked
             unanswered = it.unanswered
         }
         if (restored != null) {
@@ -516,6 +522,7 @@ class ComposeActivity : LockedActivity() {
             sourceDraft = prefill.sourceDraft
             fromRequired = prefill.fromRequired
             composeFrom = if (prefill.fromRequired) "" else prefill.from
+            draftUnchecked = sourceDraft != null && composeFrom.isNotBlank()
             // Not above text another app asked to send, nor again on a draft that already has one.
             // A restored draft (the branch above) never gets one either. A signature usually names
             // its author: none for a masked address, or while the From is still to be chosen.
@@ -638,7 +645,9 @@ class ComposeActivity : LockedActivity() {
         }
         renderFrom()
         dropSignature()
-        if (fromRow.isVisible) lifecycleScope.launch { loadOwnAddresses(quiet = true) }
+        if (fromRow.isVisible) lifecycleScope.launch {
+            if (loadOwnAddresses(quiet = true) != null && !isFinishing && !isDestroyed) dropSignature()
+        }
         renderCcBcc()
         applyComposeTheme()
     }
@@ -668,9 +677,13 @@ class ComposeActivity : LockedActivity() {
      *  again. An account without native mailboxes keeps its own. */
     private fun keepOrAskFrom(own: org.kysecurity.mail.mail.OwnAddresses) {
         // Never under a send: what it reads must not turn into the default. [fromChosen] asks again.
-        if (fromStillOurs(composeFrom, own) || sendUnderWay()) return
-        composeFrom = ""
-        fromRequired = true
+        if (sendUnderWay()) return
+        if (!fromStillOurs(composeFrom, own)) {
+            composeFrom = ""
+            fromRequired = true
+        }
+        if (draftUnchecked && fromIsMasked()) signatureToGo = true
+        draftUnchecked = false
     }
 
     /** Null on failure; the picker then says why and asks again on the next tap. */
@@ -722,23 +735,23 @@ class ComposeActivity : LockedActivity() {
     private fun useFrom(address: String) {
         // A send under way reads the From and the text after its checks: neither changes meanwhile.
         if (sendUnderWay()) return
-        val was = composeFrom
+        val wasMasked = fromIsMasked()
         composeFrom = address
         fromRequired = false
         renderFrom()
-        signatureToGo = fromIsMasked() && (signatureToGo || !address.equals(was, ignoreCase = true))
+        signatureToGo = fromIsMasked() && (signatureToGo || !wasMasked)
         dropSignature()
     }
 
-    /** Takes out the signature this app put in. One that was edited, or that a reopened draft may
-     *  hold, is the user's to look at. Send waits for either. */
+    /** Takes out the signature this app put in. Any other text is the user's to look at. Send waits
+     *  for either. */
     private fun dropSignature() {
         if (!signatureToGo || sendUnderWay()) return
         startSend()
         bodyEditor.exportHtml { html ->
             // Blank against the mirror: the editor may not hold the text yet. The next tap asks again.
             if (!isFinishing && !isDestroyed && (html.isNotBlank() || mirroredBodyHtml.isBlank())) {
-                val (without, review) = takeSignatureOut(html, insertedSignature, MailSignature.read(this).text, sourceDraft != null)
+                val (without, review) = takeSignatureOut(html, insertedSignature, MailSignature.read(this).text)
                 if (without != html) {
                     mirroredBodyHtml = without
                     bodyEmpty.value = without.isEmpty()
@@ -751,17 +764,24 @@ class ComposeActivity : LockedActivity() {
     }
 
     private fun askToCheckText() {
-        activeDialog = AlertDialog.Builder(this)
+        if (checkTextDialog?.isShowing == true) return
+        checkTextDialog = AlertDialog.Builder(this)
             .setTitle(R.string.compose_from_check_text_title)
             .setMessage(R.string.compose_from_check_text)
             .setCancelable(false)
             .setPositiveButton(android.R.string.ok) { _, _ -> signatureToGo = false }
             .create()
+        activeDialog = checkTextDialog
         activeDialog?.showSecurely()
     }
 
-    /** False, with the picker open, while this composition still has to choose its From. */
-    private fun fromChosen(): Boolean {
+    /** False, with the picker open, while this composition still has to choose its From. [again] runs
+     *  once the addresses are loaded, if an opened draft had to wait for them; a failure says why. */
+    private fun fromChosen(again: () -> Unit): Boolean {
+        if (draftUnchecked && ownAddresses == null) {
+            lifecycleScope.launch { if (loadOwnAddresses() != null && !isFinishing && !isDestroyed) again() }
+            return false
+        }
         ownAddresses?.let(::keepOrAskFrom)
         renderFrom()
         if (!fromPickPending(fromRequired, composeFrom, ownAddresses?.addresses)) {
@@ -1356,7 +1376,7 @@ class ComposeActivity : LockedActivity() {
     ) {
         if (sendUnderWay()) return
         if (!custodyPermitsSend()) return
-        if (!fromChosen()) return
+        if (!fromChosen { sendEmail(allowEmptySubject, sendAt, named, confirmed, sendAgain) }) return
         unanswered?.let { if (!sendAgain) return tellUnanswered(it) { sendEmail(allowEmptySubject, sendAt, named, confirmed, sendAgain = true) } }
         if (!commitTypedRecipients()) return
         if (sendAt != null) {
@@ -1800,7 +1820,7 @@ class ComposeActivity : LockedActivity() {
         if (sendUnderWay() || sendMenuItem?.isEnabled != true) return
         if (!custodyPermitsSend() || !draftSaveAllowed()) return
         // As on the web: a draft is saved with the From it will send from, never a stand-in.
-        if (!fromChosen()) return
+        if (!fromChosen(::saveDraft)) return
         // `/api/mail/draft` stores no From: such a draft would reopen as the primary address.
         if (!clientSideAccount && composeFrom.isNotBlank() && ownAddresses == null) {
             // Not loaded yet, or the quiet load failed: load, then ask again; a failure says why.
@@ -2099,7 +2119,7 @@ class ComposeActivity : LockedActivity() {
     private fun handOffToWebmail() {
         if (sendUnderWay()) return
         // The handoff saves a draft, which must carry the chosen From like any other.
-        if (!fromChosen()) return
+        if (!fromChosen(::handOffToWebmail)) return
         handoffBusy = true
         handoffAttempt++
         webmailChip.isEnabled = false
@@ -2253,6 +2273,7 @@ class ComposeActivity : LockedActivity() {
         fromRequired = fromRequired && composeFrom.isBlank(),
         signature = insertedSignature,
         signatureToGo = signatureToGo,
+        draftUnchecked = draftUnchecked,
         unanswered = unanswered,
     ).withBody(bodyHtml)
 

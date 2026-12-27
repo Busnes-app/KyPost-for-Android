@@ -7,7 +7,8 @@
 - If your mailbox has masked addresses, a forward no longer quotes one of your own addresses as the sender.
   It never quotes one that you have since paused or deleted.
 - Mail from a masked address is never signed and gets no signature text. If you switch to a masked address
-  while writing, an unedited signature is taken out.
+  while writing, an unedited signature is taken out. If other text of your own is left, or you open a
+  saved draft from a masked address, the app asks you to check the text for your name first.
 - Reply all leaves out every address of your mailbox, masked addresses included.
 - A calendar answer by mail comes from the address that was invited, masked and tagged addresses included.
 - HTML mail that brings its own colours is shown in them, on a white page or the page colour it asks for,

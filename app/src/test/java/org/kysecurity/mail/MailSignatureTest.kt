@@ -172,19 +172,25 @@ class MailSignatureTest {
     @Test
     fun aMaskedFromTakesOutTheSignatureTheMessageWasGiven() {
         val given = withSignature("Hello", "Ada\nAnalyst")
-        assertEquals("Hello" to false, takeSignatureOut(given, "Ada\nAnalyst", "Bob", false))
-        assertEquals("only the settings know it", "Hello" to false, takeSignatureOut(given, "", "Ada\nAnalyst", true))
-        assertEquals("no signature was given", "Hello" to false, takeSignatureOut("Hello", "", "Bob", false))
-        assertEquals("nothing is left of it", "" to false, takeSignatureOut("", "Ada", "Ada", true))
-        assertEquals("above the quote nothing is left", "<br><blockquote>Ada</blockquote>" to false, takeSignatureOut("<br><blockquote>Ada</blockquote>", "Ada", "Ada", true))
+        assertEquals("Hello" to true, takeSignatureOut(given, "Ada\nAnalyst", "Bob"))
+        assertEquals("only the settings know it", "Hello" to true, takeSignatureOut(given, "", "Ada\nAnalyst"))
+        assertEquals("nothing else was there", "" to false, takeSignatureOut(withSignature("", "Ada"), "Ada", "Bob"))
+        assertEquals("nothing is left of it", "" to false, takeSignatureOut("", "Ada", "Ada"))
+        for (quote in listOf("<br><blockquote>Ada</blockquote>", "<br><br>${FORWARD_LINE}<br>From: Ada<br><br>Hi")) {
+            assertEquals("outside the quote nothing is left", quote to false, takeSignatureOut(withSignature(quote, "Ada"), "Ada", "Ada"))
+        }
     }
 
     @Test
-    fun aSignatureThatMayStillBeThereIsForTheUserToCheck() {
+    fun anyOtherTextOfTheUsersIsTheirsToCheck() {
         val edited = "Hello<br><br>Ada L.<br>Analyst"
-        assertEquals("edited", edited to true, takeSignatureOut(edited, "Ada\nAnalyst", "Ada\nAnalyst", false))
-        assertEquals("a draft from elsewhere", edited to true, takeSignatureOut(edited, "", "", true))
-        assertEquals("edited, with the newer one beside it", edited to true, takeSignatureOut("$edited<br><br>Bob", "Ada\nAnalyst", "Bob", false))
+        assertEquals("edited", edited to true, takeSignatureOut(edited, "Ada\nAnalyst", "Ada\nAnalyst"))
+        assertEquals("a draft from elsewhere", edited to true, takeSignatureOut(edited, "", ""))
+        assertEquals("edited, with the newer one beside it", edited to true, takeSignatureOut("$edited<br><br>Bob", "Ada\nAnalyst", "Bob"))
+        assertEquals("a line after it", "<br>me@example.com" to true, takeSignatureOut("<br><br>Ada<br>me@example.com", "Ada", "Ada"))
+        assertEquals("edited, and the same word elsewhere", "<br><br>Ada L." to true, takeSignatureOut("<br><br>Ada L.<br><br>Ada", "Ada", "Ada"))
+        val below = "<blockquote>${FORWARD_LINE}</blockquote>Ada L."
+        assertEquals("below the quote", below to true, takeSignatureOut(below, "Ada", "Ada"))
     }
 
     /** The editor writes quotes back unescaped; attributes elsewhere must not change with them. */

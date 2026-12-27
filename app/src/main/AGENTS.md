@@ -314,7 +314,8 @@ Owns production Android app code and resources.
   `OwnAddresses.isMasked`) hides Sign, which then counts as off, and gets no signature text; a From still
   to be chosen gets none either. Switching to a masked one takes out the signature the draft was given
   (`CachedDraft.signature`, whatever the setting says by now) or the current one (`takeSignatureOut`).
-  An edited one, and any text of a reopened draft without a known one, raises "Check your text"; Send,
+  Any other text of the user's own, above or below the quote, raises "Check your text", also when a
+  saved draft with a masked From is opened (`draftUnchecked` until the addresses are loaded); Send,
   Save draft and webmail wait until that is answered (`signatureToGo`, kept through a lock). The From
   can't be changed while a send is under way. `/api/mail/send-pgp` carries `signed`, which must be what the deliveries,
   `sentCopy` and `draftCopy` are: the server refuses a signed message from a masked address.

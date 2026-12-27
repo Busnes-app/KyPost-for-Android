@@ -202,6 +202,30 @@ class ComposeFromTest {
         }
     }
 
+    /** One written elsewhere may hold a signature nobody here knows. */
+    @Test
+    fun aDraftFromAMaskedAddressIsCheckedOnceBeforeItSends() {
+        source.own = OwnAddresses(listOf(ME, SHOP, SHOP2), masked = listOf(SHOP, SHOP2))
+        source.sendOutcomes.add(MailOutcome.Success(MailSendOutcome(sentSaved = true, warning = "")))
+        val saved = message(SHOP).putExtra(ComposeActivity.EXTRA_BODY_HTML, "<p>Hello</p><p>Ada L.</p>")
+            .putExtra(ComposeActivity.EXTRA_SOURCE_DRAFT_ID, "7").putExtra(ComposeActivity.EXTRA_SOURCE_DRAFT_FOLDER, "Drafts")
+        ActivityScenario.launch<ComposeActivity>(saved).use { scenario ->
+            scenario.settle()
+            scenario.waitFor("the editor to hold the body") { it.bodyReadyForTest() }
+            // Opening asks if the editor already held the text; else this tap does.
+            scenario.onActivity { it.sendForTest() }
+            scenario.waitForCheckText()
+            assertEquals("sent before the text was checked", 0, source.sends.size)
+            scenario.onActivity { it.activeDialogForTest()!!.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick() }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.choose(SHOP2)
+            // Another masked address changes nothing about the text: no second question.
+            scenario.onActivity { it.sendForTest() }
+            waitForSends()
+            assertEquals(SHOP2, source.sends.single().from)
+        }
+    }
+
     /** The screen was replaced between the choice and the editor's answer. */
     @Test
     fun aRestoredMessageStillLosesTheSignature() {
@@ -235,5 +259,6 @@ class ComposeFromTest {
     private companion object {
         const val ME = "me@example.com"
         const val SHOP = "shop@example.com"
+        const val SHOP2 = "shop2@example.com"
     }
 }

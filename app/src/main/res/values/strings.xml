@@ -342,7 +342,7 @@
     <string name="compose_from_required">Choose which of your addresses this comes from.</string>
     <string name="compose_from_not_kept_in_draft">Drafts can\'t keep this From address. Send it now, or switch From to your main address to save it.</string>
     <string name="compose_from_check_text_title">Check your text</string>
-    <string name="compose_from_check_text">This message now comes from a masked address. Take out anything that names you, such as a signature.</string>
+    <string name="compose_from_check_text">This message comes from a masked address. Take out anything that names you, such as a signature.</string>
     <string name="compose_from_masked_unsigned">Mail from a masked address isn\'t signed: a signature would name your key.</string>
     <string name="compose_from_unavailable">Couldn\'t load your addresses: %1$s</string>
     <!-- Send delay (KyPost-Server #668): the message is held, then sent; Cancel sending is the only wording. -->

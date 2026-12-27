@@ -105,14 +105,14 @@ internal fun withoutSignature(bodyHtml: String, signatureText: String): String {
 }
 
 /** [bodyHtml] for a masked From: without the [inserted] signature, or the [current] one of the
- *  settings where a draft holds that. True with it when one may still be there: the inserted one was
- *  edited, or a [reopened] draft, perhaps written elsewhere, holds text and no signature known here. */
-internal fun takeSignatureOut(bodyHtml: String, inserted: String, current: String, reopened: Boolean): Pair<String, Boolean> {
+ *  settings where a draft holds that. True with it when text of the user's own is left, above or
+ *  below a quote: it may name them, as an edited signature does. */
+internal fun takeSignatureOut(bodyHtml: String, inserted: String, current: String): Pair<String, Boolean> {
     val first = withoutSignature(bodyHtml, inserted)
     val without = if (first == bodyHtml) withoutSignature(bodyHtml, current) else first
-    val missed = if (inserted.isNotBlank()) first == bodyHtml else reopened && without == bodyHtml
-    val hasText = missed && org.jsoup.Jsoup.parseBodyFragment(without.substring(0, quoteStart(without))).text().isNotBlank()
-    return without to hasText
+    val own = org.jsoup.Jsoup.parseBodyFragment(without).body()
+    own.select("blockquote").remove()
+    return without to own.text().substringBefore(FORWARD_LINE).isNotBlank()
 }
 
 private fun quoteStart(html: String): Int =
