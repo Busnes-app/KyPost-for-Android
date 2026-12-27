@@ -14,7 +14,8 @@ Requirements for the local address book lookup and recipient selection interface
 
 - **Visual design:** Display matches in a floating dropdown below the active input line.
 - **Content:** Show each contact's full name and email address, highlighting the matching characters.
-- **Navigation:** Support keyboard navigation (Up/Down arrow keys to select, Enter/Tab to confirm, Escape to close).
+- **Current text only:** While a new search runs, keep only the suggestions that still match the text.
+- **Navigation:** Support keyboard navigation (Up/Down arrow keys to select, Enter/Tab to confirm, Escape to close). With nothing selected by an arrow key, Enter and Tab add the address that was typed and never a suggestion.
 - **Tokenization:** Upon selection, convert the text into a recipient pill/token containing the email address with a remove (`×`) button.
 
 ## 3. Address book search interface

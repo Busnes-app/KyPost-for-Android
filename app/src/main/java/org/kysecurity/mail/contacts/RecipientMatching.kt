@@ -39,6 +39,10 @@ fun typedRecipient(typed: String): String? =
 fun endsRecipient(typed: String): Boolean = !endsInsideQuotes(typed) &&
     (typed.endsWith(",") || typed.endsWith(" ") && ('"' !in typed || typedRecipient(typed.trim(' ', ',')) != null))
 
+/** The suggestions whose name or address contains [query]; none for a blank one. */
+fun stillMatching(candidates: List<RecipientCandidate>, query: String): List<RecipientCandidate> =
+    candidates.filter { matchRanges(it.name, query).isNotEmpty() || matchRanges(it.email, query).isNotEmpty() }
+
 /** Case-insensitive range of the first match only, for bolding in the autocomplete dropdown. */
 fun matchRanges(text: String, query: String): List<IntRange> {
     if (query.isBlank()) return emptyList()

@@ -126,7 +126,9 @@ Owns the Android app module build, manifest, source sets, resources, and test ex
   `https://krotri.com/privacy.html` on Krotri builds, `https://busnes.app/privacy.html` on Ky builds).
 - Contact autocomplete (docs/ContactAutocomplete.md): `ComposeActivity`'s TO/CC/BCC fields are
   `RecipientInputView`s backed by `ContactDao.search` (name/email substring match, debounced
-  150ms, top 5 shown). The address-book icon on the TO row opens `AddressBookSheet`
+  150ms, top 5 shown). Enter and Tab add the typed address; only a tap or the arrow keys choose a
+  suggestion, and the list never holds one the present text does not match
+  (`RecipientSuggestionTest`). The address-book icon on the TO row opens `AddressBookSheet`
   (`contacts/` package), a `BottomSheetDialogFragment` offering TO/CC/BCC actions per contact.
   Both surfaces share `RecipientCandidate`/`RecipientField`/matching logic in
   `contacts/RecipientMatching.kt` — extend that file, don't duplicate matching logic in either UI

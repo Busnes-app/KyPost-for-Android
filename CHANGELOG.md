@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- With a keyboard, Enter and Tab in To, Cc and Bcc add the address that was typed. A suggestion is added when you
+  tap it or choose it with the arrow keys, and the list shows only suggestions that match the text.
 - Notifications about new mail and sign-in requests now arrive in the builds without Google services. The
   app could not read the server's UnifiedPush messages and dropped them.
 - A forward now goes out from the address the message came to, as a reply does. If the app can't tell which
