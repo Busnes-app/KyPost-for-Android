@@ -60,6 +60,21 @@ class IncomingPushRouterTest {
         assertNull(IncomingPushRouter.route(emptyMap()))
     }
 
+    /** What it looks like is the test button's; what else it carries decides first. */
+    @Test
+    fun route_takesOnlyWhatIsNothingElseForATest() {
+        val test = mapOf("url" to "/config?tab=notifications", "deviceId" to "dev-1")
+        assertTrue(IncomingPushRouter.route(test) is IncomingPush.Test)
+        assertTrue(IncomingPushRouter.route(test + mfaChallenge()) is IncomingPush.Mfa)
+        assertTrue(IncomingPushRouter.route(test + mail()) is IncomingPush.Mail)
+
+        fun pulled(data: Map<String, String>?) = IncomingPushRouter.route(PullNotification(seq = 1, title = "T", body = "B", data = data), 0L)
+        assertTrue(pulled(test) is IncomingPush.Test)
+        assertTrue(pulled(test + mfaChallenge()) is IncomingPush.Mfa)
+        assertTrue(pulled(test + mail()) is IncomingPush.Mail)
+        assertTrue(pulled(null) is IncomingPush.Mail)
+    }
+
     /** A challenge whose digits the server did not send cannot be approved, but it must still
      *  reach the approval screen: that screen is what tells the user a sign-in was attempted,
      *  which is the security-relevant half. Routing it to mail would hide the attempt. */

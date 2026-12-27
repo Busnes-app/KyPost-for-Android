@@ -133,6 +133,37 @@ object PushNotificationDispatcher : org.kysecurity.mail.ProcessScopedState {
         }
     }
 
+    /** Answers the test button in the server's settings. Always the same words, none of them from the message,
+     *  so there is nothing to withhold on a lock screen. */
+    fun showTest(context: Context, session: Long) {
+        val access = PushRuntime.graph(context).access
+        if (access.isPaused) access.recheckOnPush()
+        ensureChannel(context)
+        // "mail-", so that [cancelMail] finds it.
+        val id = uniqueNotificationId("mail-/test")
+        // As the launcher opens the app: whatever was on the screen stays there.
+        val open = Intent(context, MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val text = context.getString(R.string.test_notification_text)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.test_notification_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .build()
+        access.withPause { pause ->
+            when (pause) {
+                null, PauseReason.OUTAGE -> postNotification(context, id, notification, session)
+                PauseReason.SIGN_IN, PauseReason.ORG_INACTIVE, PauseReason.REVOKED -> Unit
+            }
+        }
+    }
+
     private fun fullNotification(
         context: Context,
         payload: PushPayload,

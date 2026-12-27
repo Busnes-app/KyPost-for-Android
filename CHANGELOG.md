@@ -4,6 +4,7 @@
 
 - Notifications about new mail and sign-in requests now arrive in the builds without Google services. The
   app could not read the server's UnifiedPush messages and dropped them.
+- The test notification from your mail server's settings now shows on the phone, as a test and not as mail.
 - A forward now goes out from the address the message came to, as a reply does. If the app can't tell which
   of your addresses that is, or a draft's From address is no longer yours, it asks before anything is sent.
 - If your mailbox has masked addresses, a reply or forward no longer quotes one of your own addresses as the

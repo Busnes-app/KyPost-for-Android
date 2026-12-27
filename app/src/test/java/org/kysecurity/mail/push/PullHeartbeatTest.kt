@@ -195,6 +195,30 @@ class PullHeartbeatTest {
         assertEquals(2L, store.cursor)
     }
 
+    /** The server queues a test that push has brought as well, and it isn't in the history. */
+    @Test
+    fun aTestIsShownOnceAndOnlyWhileItSaysSomething() = runBlocking {
+        fun test(seq: Long, createdAt: Long) = """{"seq":$seq,"title":"T","body":"B","data":{"url":"/config?tab=notifications"},
+            "createdAt":"${java.time.Instant.ofEpochMilli(createdAt)}"}"""
+        fun answer(mode: String, createdAt: Long) = """{"deliveryMode":"$mode","cursor":1,"notifications":[${test(1, createdAt)}]}"""
+
+        // Push brought it, and has been quiet since.
+        val brought = Harness(pushModeStore(lastPushAt = now - threshold), now, answer("push", now - threshold))
+        assertEquals(PullOutcome.Pulled(0), brought.coordinator.pullOnce())
+        assertEquals(emptyList<IncomingPush>(), brought.shown)
+
+        val missed = Harness(pushModeStore(lastPushAt = now - threshold), now, answer("push", now - threshold + 1))
+        missed.coordinator.pullOnce()
+        assertEquals(listOf(IncomingPush.Test), missed.shown)
+
+        // Nothing but the pull brings it here, however late.
+        val store = FakePushStore(pairing = pairing)
+        store.updateDelivery(DeliveryMode.PULL, null)
+        val pulled = Harness(store, now, answer("pull", 0L))
+        pulled.coordinator.pullOnce()
+        assertEquals(listOf(IncomingPush.Test), pulled.shown)
+    }
+
     @Test
     fun pullMode_pollsRegardlessOfPushRecency_andKeepsOldEntries() = runBlocking {
         val store = FakePushStore(pairing = pairing)
