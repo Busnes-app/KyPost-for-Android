@@ -1,6 +1,8 @@
 KyPost is now Krotri Mail. Look for Mail on your home screen.
 
-• Try the inbox with sample messages before signing in.
-• QR scanning now explains camera access first and reads codes on your phone.
-• Fixed a problem that could prevent sending replies and edited drafts.
-• Tips and subscriptions are no longer offered in the app. Existing subscriptions are not cancelled automatically. Manage them in Google Play under Payments & subscriptions → Subscriptions.
+• Older mail deleted or moved on the web now goes from the phone too. Pull down to refresh.
+• Mail with its own colours keeps them in the dark theme.
+• Forwards go out from the address the message came to.
+• Fixed replies and edited drafts that could not be sent.
+• Slow servers get more time when you send.
+• Tips and subscriptions are gone from the app. Manage existing ones in Google Play under Payments & subscriptions.
