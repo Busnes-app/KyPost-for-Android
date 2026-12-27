@@ -8,13 +8,15 @@ import kotlinx.coroutines.withContext
  *  withContext may discard its return value when delivery to the cancelled caller resumes. */
 internal suspend fun deliverReadOutcome(
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    accountStays: () -> Boolean = { true },
     read: suspend () -> ReadOutcome,
     render: (ReadOutcome) -> Boolean,
 ) {
     var pending: ReadOutcome? = null
     try {
         val outcome = withContext(dispatcher) { read().also { pending = it } }
-        if (render(outcome)) pending = null
+        // The account was left while the message was being opened: it is dropped, not shown.
+        if (!accountStays()) render(ReadOutcome.NotEnrolled) else if (render(outcome)) pending = null
     } finally {
         (pending as? ReadOutcome.Decrypted)?.body?.attachments?.forEach { it.bytes.fill(0) }
     }

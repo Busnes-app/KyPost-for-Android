@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
 import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
 import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.kysecurity.mail.MemoryBudget
@@ -18,6 +19,8 @@ internal const val PGP_KEYRING_FORMAT_V2 = "kypost-pgp-keyring-v2"
 
 /** The largest integer every peer (JavaScript included) represents exactly. */
 private const val MAX_SAFE_GENERATION = (1L shl 53) - 1
+
+private const val ADDRESS_SECRET_USER_ID = "Address keys"
 
 private val RING_KEYS = setOf("format", "materialGeneration", "activeFingerprint", "keyFingerprints", "keys")
 private val RING_V2_KEYS = RING_KEYS - "activeFingerprint" + "active"
@@ -34,6 +37,15 @@ internal class PgpKeyringMember(
     val armor: ByteArray,
     val revocationCertificate: String?,
 ) {
+    /** The member that carries the secret of the account's private addresses, recognised by its form:
+     *  a v6 Ed25519 key with no subkey and this one user ID. It signs nothing but itself and no mail
+     *  is encrypted to it, so it is never active and never tried on a message. Which one a private
+     *  address needs is always said by fingerprint, see [AddressKeySearch]. */
+    val isAddressSecret: Boolean = ring.publicKey.let { key ->
+        key.version == 6 && key.algorithm == PublicKeyAlgorithmTags.Ed25519 &&
+            ring.publicKeys.asSequence().count() == 1 && key.userIDs.asSequence().toList() == listOf(ADDRESS_SECRET_USER_ID)
+    }
+
     override fun toString() = "PgpKeyringMember(redacted)"
 }
 
@@ -54,8 +66,12 @@ internal class PgpKeyring(
 ) {
     val active: PgpKeyringMember get() = members.first { it.fingerprint == activeFingerprint }
 
+    /** What this ring's address secrets lead to; gone with the ring. */
+    val addressKeys = AddressKeys(members.filter { it.isAddressSecret }.associate { it.fingerprint to it.ring })
+
     fun wipe() {
         original.fill(0)
+        addressKeys.clear()
         members.forEach { it.armor.fill(0) }
     }
 
@@ -133,13 +149,13 @@ private fun parseRing(plaintext: ByteArray, expected: String?): PgpKeyring? = ru
         if (!members.none { it.fingerprint == member.fingerprint }) return null
         members += member
         for (key in member.ring.publicKeys) {
-            if (!derived.add(hex(key.fingerprint))) return null
+            if (!derived.add(hexUpper(key.fingerprint))) return null
         }
     }
     if (derived != declared) return null
     for ((version, fingerprint) in activeFingerprints) {
         val member = members.singleOrNull { it.fingerprint == fingerprint } ?: return null
-        if (member.ring.publicKey.version != if (version == "v4") 4 else 6) return null
+        if (member.ring.publicKey.version != (if (version == "v4") 4 else 6) || member.isAddressSecret) return null
     }
 
     PgpKeyring(
@@ -160,7 +176,7 @@ private fun parseMember(o: JsonObject): PgpKeyringMember? {
     // The legacy armor reader already enforces one armor block with nothing but whitespace
     // around it; a JSON entry must additionally hold exactly one ring.
     val ring = orderedSecretKeyRings(ByteArrayInputStream(armor))?.singleOrNull() ?: return null
-    if (hex(ring.publicKey.fingerprint) != declared) return null
+    if (hexUpper(ring.publicKey.fingerprint) != declared) return null
     // A public-only subkey has no secret packet at all; BC files it separately.
     if (ring.extraPublicKeys.hasNext()) return null
     for (secret in ring.secretKeys) {
@@ -180,8 +196,6 @@ private fun JsonObject.fingerprint(key: String): String? = (this[key] as? JsonPr
 
 private fun JsonPrimitive.fingerprint(): String? =
     takeIf { isString }?.content?.uppercase()?.takeIf { FINGERPRINT.matches(it) }
-
-private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02X".format(it) }
 
 /** Malformed sequences are refused rather than replaced: a substituted character would let two
  *  different byte strings validate as one ring. */

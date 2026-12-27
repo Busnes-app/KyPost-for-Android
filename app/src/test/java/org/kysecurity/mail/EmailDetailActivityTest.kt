@@ -698,12 +698,14 @@ class EmailDetailActivityTest {
         ReadOutcome.UnsealFailed("could not open"),
         ReadOutcome.NoEncryptedContent,
         ReadOutcome.DecryptFailed("bad padding"),
+        ReadOutcome.MoreAddresses(20),
     )
 
     @Test
     fun showsRetryButton_isTrueForAFailedFetchAndForChangedKeys() {
         assertTrue(showsRetryButton(ReadOutcome.FetchFailed("network error")))
         assertTrue(showsRetryButton(ReadOutcome.KeysChanged))
+        assertTrue(showsRetryButton(ReadOutcome.DecryptFailed("the list could not be loaded", tryAgain = true)))
     }
 
     @Test
@@ -729,6 +731,7 @@ class EmailDetailActivityTest {
         ReadOutcome.FetchFailed("network error"),
         ReadOutcome.DecryptFailed("bad padding"),
         ReadOutcome.KeysChanged,
+        ReadOutcome.MoreAddresses(20),
     )
 
     @Test

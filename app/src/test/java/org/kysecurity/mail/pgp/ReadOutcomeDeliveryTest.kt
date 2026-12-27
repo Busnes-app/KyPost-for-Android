@@ -70,6 +70,21 @@ class ReadOutcomeDeliveryTest {
         assertArrayEquals(ByteArray(2), bytes)
     }
 
+    @Test
+    fun aMessageOpenedForAnAccountThatWasLeftIsWipedAndNotShown() = runBlocking {
+        val bytes = byteArrayOf(1, 2, 3)
+        val turn = EnrollmentTurn()
+        val shown = mutableListOf<ReadOutcome>()
+        deliverReadOutcome(
+            Dispatchers.Unconfined,
+            accountStays = turn::isCurrent,
+            read = { outcome(bytes).also { EnrollmentTurn.erase { } } },
+            render = { shown += it; true },
+        )
+        assertEquals(listOf<ReadOutcome>(ReadOutcome.NotEnrolled), shown)
+        assertArrayEquals(ByteArray(3), bytes)
+    }
+
     private class QueuedDispatcher : CoroutineDispatcher() {
         private val tasks = ArrayDeque<Runnable>()
         override fun dispatch(context: CoroutineContext, block: Runnable) { tasks.add(block) }
