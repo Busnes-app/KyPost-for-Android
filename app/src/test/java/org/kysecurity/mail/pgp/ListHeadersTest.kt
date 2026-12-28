@@ -291,7 +291,7 @@ class ListHeadersTest {
         assertEquals(NAME_READS_MAX, asked.size)
 
         assertEquals("other rows", NAME_READS_MAX, show((200..300).map { request("$it") }, rows + 13).size)
-        assertTrue("what is known costs nothing", show(first + request("x"), listOf(14)).contains(key("x")))
+        assertTrue("what is known costs nothing", show(first.take(NAME_READS_MAX) + request("x"), listOf(14)).contains(key("x")))
     }
 
     @Test
