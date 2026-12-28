@@ -107,15 +107,17 @@ internal object EnrollmentSession : ProcessScopedState {
 
     @Synchronized
     fun clear() {
+        // The key goes before the epoch moves: a read that sees the new epoch must not find the old key.
+        val gone = held
+        held = null
         epoch++
         // What the key opened for the message list goes with it.
         ListHeaders.forget()
-        when (val h = held) {
-            is Held.Legacy -> h.armor.fill(' ')
-            is Held.Keyring -> h.ring.wipe()
+        when (gone) {
+            is Held.Legacy -> gone.armor.fill(' ')
+            is Held.Keyring -> gone.ring.wipe()
             null -> Unit
         }
-        held = null
     }
 
     @VisibleForTesting

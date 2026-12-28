@@ -314,6 +314,22 @@ class ListHeadersTest {
         }
     }
 
+    /** A read that starts while the key is being cleared passes the epoch check afterwards, so it
+     *  must no longer find the key that is going. */
+    @Test
+    fun theKeyIsGoneBeforeTheHeadersAreForgotten() {
+        val before = EnrollmentSession.epoch
+        val seen = mutableListOf<Pair<Long, Boolean>>()
+        val screen = { seen += EnrollmentSession.epoch to EnrollmentSession.isHeld() }
+        ListHeaders.onForget(screen)
+        try {
+            EnrollmentSession.clear()
+        } finally {
+            ListHeaders.removeOnForget(screen)
+        }
+        assertEquals(listOf(before + 1 to false), seen)
+    }
+
     private companion object {
         const val OUTER = "Outer <bob@example.com>"
     }
