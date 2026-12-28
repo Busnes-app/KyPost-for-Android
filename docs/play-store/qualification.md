@@ -2,7 +2,7 @@
 
 Use synthetic mailboxes, messages and contacts on dedicated devices. Record the tested commit, version, Android version, device, signing certificate fingerprint, server build and outcome. Omit personal information, tokens, pairing links, private keys and review codes from evidence.
 
-**Encrypted contact sync is built, but must pass on hosted staging before testers or production.** Android must use the same encrypted address book as hosted webmail. A successful self-hosted sync, local address book or offline demo does not qualify.
+**Launch gate, not yet met:** encrypted contact sync is built, but it must pass on hosted staging before testers or production. Android must use the same encrypted address book as hosted webmail. A successful self-hosted sync, local address book or offline demo does not qualify.
 
 For staging sign-in, verify that `https://mail.staging.krotri.app/.well-known/assetlinks.json`
 returns HTTP 200 without redirects and binds the installed staging package to its test signing
