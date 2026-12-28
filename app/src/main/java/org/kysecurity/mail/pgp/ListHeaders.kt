@@ -18,6 +18,7 @@ import org.kysecurity.mail.mail.MailAccount
 import org.kysecurity.mail.mail.addressFromHeader
 import org.kysecurity.mail.mail.addressKey
 import org.kysecurity.mail.mail.displayHeaderText
+import java.util.concurrent.CopyOnWriteArraySet
 
 /** Longest subject or name kept for a row. */
 internal const val LIST_HEADER_MAX = 300
@@ -118,18 +119,39 @@ internal object ListHeaders {
         return true
     }
 
-    @Synchronized
-    fun forget() = held.clear()
+    private val whenForgotten = CopyOnWriteArraySet<() -> Unit>()
+
+    /** [forgotten] runs after each [forget], on its thread and under the session's lock: only post
+     *  from it. It is for the screens that painted a header. */
+    fun onForget(forgotten: () -> Unit) {
+        whenForgotten += forgotten
+    }
+
+    fun removeOnForget(forgotten: () -> Unit) {
+        whenForgotten -= forgotten
+    }
+
+    fun forget() {
+        synchronized(this) { held.clear() }
+        whenForgotten.forEach { it() }
+    }
 }
+
+/** The wait after a row's first failed read; it doubles with each further one, up to the longest. */
+internal const val RETRY_FIRST_MS = 60_000L
+internal const val RETRY_LONGEST_MS = 3_600_000L
 
 /** Decrypts the headers of the rows on screen, and only those. Main thread only. */
 internal class ListHeaderLoader(
     private val scope: CoroutineScope,
     private val read: suspend (HeaderRequest) -> HeaderRead,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val arrived: (HeaderKey) -> Unit,
 ) {
+    private class Failure(val waitMs: Long, val at: Long)
+
     private val running = mutableMapOf<HeaderKey, Job>()
-    private val failed = mutableSetOf<HeaderKey>()
+    private val failed = mutableMapOf<HeaderKey, Failure>()
 
     /** [wanted]: the rows on screen. What is still being read for others is given up. */
     fun show(wanted: List<HeaderRequest>) {
@@ -138,7 +160,7 @@ internal class ListHeaderLoader(
         (running.keys - keys).forEach { running.remove(it)?.cancel() }
         wanted.forEach { request ->
             val key = request.key
-            if (key !in running && key !in failed && !ListHeaders.knows(key)) start(request)
+            if (key !in running && !waits(key) && !ListHeaders.knows(key)) start(request)
         }
     }
 
@@ -147,8 +169,15 @@ internal class ListHeaderLoader(
         running.clear()
     }
 
-    /** The next [show] asks again for what a missing connection left out. */
+    /** The next [show] asks again at once for what failed: the user came back or asked for it. */
     fun retryFailed() = failed.clear()
+
+    private fun waits(key: HeaderKey): Boolean = failed[key]?.let { now() - it.at < it.waitMs } == true
+
+    private fun failedAgain(key: HeaderKey) {
+        val wait = failed[key]?.let { (it.waitMs * 2).coerceAtMost(RETRY_LONGEST_MS) } ?: RETRY_FIRST_MS
+        failed[key] = Failure(wait, now())
+    }
 
     private fun start(request: HeaderRequest) {
         val key = request.key
@@ -163,11 +192,11 @@ internal class ListHeaderLoader(
                 HeaderRead.Later
             }
             running.remove(key)
+            if (result is HeaderRead.Later) failedAgain(key) else failed.remove(key)
             when (result) {
                 is HeaderRead.Headers -> if (ListHeaders.put(key, result.header, epoch)) arrived(key)
                 HeaderRead.None -> ListHeaders.put(key, null, epoch)
-                HeaderRead.Later -> failed += key
-                HeaderRead.Locked -> Unit
+                HeaderRead.Later, HeaderRead.Locked -> Unit
             }
         }
         running[key] = job
@@ -210,14 +239,20 @@ internal class HeaderReader(private val messages: suspend () -> PairedMessages?)
 
         fun of(context: Context): HeaderReader {
             val app = context.applicationContext
+            return keeping { turn ->
+                pairedMessages(app, NoPrompt, turn, MemoryBudget.LIST_PAYLOAD_BYTES, MemoryBudget.LIST_PLAINTEXT_BYTES)
+            }
+        }
+
+        /** Keeps what [build] gave for as long as its pairing is the current one. */
+        internal fun keeping(build: suspend (EnrollmentTurn) -> PairedMessages?): HeaderReader {
             val building = Mutex()
             var held: Pair<EnrollmentTurn, PairedMessages>? = null
             return HeaderReader {
                 building.withLock {
                     held?.takeIf { it.first.isCurrent() }?.second ?: run {
                         val turn = EnrollmentTurn()
-                        pairedMessages(app, NoPrompt, turn, MemoryBudget.LIST_PAYLOAD_BYTES, MemoryBudget.LIST_PLAINTEXT_BYTES)
-                            ?.also { held = turn to it }
+                        build(turn)?.also { held = turn to it }
                     }
                 }
             }

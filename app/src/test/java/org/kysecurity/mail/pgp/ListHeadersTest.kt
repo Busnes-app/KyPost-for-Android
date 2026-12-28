@@ -130,8 +130,9 @@ class ListHeadersTest {
     private fun withLoader(
         read: suspend (HeaderRequest) -> HeaderRead,
         arrived: MutableList<HeaderKey> = mutableListOf(),
+        now: () -> Long = { 0L },
         block: suspend CoroutineScope.(ListHeaderLoader, List<HeaderKey>) -> Unit,
-    ) = runBlocking { withTimeout(20_000) { block(ListHeaderLoader(this@runBlocking, read) { arrived += it }, arrived) } }
+    ) = runBlocking { withTimeout(20_000) { block(ListHeaderLoader(this@runBlocking, read, now) { arrived += it }, arrived) } }
 
     private suspend fun settle() = delay(150)
 
@@ -207,7 +208,7 @@ class ListHeadersTest {
     }
 
     @Test
-    fun aFailureWaitsForTheNextRefreshAndAFinalAnswerForTheNextUnlock() {
+    fun aFailureWaitsForTheUserAndAFinalAnswerForTheNextUnlock() {
         val reads = mutableListOf<String>()
         withLoader({
             synchronized(reads) { reads += it.key.id }
@@ -221,6 +222,70 @@ class ListHeadersTest {
             loader.show(rows); settle()
             assertEquals(mapOf("offline" to 2, "gone" to 1, "threw" to 2), reads.groupingBy { it }.eachCount())
         }
+    }
+
+    /** The inbox refreshes every 90 seconds: a payload that keeps failing must not be fetched each time. */
+    @Test
+    fun aRowThatKeepsFailingIsAskedLessAndLess() {
+        var time = 0L
+        var reads = 0
+        var works = false
+        withLoader({ reads++; if (works) headers("real") else HeaderRead.Later }, now = { time }) { loader, _ ->
+            suspend fun readsAt(at: Long): Int {
+                time = at
+                loader.show(listOf(request("1")))
+                settle()
+                return reads
+            }
+            assertEquals(1, readsAt(0))
+            assertEquals(1, readsAt(RETRY_FIRST_MS - 1))
+            assertEquals(2, readsAt(RETRY_FIRST_MS))
+            assertEquals(2, readsAt(3 * RETRY_FIRST_MS - 1))
+            assertEquals(3, readsAt(3 * RETRY_FIRST_MS))
+            repeat(8) { readsAt(time + RETRY_LONGEST_MS) }
+            assertEquals(11, reads)
+            assertEquals(11, readsAt(time + RETRY_LONGEST_MS - 1))
+            works = true
+            assertEquals(12, readsAt(time + 1))
+            assertEquals("real", ListHeaders.get(key("1"))?.subject)
+        }
+    }
+
+    /** What is kept for the pairing holds its credential, and another pairing's rows need their own. */
+    @Test
+    fun anotherPairingIsReadWithItsOwnCredential() = runBlocking {
+        val other = MailAccount("other", "https://relay.example")
+        var paired = account
+        var built = 0
+        val reader = HeaderReader.keeping {
+            built++
+            PairedMessages(paired, FakePayloadSource(successPayload(message("Subject: s\r\n")))) { from ->
+                EncryptedMessageReader(FakeVaultOpener(OpenOutcome.Cancelled), from)
+            }
+        }
+        assertTrue(reader.read(request("1")) is HeaderRead.Headers)
+        assertTrue(reader.read(request("2")) is HeaderRead.Headers)
+        assertEquals("kept while the pairing stays", 1, built)
+
+        ProcessState.resetAll()
+        hold()
+        paired = other
+        assertSame(HeaderRead.Later, reader.read(request("1")))
+        assertTrue(reader.read(HeaderRequest(key("1", other), emptyList())) is HeaderRead.Headers)
+        assertEquals(2, built)
+    }
+
+    @Test
+    fun aScreenHearsThatTheKeyWentUntilItLeaves() {
+        var heard = 0
+        val screen: () -> Unit = { heard++; assertFalse(ListHeaders.knows(key("1"))) }
+        ListHeaders.onForget(screen)
+        ListHeaders.put(key("1"), ListHeader("real", null), EnrollmentSession.epoch)
+        EnrollmentSession.clear()
+        assertEquals(1, heard)
+        ListHeaders.removeOnForget(screen)
+        EnrollmentSession.clear()
+        assertEquals(1, heard)
     }
 
     @Test

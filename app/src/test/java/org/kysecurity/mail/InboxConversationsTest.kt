@@ -163,4 +163,21 @@ class InboxConversationsTest {
 
         assertEquals(listOf("paint"), events)
     }
+
+    /** A collapsed conversation names senders of messages that have no row of their own on screen. */
+    @Test
+    fun theNamesOfAConversationNeedEveryMemberUpToTheFourthName() {
+        fun row(names: String) = InboxRow(
+            email("0", "2026-11-01T08:00:00Z"),
+            names.mapIndexed { i, c -> email("$i", "2026-11-01T08:%02d:00Z".format(i), sender = "$c <$c@example.invalid>") },
+            conversationId = "1",
+        )
+        fun needed(row: InboxRow, shown: (Email) -> Email = { it }) = conversationNameSources(row, shown).map { it.id }
+
+        assertEquals(listOf("0", "1", "2"), needed(row("aba")))
+        assertEquals("the fourth name only brings the dots", listOf("0", "1", "2", "3", "4"), needed(row("aabcdef")))
+        assertEquals("your reply is a name too", listOf("0", "1", "2"), needed(row("abcd").copy(sent = listOf(email("9", "2026-11-01T08:00:30Z")))))
+        assertEquals("names as displayed", listOf("0", "1", "2", "3", "4"), needed(row("abcde")) { it.copy(sender = "Bo <${it.id}>") })
+        assertEquals(NAME_SOURCES_MAX, needed(row("a".repeat(40))).size)
+    }
 }

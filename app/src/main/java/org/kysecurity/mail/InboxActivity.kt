@@ -48,7 +48,6 @@ import org.kysecurity.mail.mail.isFlaggedPhishing
 import org.kysecurity.mail.mail.notifiedMessage
 import org.kysecurity.mail.mail.splitHeaderList
 import org.kysecurity.mail.mail.userFacingMessage
-import org.kysecurity.mail.pgp.EnrollmentSession
 import org.kysecurity.mail.pgp.HeaderKey
 import org.kysecurity.mail.pgp.HeaderReader
 import org.kysecurity.mail.pgp.HeaderRequest
@@ -128,12 +127,17 @@ class InboxActivity : LockedActivity() {
 
     /** The real subjects and names of encrypted messages, for the rows on screen. */
     private val listHeaders by lazy {
-        ListHeaderLoader(lifecycleScope, HeaderReader.of(this)::read) { key -> adapter.rebind { headerKey(it) == key } }
+        ListHeaderLoader(lifecycleScope, HeaderReader.of(this)::read) { key ->
+            adapter.rebind { headerKey(it) == key }
+            // The names a conversation shows may have changed, and with them the messages they need.
+            queueVisibleHeaders()
+        }
     }
     private val loadHeaders = Runnable { loadVisibleHeaders() }
 
-    /** The [EnrollmentSession.epoch] the rows were painted under. */
-    private var headersEpoch = EnrollmentSession.epoch
+    /** The key went, and the subjects it opened with it: no row may keep one, not even while this
+     *  screen is stopped. Posted: the key may go on any thread, or during a layout. */
+    private val headersForgotten: () -> Unit = { mainHandler.post { adapter.forgetShown() } }
 
     private var selectedTab = KeywordTabs.ALL
     private var allEmails: List<Email> = emptyList()
@@ -340,6 +344,7 @@ class InboxActivity : LockedActivity() {
         // No redirectedToUnlock guard: ioExecutor is a property initializer, so it exists even
         // when onCreate bailed, and skipping shutdown would leak its thread.
         ioExecutor.shutdownNow()
+        ListHeaders.removeOnForget(headersForgotten)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -368,6 +373,7 @@ class InboxActivity : LockedActivity() {
         swipeRefresh.setOnRefreshListener {
             // Unknown until the relay answers again, so not "No messages" while it is asked.
             loadedFolder = null
+            listHeaders.retryFailed()
             renderFilteredEmails()
             refreshInbox(forceFullResync = true)
         }
@@ -450,6 +456,7 @@ class InboxActivity : LockedActivity() {
             ),
             shown = ::withListHeader,
         )
+        ListHeaders.onForget(headersForgotten)
         recyclerView.layoutManager = LinearLayoutManager(this)
         recyclerView.adapter = androidx.recyclerview.widget.ConcatAdapter(adapter, olderFooter)
         recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -484,19 +491,15 @@ class InboxActivity : LockedActivity() {
 
     private fun loadVisibleHeaders() {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
-        val epoch = EnrollmentSession.epoch
-        if (epoch != headersEpoch) {
-            // The key went, and the subjects it opened with it: no row may keep showing one.
-            headersEpoch = epoch
-            adapter.rebind { true }
-        }
         val layout = recyclerView.layoutManager as? LinearLayoutManager ?: return
         val first = layout.findFirstVisibleItemPosition()
         val last = layout.findLastVisibleItemPosition().coerceAtMost(adapter.itemCount - 1)
         if (first < 0) return
+        val rows = (first..last).map(adapter::getRowAt)
+        // The rows' own subjects first, then the names their conversations show.
+        val emails = rows.map { it.email } + rows.filter { it.isConversation }.flatMap { conversationNameSources(it, ::withListHeader) }
         listHeaders.show(
-            (first..last).mapNotNull { position ->
-                val email = adapter.getRowAt(position).email
+            emails.mapNotNull { email ->
                 headerKey(email)?.let { HeaderRequest(it, splitHeaderList(email.sentTo, email.cc).map(::addressFromHeader)) }
             },
         )
@@ -811,7 +814,6 @@ class InboxActivity : LockedActivity() {
         checkPendingMessage(emails, isFinal = isFinal)
         refreshedAt?.let {
             refreshedAtByFolder[folder] = it
-            listHeaders.retryFailed()
         }
         renderFreshness()
         // A cache-first pass leaves the overlay up while a deep link is still hunting its message.

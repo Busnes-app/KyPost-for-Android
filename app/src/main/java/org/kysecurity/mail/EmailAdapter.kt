@@ -23,7 +23,9 @@ import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Collections
 import java.util.Locale
+import java.util.WeakHashMap
 
 class EmailAdapter(
     emails: List<Email>,
@@ -38,6 +40,9 @@ class EmailAdapter(
     private var rows: List<InboxRow> = emails.map(::InboxRow)
 
     private var selectedIds: Set<String> = emptySet()
+
+    /** Every row view still alive, on screen or kept for reuse. */
+    private val holders: MutableSet<EmailViewHolder> = Collections.newSetFromMap(WeakHashMap())
 
     class EmailViewHolder(
         view: View,
@@ -57,6 +62,13 @@ class EmailAdapter(
 
         /** Removed on rebind: a recycled row must not keep acting on the email it showed before. */
         private var actionIds: List<Int> = emptyList()
+
+        /** What [shown] may have given. The next bind paints the row again. */
+        fun forgetShown() {
+            subjectTextView.text = ""
+            senderTextView.text = ""
+            itemView.contentDescription = null
+        }
 
         fun bind(row: InboxRow, palette: ThemePalette, selected: Boolean) {
             val email = shown(row.email)
@@ -169,7 +181,7 @@ class EmailAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): EmailViewHolder {
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_email, parent, false)
-        return EmailViewHolder(view, onEmailClick, onEmailLongClick, rowActions, shown)
+        return EmailViewHolder(view, onEmailClick, onEmailLongClick, rowActions, shown).also { holders += it }
     }
 
     override fun onBindViewHolder(holder: EmailViewHolder, position: Int) {
@@ -188,6 +200,13 @@ class EmailAdapter(
      *  row does not fade and a swipe under way goes on. */
     fun rebind(matches: (Email) -> Boolean) = rows.forEachIndexed { i, row ->
         if (matches(row.email) || row.members.any(matches)) notifyItemChanged(i, REBIND)
+    }
+
+    /** Takes the displayed text out of every row view now: a stopped screen binds nothing until it
+     *  is started again. */
+    fun forgetShown() {
+        holders.forEach { it.forgetShown() }
+        rebind { true }
     }
 
     fun setSelection(ids: Set<String>) {
