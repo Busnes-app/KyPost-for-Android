@@ -459,7 +459,7 @@ class SourceRulesTest {
 
         /** Names meaning "holds a secret or plaintext"; `publicKey` is deliberately absent. */
         val SENSITIVE_PROPERTY_NAMES = setOf(
-            "plaintext", "body", "html", "plain", "preview", "protectedSubject", "encryptedPayload",
+            "plaintext", "body", "html", "plain", "preview", "protectedSubject", "protectedFrom", "fromName", "encryptedPayload",
             "secret", "deviceSecret", "pairingToken", "passphrase",
             "privateKey", "armoredPrivateKey", "bytes",
         )

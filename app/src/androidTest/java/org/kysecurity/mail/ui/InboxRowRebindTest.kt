@@ -98,6 +98,29 @@ class InboxRowRebindTest {
         }
     }
 
+    /** A decrypted subject is only painted: what a tap or an action gets is the row as stored. */
+    @Test
+    fun aRowPaintsWhatIsShownAndHandsOverWhatIsStored() {
+        ActivityScenario.launch(InboxActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                var clicked: Email? = null
+                val adapter = EmailAdapter(
+                    listOf(email("read")),
+                    onEmailClick = { clicked = it.email },
+                    shown = { it.copy(subject = "Decrypted", sender = "Bob <sender@example.com>") },
+                )
+                val holder = adapter.onCreateViewHolder(FrameLayout(activity), 0)
+                adapter.onBindViewHolder(holder, 0)
+
+                assertEquals("Decrypted", holder.itemView.findViewById<TextView>(R.id.textViewSubject).text.toString())
+                assertTrue(holder.itemView.contentDescription.contains("Decrypted"))
+                assertEquals(listOf("Subject"), adapter.currentEmails().map(Email::subject))
+                holder.itemView.performClick()
+                assertEquals("Subject", clicked?.subject)
+            }
+        }
+    }
+
     private fun widthIn(face: Typeface, like: TextView): Float =
         Paint(like.paint).apply { typeface = face }.measureText("iiiiWWWW")
 

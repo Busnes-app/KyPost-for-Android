@@ -25,6 +25,8 @@ class DecodedResponse<T>(
     /** Bounded failure text; empty on success. */
     val errorBody: String,
     val retryAfter: String?,
+    /** [decoded] is null because the body went over its [BodyLimit], not because it was malformed. */
+    val tooLarge: Boolean = false,
 )
 
 /**
@@ -48,11 +50,13 @@ fun <T> Call.Factory.executeDecoding(
             val text = runCatching { response.peekBody(MAX_ERROR_BODY_BYTES).string() }.getOrDefault("")
             return@use DecodedResponse(response.code, null, text, retryAfter)
         }
+        var tooLarge = false
         val decoded = response.body?.byteStream()?.let { stream ->
             // Null on a malformed body, exactly as the decodeFromString callers treated it. The
             // stream is closed by `use` on the response either way.
-            runCatching { json.decodeFromStream(deserializer, stream) }.getOrNull()
+            runCatching { json.decodeFromStream(deserializer, stream) }
+                .onFailure { tooLarge = it is BodyTooLargeException }.getOrNull()
         }
-        DecodedResponse(response.code, decoded, "", retryAfter)
+        DecodedResponse(response.code, decoded, "", retryAfter, tooLarge)
     }
 }

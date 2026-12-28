@@ -79,6 +79,8 @@ internal class EncryptedMessageReader(
     private val refuseLegacy: () -> Boolean = { false },
     /** The keys of the account's private addresses; null reads with the ring's own keys only. */
     private val addressKeys: AddressKeySearch? = null,
+    /** A message that opens to more is refused. */
+    private val maxPlaintextBytes: Int = MAX_DECRYPTED_PLAINTEXT_BYTES,
 ) {
 
     suspend fun read(
@@ -197,13 +199,13 @@ internal class EncryptedMessageReader(
         // means the app locked between the check above and here, which is NeedsUnlock, not a
         // decryption failure.
         val own = EnrollmentSession.withDecryptionKeys { key ->
-            PgpDecryptor.decrypt(key, payload.encryptedPayload, offeredKeys, refuseLegacy())
+            PgpDecryptor.decrypt(key, payload.encryptedPayload, offeredKeys, refuseLegacy(), maxPlaintextBytes)
         } ?: return ReadOutcome.NeedsUnlock
 
         // A refused key is not the end either: with a hidden recipient it was only a candidate.
         val result = if (own is DecryptResult.Failed && (own.noKey || own.message == PgpDecryptor.REFUSED_KEY)) {
             val search = addressKeys?.open(payload.encryptedPayload, writtenTo, addressesFrom, refusedKey = !own.noKey) { keys ->
-                PgpDecryptor.decrypt({ keys }, payload.encryptedPayload, offeredKeys, refuseLegacy())
+                PgpDecryptor.decrypt({ keys }, payload.encryptedPayload, offeredKeys, refuseLegacy(), maxPlaintextBytes)
             }
             when (search) {
                 is AddressSearch.Tried -> search.result

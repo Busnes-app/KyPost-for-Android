@@ -19,6 +19,28 @@ class PgpPayloadClientTest {
             .fetch("https://relay.example", "dev-1", "secret", "INBOX", "42")
     }
 
+    /** Over the client's own limit is as final as the server's 413, whether or not the length was sent. */
+    @Test
+    fun aReplyOverTheLimitIsTooLargeAndNotAFailureToRetry() = runBlocking {
+        val json = "{\"encryptedPayload\":\"" + "A".repeat(4_000) + "\"}"
+        listOf(true, false).forEach { declared ->
+            // The real limit, in front of an answer that never comes from a network.
+            val factory = okhttp3.OkHttpClient.Builder()
+                .addInterceptor(org.kysecurity.mail.BodySizeLimitInterceptor())
+                .addInterceptor { chain ->
+                    val bytes = okio.Buffer().writeUtf8(json)
+                    val body = object : okhttp3.ResponseBody() {
+                        override fun contentType() = null
+                        override fun contentLength() = if (declared) json.length.toLong() else -1L
+                        override fun source() = bytes
+                    }
+                    response(chain.request(), "", 200).newBuilder().body(body).build()
+                }.build()
+            assertTrue(PgpPayloadClient(factory, 1_000).fetch("https://relay.example", "d", "s", "INBOX", "1") is PgpPayloadResult.TooLarge)
+            assertTrue(PgpPayloadClient(factory, 100_000).fetch("https://relay.example", "d", "s", "INBOX", "1") is PgpPayloadResult.Success)
+        }
+    }
+
     @Test
     fun anUnknownSignerKeySourceParses() {
         val result = fetchWith(

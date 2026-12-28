@@ -20,6 +20,8 @@ import androidx.appcompat.widget.SearchView
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -41,9 +43,20 @@ import org.kysecurity.mail.mail.MailRuntime
 import org.kysecurity.mail.mail.MailPage
 import org.kysecurity.mail.mail.OLDER_MAIL_NOT_SAVED
 import org.kysecurity.mail.mail.OLDER_MAIL_UNSUPPORTED
+import org.kysecurity.mail.mail.addressFromHeader
 import org.kysecurity.mail.mail.isFlaggedPhishing
 import org.kysecurity.mail.mail.notifiedMessage
+import org.kysecurity.mail.mail.splitHeaderList
 import org.kysecurity.mail.mail.userFacingMessage
+import org.kysecurity.mail.pgp.EnrollmentSession
+import org.kysecurity.mail.pgp.HeaderKey
+import org.kysecurity.mail.pgp.HeaderReader
+import org.kysecurity.mail.pgp.HeaderRequest
+import org.kysecurity.mail.pgp.ListHeaderLoader
+import org.kysecurity.mail.pgp.ListHeaders
+import org.kysecurity.mail.pgp.PgpMessageState
+import org.kysecurity.mail.pgp.pgpMessageStateOf
+import org.kysecurity.mail.pgp.withHeader
 import org.kysecurity.mail.push.PushNotificationDispatcher
 import org.kysecurity.mail.ui.observeSplitPane
 import java.util.concurrent.ExecutorService
@@ -112,6 +125,15 @@ class InboxActivity : LockedActivity() {
     @Volatile private var shownAccount: MailAccount? = null
     private var lastAppliedTheme: ThemeChoice? = null
     private var pendingScrollPosition: Int = 0
+
+    /** The real subjects and names of encrypted messages, for the rows on screen. */
+    private val listHeaders by lazy {
+        ListHeaderLoader(lifecycleScope, HeaderReader.of(this)::read) { key -> adapter.rebind { headerKey(it) == key } }
+    }
+    private val loadHeaders = Runnable { loadVisibleHeaders() }
+
+    /** The [EnrollmentSession.epoch] the rows were painted under. */
+    private var headersEpoch = EnrollmentSession.epoch
 
     private var selectedTab = KeywordTabs.ALL
     private var allEmails: List<Email> = emptyList()
@@ -246,6 +268,7 @@ class InboxActivity : LockedActivity() {
         }
         // A failed read clears its overlay; repaint from the cache so the row shows unread again.
         mailRepository.setOverlayListener { runOnUiThread { repaintFromCache() } }
+        listHeaders.retryFailed()
         // Queued first: the refresh after it groups, or not, by the setting it reads.
         refreshConversationSetting()
         refreshInbox()
@@ -303,6 +326,8 @@ class InboxActivity : LockedActivity() {
         super.onStop()
         if (redirectedToUnlock) return
         mailRepository.setOverlayListener(null)
+        recyclerView.removeCallbacks(loadHeaders)
+        listHeaders.stop()
         heldActions.flush()
         // Nothing is left for its Undo to take back.
         undoBar?.dismiss()
@@ -423,14 +448,58 @@ class InboxActivity : LockedActivity() {
                 R.string.action_archive to { row: InboxRow -> if (selectionMode == null) archiveRow(row) },
                 R.string.action_delete to { row: InboxRow -> if (selectionMode == null) deleteRow(row) },
             ),
+            shown = ::withListHeader,
         )
         recyclerView.layoutManager = LinearLayoutManager(this)
         recyclerView.adapter = androidx.recyclerview.widget.ConcatAdapter(adapter, olderFooter)
         recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 if (!recyclerView.canScrollVertically(-1)) hideNewMailPill()
+                // Also after a layout, which is how rows first come on screen.
+                if (recyclerView.scrollState == RecyclerView.SCROLL_STATE_IDLE) queueVisibleHeaders()
+            }
+
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) queueVisibleHeaders()
             }
         })
+    }
+
+    private fun headerKey(email: Email): HeaderKey? {
+        val account = shownAccount ?: return null
+        if (pgpMessageStateOf(email.pgpEncrypted, email.pgpDecryptError, email.hasBody) != PgpMessageState.CLIENT_PROTECTED) return null
+        return HeaderKey(account, email.sourceFolder(), email.id, email.atUtc, email.sender)
+    }
+
+    /** For the row only. What opens, answers or files the message gets the server's row: a decrypted
+     *  subject must not reach an Intent, a Bundle or the database. */
+    private fun withListHeader(email: Email): Email =
+        headerKey(email)?.let(ListHeaders::get)?.let { email.withHeader(it, getString(R.string.email_no_subject)) } ?: email
+
+    /** Posted: a scroll callback may run during a layout, when no row may be changed. */
+    private fun queueVisibleHeaders() {
+        recyclerView.removeCallbacks(loadHeaders)
+        recyclerView.post(loadHeaders)
+    }
+
+    private fun loadVisibleHeaders() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val epoch = EnrollmentSession.epoch
+        if (epoch != headersEpoch) {
+            // The key went, and the subjects it opened with it: no row may keep showing one.
+            headersEpoch = epoch
+            adapter.rebind { true }
+        }
+        val layout = recyclerView.layoutManager as? LinearLayoutManager ?: return
+        val first = layout.findFirstVisibleItemPosition()
+        val last = layout.findLastVisibleItemPosition().coerceAtMost(adapter.itemCount - 1)
+        if (first < 0) return
+        listHeaders.show(
+            (first..last).mapNotNull { position ->
+                val email = adapter.getRowAt(position).email
+                headerKey(email)?.let { HeaderRequest(it, splitHeaderList(email.sentTo, email.cc).map(::addressFromHeader)) }
+            },
+        )
     }
 
     private fun toggleConversation(row: InboxRow) {
@@ -740,7 +809,10 @@ class InboxActivity : LockedActivity() {
         rebuildTabs(emails)
         renderFilteredEmails(previous?.takeIf { selectedTab == tabBefore })
         checkPendingMessage(emails, isFinal = isFinal)
-        refreshedAt?.let { refreshedAtByFolder[folder] = it }
+        refreshedAt?.let {
+            refreshedAtByFolder[folder] = it
+            listHeaders.retryFailed()
+        }
         renderFreshness()
         // A cache-first pass leaves the overlay up while a deep link is still hunting its message.
         if (isFinal || pendingMessageId == null) {
@@ -874,6 +946,7 @@ class InboxActivity : LockedActivity() {
         val added = if (results == null) previous?.let { newRowsAbove(it, rows.map(InboxRow::email)) } ?: 0 else 0
         val wasAtTop = !recyclerView.canScrollVertically(-1)
         adapter.updateRows(rows)
+        queueVisibleHeaders()
         if (selectionMoved) adapter.setSelection(selectedIds)
         olderFooter.shown = results == null && allEmails.isNotEmpty() && currentFolder !in olderExhausted
         keywordChipScroll.visibility = if (searchQuery == null) View.VISIBLE else View.GONE

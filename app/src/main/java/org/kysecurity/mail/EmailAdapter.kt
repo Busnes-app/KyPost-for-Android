@@ -31,6 +31,8 @@ class EmailAdapter(
     private val onEmailClick: ((InboxRow) -> Unit)? = null,
     /** (label, action): the screen-reader stand-ins for the row's swipes. Not on nested rows. */
     private val rowActions: List<Pair<Int, (InboxRow) -> Unit>> = emptyList(),
+    /** What a row displays for its message. Clicks and actions still get the row as it was given. */
+    private val shown: (Email) -> Email = { it },
 ) : RecyclerView.Adapter<EmailAdapter.EmailViewHolder>() {
 
     private var rows: List<InboxRow> = emails.map(::InboxRow)
@@ -42,6 +44,7 @@ class EmailAdapter(
         private val onEmailClick: ((InboxRow) -> Unit)?,
         private val onEmailLongClick: ((InboxRow) -> Unit)?,
         private val rowActions: List<Pair<Int, (InboxRow) -> Unit>>,
+        private val shown: (Email) -> Email = { it },
     ) : RecyclerView.ViewHolder(view) {
         private val cardView: CardView = view as CardView
         private val contentLayout: LinearLayout = view.findViewById(R.id.emailItemContent)
@@ -56,7 +59,7 @@ class EmailAdapter(
         private var actionIds: List<Int> = emptyList()
 
         fun bind(row: InboxRow, palette: ThemePalette, selected: Boolean) {
-            val email = row.email
+            val email = shown(row.email)
             // A message this app can't render is worth knowing before tapping it — otherwise the
             // only signal is opening it and finding nothing there.
             val pgpState = pgpMessageStateOf(email.pgpEncrypted, email.pgpDecryptError, email.hasBody)
@@ -88,7 +91,7 @@ class EmailAdapter(
             senderTextView.text = if (row.isConversation) {
                 context.getString(
                     R.string.conversation_row_senders,
-                    conversationSenders(row, context.getString(R.string.conversation_me)),
+                    conversationSenders(row.copy(members = row.members.map(shown)), context.getString(R.string.conversation_me)),
                     row.count,
                 )
             } else {
@@ -166,7 +169,7 @@ class EmailAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): EmailViewHolder {
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_email, parent, false)
-        return EmailViewHolder(view, onEmailClick, onEmailLongClick, rowActions)
+        return EmailViewHolder(view, onEmailClick, onEmailLongClick, rowActions, shown)
     }
 
     override fun onBindViewHolder(holder: EmailViewHolder, position: Int) {
@@ -180,6 +183,13 @@ class EmailAdapter(
     fun getRowAt(position: Int): InboxRow = rows[position]
 
     fun currentEmails(): List<Email> = rows.map { it.email }
+
+    /** Binds again the rows showing a message that [matches]. The payload keeps the holder, so the
+     *  row does not fade and a swipe under way goes on. */
+    fun rebind(matches: (Email) -> Boolean) = rows.forEachIndexed { i, row ->
+        if (matches(row.email) || row.members.any(matches)) notifyItemChanged(i, REBIND)
+    }
+
     fun setSelection(ids: Set<String>) {
         val before = selectedIds
         selectedIds = ids.toSet()
@@ -202,6 +212,7 @@ class EmailAdapter(
 
     private companion object {
         const val ROW_MARGIN_DP = 8
+        val REBIND = Any()
         const val NESTED_INDENT_DP = 32
     }
 }

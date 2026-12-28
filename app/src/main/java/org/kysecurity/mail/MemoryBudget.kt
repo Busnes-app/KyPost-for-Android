@@ -163,6 +163,16 @@ internal object MemoryBudget {
     const val OUTBOUND_SEND_MULTIPLIER_NUMERATOR = 19L
     const val OUTBOUND_SEND_MULTIPLIER_DENOMINATOR = 3L
 
+    /** One encrypted message read for its subject in the message list, on the wire and opened. Nobody
+     *  tapped it, so it gets far less than a message on its own screen; a larger one keeps the
+     *  placeholder. */
+    const val LIST_PAYLOAD_BYTES = 2L * 1024 * 1024
+    const val LIST_PLAINTEXT_BYTES = 4 * 1024 * 1024
+
+    /** Three payloads decoded and one of them opened. Beside a message on a wide screen this comes
+     *  on top of [READ_SCENARIO_PEAK_BYTES]. */
+    const val LIST_SCENARIO_PEAK_BYTES = 3L * 2L * LIST_PAYLOAD_BYTES + 3L * LIST_PLAINTEXT_BYTES / 2L
+
     /** The largest single INBOUND network operation. These are alternatives, not addends: one
      *  request is in flight per call, and taking the max rather than the sum is the one place this
      *  budget relies on an exclusivity argument — stated so it can be checked rather than assumed.

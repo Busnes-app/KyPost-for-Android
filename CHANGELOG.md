@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Once your encrypted mail is unlocked, the message list shows the real subject and sender name of encrypted
+  messages instead of a placeholder. They are kept in memory only and go when the app locks. Very large
+  messages keep the placeholder.
 - With a keyboard, Enter and Tab in To, Cc and Bcc add the address that was typed. A suggestion is added when you
   tap it or choose it with the arrow keys, and the list shows only suggestions that match the text.
 - Notifications about new mail and sign-in requests now arrive in the builds without Google services. The

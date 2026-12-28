@@ -108,6 +108,8 @@ internal object EnrollmentSession : ProcessScopedState {
     @Synchronized
     fun clear() {
         epoch++
+        // What the key opened for the message list goes with it.
+        ListHeaders.forget()
         when (val h = held) {
             is Held.Legacy -> h.armor.fill(' ')
             is Held.Keyring -> h.ring.wipe()

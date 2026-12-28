@@ -217,3 +217,8 @@ A stored ring or one-key record is replaced only by a delivered ring that matche
 delivery record, has a higher generation, and keeps every held key, secret part and revocation;
 any doubt refuses and changes nothing (`pgp/KeyringSuccession.kt`, `KeyringSuccessionTest`). The read capability claim on enrollment-key
 publication does not authorize a server switch or prove import; P4 and server-side gates own that.
+
+The message list decrypts the subject and sender name of the rows on screen with a key the user has
+already unlocked, never by asking for it. They stay in memory, separate per account, are erased with
+the key, and are only painted: nothing that is stored, passed to another screen or sent uses them
+(`pgp/ListHeaders.kt`, `ListHeadersTest`).

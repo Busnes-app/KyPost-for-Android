@@ -890,6 +890,15 @@ Owns production Android app code and resources.
   encrypted row's preview even without a cached body. An older server sends none and the row
   shows no preview; a body is never used as one. The preview is not passed to the detail
   screen: a summary must not be quoted or rendered as if it were the message.
+- **Encrypted rows show their own subject and sender name** (`pgp/ListHeaders.kt`) once the key is
+  held in `EnrollmentSession`; the list never asks for an unlock. Only rows on screen are read, three
+  fetches and one decryption at a time, within `MemoryBudget.LIST_PAYLOAD_BYTES` and
+  `LIST_PLAINTEXT_BYTES`; a larger message keeps its placeholder. The results live in `ListHeaders`,
+  in memory, keyed by account, folder, id, time and sender, and go in `EnrollmentSession.clear()`; a
+  result from before a clear is refused by its epoch. They are applied only when a row is painted
+  (`EmailAdapter.shown`): `Email`, Room, Intents, Bundles, search and every action keep the server's
+  row. The encrypted From gives a name only when its one address is the row's. No text of the message
+  is shown.
 - The inbox is fetched with `bodies=0`, so **an inbox row never carries a body** and the `emails`
   table is a cache of the messages actually opened, not a mirror of the window. `fetchBody` fills a
   blank one from `GET /api/mail/body` and writes it back. Two rules hold this together, both with
