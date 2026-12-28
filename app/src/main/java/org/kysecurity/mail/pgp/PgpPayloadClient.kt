@@ -1,10 +1,8 @@
 package org.kysecurity.mail.pgp
 
-import org.kysecurity.mail.executeDecoding
+import org.kysecurity.mail.executeDecodingCancellable
 import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.push.pairingEndpoint
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -113,9 +111,7 @@ internal class PgpPayloadClient(
 
         // Streamed rather than read into a String first: `encryptedPayload` is the single largest
         // field this app decodes, and `.string()` held a UTF-16 copy of the whole body beside it.
-        val result = withContext(Dispatchers.IO) {
-            callFactory.executeDecoding(request, JSON, PgpPayloadDto.serializer())
-        }
+        val result = callFactory.executeDecodingCancellable(request, JSON, PgpPayloadDto.serializer())
         if (result.exceptionOrNull() is org.kysecurity.mail.BodyTooLargeException || result.getOrNull()?.tooLarge == true) {
             return PgpPayloadResult.TooLarge
         }

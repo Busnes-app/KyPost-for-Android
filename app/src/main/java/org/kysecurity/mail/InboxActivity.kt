@@ -52,6 +52,7 @@ import org.kysecurity.mail.pgp.HeaderKey
 import org.kysecurity.mail.pgp.HeaderReader
 import org.kysecurity.mail.pgp.HeaderRequest
 import org.kysecurity.mail.pgp.ListHeaderLoader
+import org.kysecurity.mail.pgp.NameReads
 import org.kysecurity.mail.pgp.ListHeaders
 import org.kysecurity.mail.pgp.PgpMessageState
 import org.kysecurity.mail.pgp.pgpMessageStateOf
@@ -133,6 +134,7 @@ class InboxActivity : LockedActivity() {
             queueVisibleHeaders()
         }
     }
+    private val nameReads = NameReads()
     private val loadHeaders = Runnable { loadVisibleHeaders() }
 
     /** The key went, and the subjects it opened with it: no row may keep one, not even while this
@@ -496,13 +498,14 @@ class InboxActivity : LockedActivity() {
         val last = layout.findLastVisibleItemPosition().coerceAtMost(adapter.itemCount - 1)
         if (first < 0) return
         val rows = (first..last).map(adapter::getRowAt)
+        fun requests(emails: List<Email>) = emails.mapNotNull { email ->
+            headerKey(email)?.let { HeaderRequest(it, splitHeaderList(email.sentTo, email.cc).map(::addressFromHeader)) }
+        }
         // The rows' own subjects first, then the names their conversations show.
-        val emails = rows.map { it.email } + rows.filter { it.isConversation }.flatMap { conversationNameSources(it, ::withListHeader) }
-        listHeaders.show(
-            emails.mapNotNull { email ->
-                headerKey(email)?.let { HeaderRequest(it, splitHeaderList(email.sentTo, email.cc).map(::addressFromHeader)) }
-            },
-        )
+        val own = requests(rows.map { it.email })
+        val ownKeys = own.mapTo(mutableSetOf()) { it.key }
+        val names = requests(rows.filter { it.isConversation }.flatMap { conversationNameSources(it, ::withListHeader) })
+        listHeaders.show(own + nameReads.within(rows.map { it.email.sourceFolder() to it.email.id }, names.filter { it.key !in ownKeys }))
     }
 
     private fun toggleConversation(row: InboxRow) {

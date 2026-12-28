@@ -176,7 +176,9 @@ internal object PgpMimeReader {
         )
     }.getOrNull()
 
+    /** The From header alone: without one, `message.from` would answer with the Sender. */
     private fun protectedFrom(message: MimeMessage): ProtectedFrom? = runCatching {
+        if (message.getHeader("From") == null) return null
         (message.from?.singleOrNull() as? InternetAddress)?.let { ProtectedFrom(it.personal.orEmpty(), it.address.orEmpty()) }
     }.getOrNull()
 

@@ -892,9 +892,10 @@ Owns production Android app code and resources.
   screen: a summary must not be quoted or rendered as if it were the message.
 - **Encrypted rows show their own subject and sender name** (`pgp/ListHeaders.kt`) once the key is
   held in `EnrollmentSession`; the list never asks for an unlock. Only rows on screen are read, with
-  the members whose names a conversation row shows (`conversationNameSources`), three
-  fetches and one decryption at a time, within `MemoryBudget.LIST_PAYLOAD_BYTES` and
-  `LIST_PLAINTEXT_BYTES`; a larger message keeps its placeholder. The results live in `ListHeaders`,
+  the members whose names a conversation row shows (`conversationNameSources`, at most
+  `NAME_READS_MAX` for one screen of rows), three fetches and one decryption at a time; a row that
+  leaves the screen ends its request (`executeDecodingCancellable`). `MemoryBudget.LIST_PAYLOAD_BYTES`
+  and `LIST_PLAINTEXT_BYTES` limit each; a larger message keeps its placeholder. The results live in `ListHeaders`,
   in memory, keyed by account, folder, id, time and sender, and go in `EnrollmentSession.clear()`; a
   result from before a clear is refused by its epoch. Each clear also empties the row views at once
   (`ListHeaders.onForget`, `EmailAdapter.forgetShown`), a stopped inbox's too. A failed read waits

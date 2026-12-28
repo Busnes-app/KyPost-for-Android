@@ -204,6 +204,27 @@ internal class ListHeaderLoader(
     }
 }
 
+/** Messages read for the names in one screen of conversations, beside the rows' own. */
+internal const val NAME_READS_MAX = 24
+
+/** Keeps the reads for names within [NAME_READS_MAX] while the same rows are on screen, however the
+ *  names change as they arrive. Main thread only. */
+internal class NameReads {
+    private var screen: List<Any> = emptyList()
+    private val asked = mutableSetOf<HeaderKey>()
+
+    /** [rows] tells one screen of rows from the next. [names]: first come, first served. */
+    fun within(rows: List<Any>, names: List<HeaderRequest>): List<HeaderRequest> {
+        if (rows != screen) {
+            screen = rows
+            asked.clear()
+        }
+        return names.filter { name ->
+            name.key in asked || (!ListHeaders.knows(name.key) && asked.size < NAME_READS_MAX && asked.add(name.key))
+        }
+    }
+}
+
 /** Never asks: the list opens nothing the user did not unlock already. */
 private object NoPrompt : VaultOpener {
     override suspend fun open(): OpenOutcome = OpenOutcome.Cancelled

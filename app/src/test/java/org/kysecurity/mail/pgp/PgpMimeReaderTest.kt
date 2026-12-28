@@ -332,6 +332,7 @@ class PgpMimeReaderTest {
         assertEquals("ProtectedFrom(redacted)", one.toString())
         assertNull(from("From: a@example.invalid, b@example.invalid\r\n"))
         assertNull(from(""))
+        assertNull("a Sender is not a From", from("Sender: Robert <bob@example.invalid>\r\n"))
     }
 
     /** Only the display copy is skipped: a file sent under that type is still shown. */

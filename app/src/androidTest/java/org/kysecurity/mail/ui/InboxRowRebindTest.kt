@@ -155,6 +155,7 @@ class InboxRowRebindTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 assertFalse(painted(), painted().contains("Decrypted") || painted().contains("Robert"))
             }
+            scenario.moveToState(Lifecycle.State.RESUMED)
         }
     }
 
