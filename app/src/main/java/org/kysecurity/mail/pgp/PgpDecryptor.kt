@@ -131,6 +131,7 @@ internal object PgpDecryptor {
         armoredMessage: String,
         signerPublicKeys: List<String>,
         refuseLegacy: Boolean = false,
+        maxPlaintextBytes: Int = MAX_DECRYPTED_PLAINTEXT_BYTES,
     ): DecryptResult = runCatching {
         val secretKeys = secretKeys()
 
@@ -193,7 +194,7 @@ internal object PgpDecryptor {
             else DecryptResult.Failed("this message is not encrypted to a key on this device", noKey = true)
         }
 
-        val literal = readLiteral(clear, signerPublicKeys, ours)
+        val literal = readLiteral(clear, signerPublicKeys, ours, maxPlaintextBytes)
             ?: return DecryptResult.Failed("this message is too large or too deeply nested to open")
         val (plaintext, signature) = literal
 
@@ -285,6 +286,7 @@ internal object PgpDecryptor {
         clear: InputStream,
         signerPublicKeys: List<String>,
         decryptedWith: List<ByteArray>,
+        maxPlaintextBytes: Int,
     ): Pair<ByteArray, RawSignature>? {
         var factory = org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory(clear)
         var onePass: org.bouncycastle.openpgp.PGPOnePassSignature? = null
@@ -302,7 +304,7 @@ internal object PgpDecryptor {
                     onePass = obj[0]
                 }
                 is PGPLiteralData -> {
-                    val bytes = readAllWithLimit(obj.inputStream, MAX_DECRYPTED_PLAINTEXT_BYTES)
+                    val bytes = readAllWithLimit(obj.inputStream, maxPlaintextBytes)
                         ?: return null
                     return try {
                         bytes to verifyOnePass(onePass, bytes, factory, signerPublicKeys, decryptedWith)

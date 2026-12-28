@@ -77,7 +77,29 @@ internal fun followLeads(selected: Set<String>, rows: List<InboxRow>): Set<Strin
 internal fun conversationSenders(row: InboxRow, me: String): String {
     val timeline = (row.members.map { it to false } + row.sent.map { it to true }).sortedBy { it.first.atUtc.orEmpty() }
     val names = timeline.map { (email, mine) -> if (mine) me else senderName(email.sender) }.distinct()
-    return if (names.size > 3) names.take(3).joinToString(", ") + "…" else names.joinToString(", ")
+    return if (names.size > NAMES_SHOWN) names.take(NAMES_SHOWN).joinToString(", ") + "…" else names.joinToString(", ")
+}
+
+private const val NAMES_SHOWN = 3
+
+/** Messages of one conversation row read for their senders' names. */
+internal const val NAME_SOURCES_MAX = 20
+
+/** The members whose senders [conversationSenders] needs, oldest first: up to the one that brings
+ *  the name after the last shown. [shown] gives a member as the row displays it.
+ *  ponytail: at most [NAME_SOURCES_MAX]; after so many messages from three people or fewer, a later
+ *  one keeps the server's name until the conversation is expanded. Remember names per address if
+ *  that is ever seen. */
+internal fun conversationNameSources(row: InboxRow, shown: (Email) -> Email): List<Email> {
+    val names = mutableSetOf<String?>()
+    val sources = mutableListOf<Email>()
+    val timeline = (row.members.map { it to false } + row.sent.map { it to true }).sortedBy { it.first.atUtc.orEmpty() }
+    for ((email, mine) in timeline) {
+        if (names.size > NAMES_SHOWN || sources.size == NAME_SOURCES_MAX) break
+        names += if (mine) null else senderName(shown(email).sender)
+        if (!mine) sources += email
+    }
+    return sources
 }
 
 /** The display name of a `Name <address>` sender, else the address. */

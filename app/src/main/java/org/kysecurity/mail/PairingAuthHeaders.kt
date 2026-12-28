@@ -100,6 +100,9 @@ fun pairingHttpClient(posture: PinPosture, callTimeoutMillis: Long? = null): OkH
  *  of megabytes. Attach with `.tag(BodyLimit::class.java, BodyLimit(n))`. */
 class BodyLimit(val maxBytes: Long)
 
+/** The reply was over its limit; asking again gives the same. */
+class BodyTooLargeException(message: String) : IOException(message)
+
 /** For a request the server may answer only after half a minute or more: it hands the mail on first, or fetches
  *  the file. OkHttp gives up after 10 s of silence otherwise. Attach with `.tag(SlowReply::class.java, SlowReply)`. */
 object SlowReply {
@@ -128,7 +131,7 @@ internal class BodySizeLimitInterceptor(
         // single byte. An absent or lying header falls through to the streaming counter below.
         if (body.contentLength() > maxBytes) {
             body.close()
-            throw IOException("Response body of ${body.contentLength()} bytes exceeds the $maxBytes byte limit")
+            throw BodyTooLargeException("Response body of ${body.contentLength()} bytes exceeds the $maxBytes byte limit")
         }
         return response.newBuilder().body(LimitedResponseBody(body, maxBytes)).build()
     }
@@ -148,7 +151,7 @@ private class LimitedResponseBody(
             if (read != -1L) {
                 seen += read
                 if (seen > maxBytes) {
-                    throw IOException("Response body exceeded the $maxBytes byte limit")
+                    throw BodyTooLargeException("Response body exceeded the $maxBytes byte limit")
                 }
             }
             return read

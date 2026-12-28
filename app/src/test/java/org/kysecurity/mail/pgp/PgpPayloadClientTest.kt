@@ -5,7 +5,11 @@ import org.kysecurity.mail.HEADER_DEVICE_SECRET
 import org.kysecurity.mail.testing.FakeCallFactory
 import org.kysecurity.mail.testing.ThrowingCallFactory
 import org.kysecurity.mail.testing.response
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,6 +21,47 @@ class PgpPayloadClientTest {
         val callFactory = FakeCallFactory { request -> response(request, body, code) }
         PgpPayloadClient(callFactory = callFactory)
             .fetch("https://relay.example", "dev-1", "secret", "INBOX", "42")
+    }
+
+    /** Over the client's own limit is as final as the server's 413, whether or not the length was sent. */
+    @Test
+    fun aReplyOverTheLimitIsTooLargeAndNotAFailureToRetry() = runBlocking {
+        val json = "{\"encryptedPayload\":\"" + "A".repeat(4_000) + "\"}"
+        listOf(true, false).forEach { declared ->
+            // The real limit, in front of an answer that never comes from a network.
+            val factory = okhttp3.OkHttpClient.Builder()
+                .addInterceptor(org.kysecurity.mail.BodySizeLimitInterceptor())
+                .addInterceptor { chain ->
+                    val bytes = okio.Buffer().writeUtf8(json)
+                    val body = object : okhttp3.ResponseBody() {
+                        override fun contentType() = null
+                        override fun contentLength() = if (declared) json.length.toLong() else -1L
+                        override fun source() = bytes
+                    }
+                    response(chain.request(), "", 200).newBuilder().body(body).build()
+                }.build()
+            assertTrue(PgpPayloadClient(factory, 1_000).fetch("https://relay.example", "d", "s", "INBOX", "1") is PgpPayloadResult.TooLarge)
+            assertTrue(PgpPayloadClient(factory, 100_000).fetch("https://relay.example", "d", "s", "INBOX", "1") is PgpPayloadResult.Success)
+        }
+    }
+
+    /** The thread that waits for the server sees no cancellation: the request itself must end. */
+    @Test
+    fun aCancelledFetchEndsItsRequest() = runBlocking {
+        val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        server.use {
+            val client = okhttp3.OkHttpClient.Builder()
+                .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build()
+            val factory = okhttp3.Call.Factory { client.newCall(it.newBuilder().url("http://127.0.0.1:${server.localPort}/").build()) }
+            val fetch = launch(kotlinx.coroutines.Dispatchers.Default) {
+                PgpPayloadClient(factory).fetch("https://relay.example", "d", "s", "INBOX", "1")
+            }
+            // The request has come and is never answered.
+            withContext(kotlinx.coroutines.Dispatchers.IO) { server.accept() }.use { socket ->
+                withContext(kotlinx.coroutines.Dispatchers.IO) { socket.getInputStream().read() }
+                withTimeout(10_000) { fetch.cancelAndJoin() }
+            }
+        }
     }
 
     @Test

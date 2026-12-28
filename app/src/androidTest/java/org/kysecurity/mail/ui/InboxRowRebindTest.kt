@@ -2,6 +2,7 @@ package org.kysecurity.mail.ui
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
@@ -25,6 +26,11 @@ import org.kysecurity.mail.InboxActivity
 import org.kysecurity.mail.KeywordSettings
 import org.kysecurity.mail.KeywordTabs
 import org.kysecurity.mail.R
+import org.kysecurity.mail.mail.MailAccount
+import org.kysecurity.mail.pgp.EnrollmentSession
+import org.kysecurity.mail.pgp.HeaderKey
+import org.kysecurity.mail.pgp.ListHeader
+import org.kysecurity.mail.pgp.ListHeaders
 
 @RunWith(AndroidJUnit4::class)
 class InboxRowRebindTest {
@@ -95,6 +101,61 @@ class InboxRowRebindTest {
                 assertTrue(subject.typeface.isBold)
                 assertEquals(widthIn(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD), subject), widthIn(subject.typeface, subject), 0.01f)
             }
+        }
+    }
+
+    /** A decrypted subject is only painted: what a tap or an action gets is the row as stored. */
+    @Test
+    fun aRowPaintsWhatIsShownAndHandsOverWhatIsStored() {
+        ActivityScenario.launch(InboxActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                var clicked: Email? = null
+                val adapter = EmailAdapter(
+                    listOf(email("read")),
+                    onEmailClick = { clicked = it.email },
+                    shown = { it.copy(subject = "Decrypted", sender = "Bob <sender@example.com>") },
+                )
+                val holder = adapter.onCreateViewHolder(FrameLayout(activity), 0)
+                adapter.onBindViewHolder(holder, 0)
+
+                assertEquals("Decrypted", holder.itemView.findViewById<TextView>(R.id.textViewSubject).text.toString())
+                assertTrue(holder.itemView.contentDescription.contains("Decrypted"))
+                assertEquals(listOf("Subject"), adapter.currentEmails().map(Email::subject))
+                holder.itemView.performClick()
+                assertEquals("Subject", clicked?.subject)
+            }
+        }
+    }
+
+    /** A stopped screen binds nothing, so the text must leave its views when the key goes. */
+    @Test
+    fun aLockTakesDecryptedTextOutOfAStoppedInbox() {
+        val account = MailAccount("rebind", "https://relay.example.test")
+        val row = email("read").copy(sender = "Outer <bob@example.com>", pgpEncrypted = true, atUtc = "2026-12-28T10:00:00Z")
+        val key = HeaderKey(account, FOLDER, row.id, row.atUtc, row.sender)
+        assertTrue(ListHeaders.put(key, ListHeader("Decrypted", "Robert"), EnrollmentSession.epoch))
+        ActivityScenario.launch(InboxActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setFolderForTest(FOLDER, KeywordTabs.ALL)
+                activity.setShownAccountForTest(account)
+                activity.setEmailsForTest(listOf(row))
+            }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            lateinit var item: View
+            fun painted() = listOf(R.id.textViewSubject, R.id.textViewSender)
+                .joinToString { item.findViewById<TextView>(it).text } + item.contentDescription
+            scenario.onActivity { activity ->
+                item = activity.findViewById<RecyclerView>(R.id.recyclerViewInbox).getChildAt(0)
+                assertTrue(painted(), painted().contains("Decrypted") && painted().contains("Robert"))
+            }
+
+            scenario.moveToState(Lifecycle.State.CREATED)
+            EnrollmentSession.clear()
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                assertFalse(painted(), painted().contains("Decrypted") || painted().contains("Robert"))
+            }
+            scenario.moveToState(Lifecycle.State.RESUMED)
         }
     }
 

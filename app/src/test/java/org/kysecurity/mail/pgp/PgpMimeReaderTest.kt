@@ -321,6 +321,20 @@ class PgpMimeReaderTest {
         assertEquals("hidden@example.invalid", body.protectedBcc)
     }
 
+    /** Two mailboxes, or none that parses, name nobody. */
+    @Test
+    fun theProtectedFromIsReadOnlyWhenItNamesOneMailbox() {
+        fun from(header: String) = requireNotNull(read("Content-Type: text/plain\r\n${header}\r\n\r\nhi")).protectedFrom
+
+        val one = requireNotNull(from("From: =?UTF-8?Q?Ren=C3=A9e?= <renee@example.invalid>\r\n"))
+        assertEquals("Renée", one.name)
+        assertEquals("renee@example.invalid", one.address)
+        assertEquals("ProtectedFrom(redacted)", one.toString())
+        assertNull(from("From: a@example.invalid, b@example.invalid\r\n"))
+        assertNull(from(""))
+        assertNull("a Sender is not a From", from("Sender: Robert <bob@example.invalid>\r\n"))
+    }
+
     /** Only the display copy is skipped: a file sent under that type is still shown. */
     @Test
     fun aHeadersPartMarkedAsAnAttachmentIsStillShown() {

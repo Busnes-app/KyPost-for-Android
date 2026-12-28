@@ -63,6 +63,8 @@
     <!-- Subject line prefixed by its PGP and attachment markers. Ordered, so a locale that
          reads right-to-left can put them where they belong. -->
     <string name="email_row_subject_marked">%1$s %2$s</string>
+    <!-- A message whose encrypted subject line is empty. -->
+    <string name="email_no_subject">(no subject)</string>
     <string name="email_row_unread">Unread</string>
     <string name="email_row_from">from %1$s</string>
     <string name="email_row_has_attachments">has attachments</string>

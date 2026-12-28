@@ -22,6 +22,12 @@ internal class DecryptedAttachment(
     override fun toString(): String = "DecryptedAttachment(redacted)"
 }
 
+/** A mailbox as the encrypted part names it: what its sender wrote, not who they are. */
+internal class ProtectedFrom(val name: String, val address: String) {
+    /** Redacted: it is part of a decrypted message. */
+    override fun toString(): String = "ProtectedFrom(redacted)"
+}
+
 /** Both kept: a message with only a plain part must not render as an empty page. */
 internal data class DecryptedBody(
     val html: String?,
@@ -31,6 +37,8 @@ internal data class DecryptedBody(
     /** The real subject from the encrypted part's protected headers, when the sender used them.
      *  The outer envelope subject is a placeholder for KyPost-to-KyPost mail. */
     val protectedSubject: String?,
+    /** The From among those headers, when it names exactly one mailbox. */
+    val protectedFrom: ProtectedFrom? = null,
     /** The protected recipients, comma-joined. A draft saved here carries all three, Bcc
      *  included, because only its author's key can open it; delivered mail carries none. */
     val protectedTo: String = "",
@@ -153,6 +161,7 @@ internal object PgpMimeReader {
             bodyMode = if (html != null) "html" else "plain",
             // Present-but-blank is a real (empty) subject; only an absent header means none.
             protectedSubject = message.getHeader("Subject", null)?.let { message.subject.orEmpty() },
+            protectedFrom = protectedFrom(message),
             protectedTo = addresses(message, Message.RecipientType.TO),
             protectedCc = addresses(message, Message.RecipientType.CC),
             protectedBcc = addresses(message, Message.RecipientType.BCC),
@@ -165,6 +174,12 @@ internal object PgpMimeReader {
                 message.getHeader("X-KyPost-Readable-Recipients", ","),
             ),
         )
+    }.getOrNull()
+
+    /** The From header alone: without one, `message.from` would answer with the Sender. */
+    private fun protectedFrom(message: MimeMessage): ProtectedFrom? = runCatching {
+        if (message.getHeader("From") == null) return null
+        (message.from?.singleOrNull() as? InternetAddress)?.let { ProtectedFrom(it.personal.orEmpty(), it.address.orEmpty()) }
     }.getOrNull()
 
     /** Decoded and unfolded by the parser, addresses only: a display name can hold a comma. */

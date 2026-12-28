@@ -1,10 +1,8 @@
 package org.kysecurity.mail.pgp
 
-import org.kysecurity.mail.executeDecoding
+import org.kysecurity.mail.executeDecodingCancellable
 import org.kysecurity.mail.pairingAuthHeaders
 import org.kysecurity.mail.push.pairingEndpoint
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -40,7 +38,7 @@ internal sealed class PgpPayloadResult {
     /** 409 — this account's key is not client-protected. A bug if it is ever seen here. */
     object NotClientProtected : PgpPayloadResult()
 
-    /** 413 — larger than the server will hold in memory. */
+    /** 413 — larger than the server will hold in memory, or than this client reads. */
     object TooLarge : PgpPayloadResult()
 
     /** 404 — no message, or it carries no OpenPGP payload. */
@@ -85,6 +83,8 @@ private val JSON = Json { ignoreUnknownKeys = true }
 internal class PgpPayloadClient(
     // Injected Call.Factory; see PairingAuthHeaders.kt for why every credentialed client takes one.
     private val callFactory: Call.Factory,
+    /** A larger reply is [PgpPayloadResult.TooLarge]. */
+    private val maxBytes: Long = org.kysecurity.mail.MemoryBudget.PGP_PAYLOAD_BYTES,
 ) {
     suspend fun fetch(
         serverUrl: String,
@@ -105,14 +105,15 @@ internal class PgpPayloadClient(
             // JSON-sized default. See [org.kysecurity.mail.BodyLimit].
             .tag(
                 org.kysecurity.mail.BodyLimit::class.java,
-                org.kysecurity.mail.BodyLimit(org.kysecurity.mail.MemoryBudget.PGP_PAYLOAD_BYTES),
+                org.kysecurity.mail.BodyLimit(maxBytes),
             )
             .build()
 
         // Streamed rather than read into a String first: `encryptedPayload` is the single largest
         // field this app decodes, and `.string()` held a UTF-16 copy of the whole body beside it.
-        val result = withContext(Dispatchers.IO) {
-            callFactory.executeDecoding(request, JSON, PgpPayloadDto.serializer())
+        val result = callFactory.executeDecodingCancellable(request, JSON, PgpPayloadDto.serializer())
+        if (result.exceptionOrNull() is org.kysecurity.mail.BodyTooLargeException || result.getOrNull()?.tooLarge == true) {
+            return PgpPayloadResult.TooLarge
         }
         val response = result.getOrNull()
             ?: return PgpPayloadResult.Failed(result.exceptionOrNull()?.message ?: "Network error")

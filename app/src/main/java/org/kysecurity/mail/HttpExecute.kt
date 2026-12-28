@@ -1,5 +1,9 @@
 package org.kysecurity.mail
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -25,6 +29,8 @@ class DecodedResponse<T>(
     /** Bounded failure text; empty on success. */
     val errorBody: String,
     val retryAfter: String?,
+    /** [decoded] is null because the body went over its [BodyLimit], not because it was malformed. */
+    val tooLarge: Boolean = false,
 )
 
 /**
@@ -35,24 +41,50 @@ class DecodedResponse<T>(
  * peaked at roughly three times its wire size. Streaming removes the intermediate copy entirely;
  * only the decoded objects remain. See [MemoryBudget].
  */
-@OptIn(ExperimentalSerializationApi::class)
 fun <T> Call.Factory.executeDecoding(
     request: Request,
     json: Json,
     deserializer: DeserializationStrategy<T>,
     retryAfterHeader: String = "Retry-After",
+): Result<DecodedResponse<T>> = runCatching { newCall(request) }
+    .fold({ it.executeDecoding(json, deserializer, retryAfterHeader) }, { Result.failure(it) })
+
+/** The same, off the main thread, and cancelling the coroutine ends the request with it. */
+suspend fun <T> Call.Factory.executeDecodingCancellable(
+    request: Request,
+    json: Json,
+    deserializer: DeserializationStrategy<T>,
+): Result<DecodedResponse<T>> = withContext(Dispatchers.IO) {
+    val call = runCatching { newCall(request) }.getOrElse { return@withContext Result.failure(it) }
+    val answer = async { call.executeDecoding(json, deserializer) }
+    try {
+        answer.await()
+    } catch (e: CancellationException) {
+        // `execute` blocks its thread and does not see the cancellation; the scope waits for it.
+        call.cancel()
+        throw e
+    }
+}
+
+@OptIn(ExperimentalSerializationApi::class)
+private fun <T> Call.executeDecoding(
+    json: Json,
+    deserializer: DeserializationStrategy<T>,
+    retryAfterHeader: String = "Retry-After",
 ): Result<DecodedResponse<T>> = runCatching {
-    newCall(request).execute().use { response ->
+    execute().use { response ->
         val retryAfter = response.header(retryAfterHeader)
         if (response.code != 200) {
             val text = runCatching { response.peekBody(MAX_ERROR_BODY_BYTES).string() }.getOrDefault("")
             return@use DecodedResponse(response.code, null, text, retryAfter)
         }
+        var tooLarge = false
         val decoded = response.body?.byteStream()?.let { stream ->
             // Null on a malformed body, exactly as the decodeFromString callers treated it. The
             // stream is closed by `use` on the response either way.
-            runCatching { json.decodeFromStream(deserializer, stream) }.getOrNull()
+            runCatching { json.decodeFromStream(deserializer, stream) }
+                .onFailure { tooLarge = it is BodyTooLargeException }.getOrNull()
         }
-        DecodedResponse(response.code, decoded, "", retryAfter)
+        DecodedResponse(response.code, decoded, "", retryAfter, tooLarge)
     }
 }

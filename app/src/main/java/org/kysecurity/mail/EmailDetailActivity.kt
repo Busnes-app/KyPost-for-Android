@@ -37,26 +37,19 @@ import org.kysecurity.mail.mail.quotedSender
 import org.kysecurity.mail.mail.splitHeaderList
 import org.kysecurity.mail.mail.replyAllRecipients
 import org.kysecurity.mail.mail.userFacingMessage
-import org.kysecurity.mail.pgp.AddressKeyClient
-import org.kysecurity.mail.pgp.AddressKeySearch
 import org.kysecurity.mail.pgp.EnrollmentTurn
-import org.kysecurity.mail.pgp.AddressKeyStore
 import org.kysecurity.mail.pgp.AndroidVaultOpener
-import org.kysecurity.mail.pgp.EncryptedMessageReader
-import org.kysecurity.mail.pgp.PairedAddressKeyList
-import org.kysecurity.mail.pgp.PayloadSource
 import org.kysecurity.mail.pgp.PgpMessageState
-import org.kysecurity.mail.pgp.PgpPayloadClient
 import org.kysecurity.mail.ui.observeSplitPane
 import org.kysecurity.mail.pgp.PgpSignatureState
 import org.kysecurity.mail.pgp.ReadOutcome
 import org.kysecurity.mail.pgp.orKeysChanged
 import org.kysecurity.mail.pgp.openWebmail
+import org.kysecurity.mail.pgp.pairedMessages
 import org.kysecurity.mail.pgp.pgpMessageStateOf
 import org.kysecurity.mail.pgp.rendersNothing
 import org.kysecurity.mail.pgp.webmailMessageUrl
 import org.kysecurity.mail.push.PushRuntime
-import org.kysecurity.mail.push.pinnedPairingCallFactory
 import java.util.concurrent.Executors
 import org.kysecurity.mail.security.LockedActivity
 import org.kysecurity.mail.security.showSecurely
@@ -773,33 +766,7 @@ class EmailDetailActivity : LockedActivity() {
         PgpSignatureState.NONE -> null
     }
 
-    /** Built lazily: constructing it needs the pairing credential, which is a disk read — so this
-     *  itself must only ever run off Main; see [attemptDecrypt]'s `Dispatchers.IO` hop. */
-    private suspend fun encryptedReader(turn: EnrollmentTurn): EncryptedMessageReader? {
-        val pairing = PushRuntime.graph(this).repository.pairingForAuthenticatedCall() ?: return null
-        val deviceId = pairing.deviceId ?: return null
-        val deviceSecret = pairing.deviceSecret ?: return null
-        val callFactory = pinnedPairingCallFactory(this)
-        val client = PgpPayloadClient(callFactory = callFactory)
-        return EncryptedMessageReader(
-            // No wrapper: AndroidVaultOpener.open() owns its own dispatching. See VaultOpenerAndroid.kt.
-            opener = AndroidVaultOpener(this@EmailDetailActivity),
-            payloads = object : PayloadSource {
-                override suspend fun fetch(mailbox: String, messageId: String) =
-                    client.fetch(pairing.serverUrl, deviceId, deviceSecret, mailbox, messageId)
-            },
-            // Load-bearing: without it the signature verdict is only whatever the relay says it is.
-            localSignerKeys = org.kysecurity.mail.pgp.RoomLocalSignerKeys(applicationContext),
-            refuseLegacy = org.kysecurity.mail.security.CryptoPolicySettings(applicationContext)::refuseLegacy,
-            addressKeys = AddressKeySearch(
-                PairedAddressKeyList(AddressKeyStore(applicationContext), turn) {
-                    AddressKeyClient(callFactory).fetch(pairing.serverUrl, deviceId, deviceSecret)
-                },
-            ),
-        )
-    }
-
-    /** [EncryptedMessageReader.read] is Android-free: dispatching it off Main is the caller's job. */
+    /** [org.kysecurity.mail.pgp.EncryptedMessageReader.read] is Android-free: dispatching it off Main is the caller's job. */
     private fun attemptDecrypt(
         mailbox: String,
         messageId: String,
@@ -815,7 +782,9 @@ class EmailDetailActivity : LockedActivity() {
         // Before the pairing is read: a message opened for an account that was left is not shown.
         val turn = EnrollmentTurn()
         decryptJob = lifecycleScope.launch {
-            val reader = withContext(Dispatchers.IO) { encryptedReader(turn) }
+            val reader = withContext(Dispatchers.IO) {
+                pairedMessages(applicationContext, AndroidVaultOpener(this@EmailDetailActivity), turn)?.reader()
+            }
             if (reader == null) {
                 renderReadOutcome(ReadOutcome.NotEnrolled)
                 return@launch
