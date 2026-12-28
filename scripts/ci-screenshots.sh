@@ -87,8 +87,9 @@ run_capture_profile() {
         adb shell wm size 2560x1600
         adb shell wm density 320
     else
-        adb shell wm size reset
-        adb shell wm density reset
+        # Play takes phone pictures of 1080x1920, but none that is more than twice as tall as wide.
+        adb shell wm size 1080x1920
+        adb shell wm density 420
     fi
     if [ "$night" = "dark" ]; then
         adb shell cmd uimode night yes
