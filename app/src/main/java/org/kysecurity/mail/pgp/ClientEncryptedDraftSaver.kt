@@ -40,7 +40,7 @@ internal class ClientEncryptedDraftSaver(
     private val opener: VaultOpener,
     private val accountAddress: String,
     /** As in [ClientEncryptedSender]: it can only refuse. */
-    private val accountFingerprint: suspend () -> String?,
+    private val accountKeys: suspend () -> AccountKeys?,
     /** False for a masked From: a signature would name the account key. */
     private val sign: Boolean = true,
     /** Refuses a draft whose account was left meanwhile: see [org.kysecurity.mail.ComposeSend.callOnce]. */
@@ -73,7 +73,7 @@ internal class ClientEncryptedDraftSaver(
         val fields = splitRecipientFields(draft.to, draft.cc, draft.bcc)
         if (fields.to.isEmpty()) return DraftEncryption.Refused(DraftSaveOutcome.NoRecipient)
         // Before the prompt, as a send does.
-        var expected = accountFingerprint() ?: return DraftEncryption.Refused(DraftSaveOutcome.AccountKeyUnconfirmed)
+        var account = accountKeys() ?: return DraftEncryption.Refused(DraftSaveOutcome.AccountKeyUnconfirmed)
         if (!EnrollmentSession.isHeld()) {
             val opened = try {
                 opener.open()
@@ -90,13 +90,13 @@ internal class ClientEncryptedDraftSaver(
                 is OpenOutcome.Failed -> return DraftEncryption.Refused(DraftSaveOutcome.UnsealFailed)
             }
             // Again: the account's key can change while the prompt is up.
-            expected = accountFingerprint() ?: return DraftEncryption.Refused(DraftSaveOutcome.AccountKeyUnconfirmed)
+            account = accountKeys() ?: return DraftEncryption.Refused(DraftSaveOutcome.AccountKeyUnconfirmed)
         }
         return withContext(Dispatchers.Default) {
-            EnrollmentSession.withSigner { signer ->
-                signer ?: return@withSigner null
-                if (PgpFingerprint.of(signer.publicKey) != expected) {
-                    return@withSigner DraftEncryption.Refused(DraftSaveOutcome.KeyNotTheAccounts)
+            EnrollmentSession.withSigners { signers ->
+                val signer = signers.forOwnCopies(account) ?: return@withSigners null
+                if (signer !in account) {
+                    return@withSigners DraftEncryption.Refused(DraftSaveOutcome.KeyNotTheAccounts)
                 }
                 val copy = encryptDraftCopy(signer, draft, fields, from, rfc5322Date(date), sign)
                 copy?.let { DraftEncryption.Ok(ClientEncryptedDraft(fields.to.joinToString(", "), it)) }

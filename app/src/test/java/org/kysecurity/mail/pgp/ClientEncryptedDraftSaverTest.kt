@@ -21,7 +21,7 @@ class ClientEncryptedDraftSaverTest {
 
     @Test fun draftIsSignedToOwnKeyWithAllFieldsProtected() = runBlocking {
         var saved: ClientEncryptedDraft? = null
-        val result = ClientEncryptedDraftSaver(FakeVaultOpener(), "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT }) {
+        val result = ClientEncryptedDraftSaver(FakeVaultOpener(), "me@example.invalid", { TEST_ACCOUNT_KEYS }) {
             saved = it
             MailOutcome.Success(Unit)
         }.save(draft)
@@ -64,7 +64,7 @@ class ClientEncryptedDraftSaverTest {
     /** Any app that opens the draft would see whose key signed it. */
     @Test fun aDraftFromAMaskedAddressIsNotSigned() = runBlocking {
         var saved: ClientEncryptedDraft? = null
-        val saver = ClientEncryptedDraftSaver(FakeVaultOpener(), "x7k2@mask.example.invalid", { TEST_ACCOUNT_FINGERPRINT }, sign = false) {
+        val saver = ClientEncryptedDraftSaver(FakeVaultOpener(), "x7k2@mask.example.invalid", { TEST_ACCOUNT_KEYS }, sign = false) {
             saved = it
             MailOutcome.Success(Unit)
         }
@@ -84,7 +84,7 @@ class ClientEncryptedDraftSaverTest {
             OpenOutcome.NoSecureLockScreen to DraftSaveOutcome.NoSecureLockScreen,
             OpenOutcome.Failed("unavailable") to DraftSaveOutcome.UnsealFailed,
         )) {
-            val saver = ClientEncryptedDraftSaver(FakeVaultOpener(outcome = open), "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT }) {
+            val saver = ClientEncryptedDraftSaver(FakeVaultOpener(outcome = open), "me@example.invalid", { TEST_ACCOUNT_KEYS }) {
                 error("must not upload")
             }
             assertEquals(expected, saver.save(draft))
@@ -93,8 +93,8 @@ class ClientEncryptedDraftSaverTest {
 
     @Test fun missingAddressOrRecipientDoesNotPromptOrUpload() = runBlocking {
         val opener = object : VaultOpener { override fun sealedKind(): VaultRecordKind? = null; override suspend fun open(): OpenOutcome = error("must not prompt") }
-        assertEquals(DraftSaveOutcome.NoAccountAddress, ClientEncryptedDraftSaver(opener, " ", { TEST_ACCOUNT_FINGERPRINT }) { error("upload") }.save(draft))
-        assertEquals(DraftSaveOutcome.NoRecipient, ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT }) { error("upload") }.save(draft.copy(to = " , ")))
+        assertEquals(DraftSaveOutcome.NoAccountAddress, ClientEncryptedDraftSaver(opener, " ", { TEST_ACCOUNT_KEYS }) { error("upload") }.save(draft))
+        assertEquals(DraftSaveOutcome.NoRecipient, ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_KEYS }) { error("upload") }.save(draft.copy(to = " , ")))
     }
 
     /** No answer about the account's key: no prompt, nothing signed, nothing uploaded. */
@@ -110,7 +110,7 @@ class ClientEncryptedDraftSaverTest {
         for ((after, expected) in listOf("CHANGED" to DraftSaveOutcome.KeyNotTheAccounts, null to DraftSaveOutcome.AccountKeyUnconfirmed)) {
             EnrollmentSession.clear()
             var account: String? = TEST_ACCOUNT_FINGERPRINT
-            val saver = ClientEncryptedDraftSaver(FakeVaultOpener(during = { account = after }), "me@example.invalid", { account }) {
+            val saver = ClientEncryptedDraftSaver(FakeVaultOpener(during = { account = after }), "me@example.invalid", { account?.let { AccountKeys(setOf(it)) } }) {
                 error("must not upload")
             }
             assertEquals(expected, saver.save(draft))
@@ -119,7 +119,7 @@ class ClientEncryptedDraftSaverTest {
 
     @Test fun anotherAccountsKeyNeverUploads() = runBlocking {
         val saver = ClientEncryptedDraftSaver(
-            FakeVaultOpener(keyToHold = TestPgpSecondKey.ARMORED_PRIVATE), "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT },
+            FakeVaultOpener(keyToHold = TestPgpSecondKey.ARMORED_PRIVATE), "me@example.invalid", { TEST_ACCOUNT_KEYS },
         ) { error("must not upload") }
         assertEquals("opened for this save", DraftSaveOutcome.KeyNotTheAccounts, saver.save(draft))
         assertEquals("already held", DraftSaveOutcome.KeyNotTheAccounts, saver.save(draft))
@@ -127,7 +127,7 @@ class ClientEncryptedDraftSaverTest {
 
     @Test fun lostSessionAndInvalidKeyNeverUpload() = runBlocking {
         val opener = object : VaultOpener { override fun sealedKind(): VaultRecordKind? = null; override suspend fun open() = OpenOutcome.Opened }
-        val saver = ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT }) { error("must not upload") }
+        val saver = ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_KEYS }) { error("must not upload") }
         assertEquals(DraftSaveOutcome.NotEnrolled, saver.save(draft))
         EnrollmentSession.put("invalid".toCharArray())
         assertEquals(DraftSaveOutcome.EncryptFailed, saver.save(draft))
@@ -136,7 +136,7 @@ class ClientEncryptedDraftSaverTest {
     @Test fun transportFailurePreservesDraftAndDoesNotRetry() = runBlocking {
         var calls = 0
         val failure = MailOutcome.UpstreamFailure("offline")
-        val result = ClientEncryptedDraftSaver(FakeVaultOpener(), "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT }) {
+        val result = ClientEncryptedDraftSaver(FakeVaultOpener(), "me@example.invalid", { TEST_ACCOUNT_KEYS }) {
             calls++
             failure
         }.save(draft)
@@ -148,8 +148,8 @@ class ClientEncryptedDraftSaverTest {
     @Test fun unexpectedUnlockAndTransportFailuresStayRecoverable() = runBlocking {
         val opener = object : VaultOpener { override fun sealedKind(): VaultRecordKind? = null; override suspend fun open(): OpenOutcome = error("storage unavailable") }
         assertEquals(DraftSaveOutcome.UnsealFailed,
-            ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT }) { error("upload") }.save(draft))
-        assertTrue(ClientEncryptedDraftSaver(FakeVaultOpener(), "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT }) {
+            ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_KEYS }) { error("upload") }.save(draft))
+        assertTrue(ClientEncryptedDraftSaver(FakeVaultOpener(), "me@example.invalid", { TEST_ACCOUNT_KEYS }) {
             throw java.io.IOException("offline")
         }.save(draft) is DraftSaveOutcome.SaveFailed)
     }
@@ -158,13 +158,13 @@ class ClientEncryptedDraftSaverTest {
         EnrollmentSession.put(TestPgpPrivateKey.ARMORED_PRIVATE.toCharArray())
         val opener = object : VaultOpener { override fun sealedKind(): VaultRecordKind? = null; override suspend fun open(): OpenOutcome = error("already unlocked") }
         assertEquals(DraftSaveOutcome.Saved,
-            ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT }) { MailOutcome.Success(Unit) }.save(draft))
+            ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_KEYS }) { MailOutcome.Success(Unit) }.save(draft))
     }
 
     @Test fun cancellationPropagatesWithoutUpload() = runBlocking {
         val opener = object : VaultOpener { override fun sealedKind(): VaultRecordKind? = null; override suspend fun open(): OpenOutcome = throw CancellationException() }
         try {
-            ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_FINGERPRINT }) { error("upload") }.save(draft)
+            ClientEncryptedDraftSaver(opener, "me@example.invalid", { TEST_ACCOUNT_KEYS }) { error("upload") }.save(draft)
             fail("cancellation swallowed")
         } catch (_: CancellationException) { }
     }

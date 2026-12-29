@@ -212,14 +212,14 @@ class ComposeHostedRuleTest {
                     override suspend fun open() = error("the vault opens for nobody without a key")
                     override fun sealedKind() = null
                 },
-                resolver = { addresses ->
+                resolver = { (addresses) ->
                     resolved.set(addresses)
                     ResolveResult.Success(addresses.map { ResolvedRecipientKey(it, "KEY", "AA", "none", usable = it.startsWith("key@")) })
                 },
                 transport = transport,
                 localKeys = { emptyList() },
                 accountAddress = "me@krotri.example",
-                accountFingerprint = { "AA" },
+                accountKeys = { org.kysecurity.mail.pgp.AccountKeys(setOf("AA")) },
             )
         }
         compose("key@krotri.example, out@far.example") { scenario ->
@@ -651,11 +651,11 @@ class ComposeHostedRuleTest {
                     override fun sealedKind() = null
                 },
                 // Hands a message over without a key: this is about whose it is.
-                resolver = { to ->
+                resolver = { (to) ->
                     transport.send(ClientEncryptedMessage(from = "me@krotri.example", to = to, cc = emptyList(), bcc = emptyList(), deliveries = emptyList(), sentCopy = "", signed = false, mode = "html"))
                     ResolveResult.Failed("test relay")
                 },
-                transport = transport, localKeys = { emptyList() }, accountAddress = "me@krotri.example", accountFingerprint = { "AA" },
+                transport = transport, localKeys = { emptyList() }, accountAddress = "me@krotri.example", accountKeys = { org.kysecurity.mail.pgp.AccountKeys(setOf("AA")) },
             )
         }
         compose("key@krotri.example") { scenario ->

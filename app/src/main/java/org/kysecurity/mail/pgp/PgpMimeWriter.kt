@@ -99,6 +99,8 @@ internal fun buildProtectedContent(
     to: List<String> = emptyList(),
     cc: List<String> = emptyList(),
     bcc: List<String> = emptyList(),
+    /** Who got it without post-quantum encryption. For the author's own copy only: it can name a Bcc. */
+    classicalRecipients: List<String> = emptyList(),
 ): String {
     val clean = sanitizeHeaderValue(subject)
     val boundary = "kypost-protected-${boundaryToken()}"
@@ -111,6 +113,7 @@ internal fun buildProtectedContent(
         }
     }
     val lines = mutableListOf<String>()
+    joinAddresses(classicalRecipients).takeIf { it.isNotEmpty() }?.let { lines += "X-KyPost-Classical-Recipients: $it" }
     lines += protectedHeaders
     lines += "Content-Type: multipart/mixed; boundary=\"$boundary\"; protected-headers=\"v1\""
     lines += ""

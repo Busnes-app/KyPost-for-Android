@@ -82,13 +82,13 @@ class RecipientPinRetentionTest {
             override suspend fun open(): OpenOutcome = OpenOutcome.Failed("unused").also { vaultOpened = true }
             override fun sealedKind(): VaultRecordKind? = null
         },
-        resolver = { addresses ->
+        resolver = { (addresses) ->
             ResolveResult.Success(addresses.map { ResolvedRecipientKey(it, discoveryKey, "", "discovered", true) })
         },
         transport = { message -> sent += message; MailOutcome.Success(MailSendOutcome(true, "")) },
         localKeys = RoomLocalSignerKeys { db },
         accountAddress = "me@example.invalid",
-        accountFingerprint = { OWN_FINGERPRINT },
+        accountKeys = { org.kysecurity.mail.pgp.AccountKeys(setOf(OWN_FINGERPRINT)) },
     )
 
     private suspend fun sendTo(discoveryKey: String) = sender(discoveryKey)

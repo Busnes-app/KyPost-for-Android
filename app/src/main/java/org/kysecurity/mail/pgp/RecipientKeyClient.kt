@@ -43,7 +43,7 @@ sealed class RecipientKeyResult {
 }
 
 @Serializable
-private data class RecipientCheckRequestDto(val addresses: List<String>)
+private data class RecipientCheckRequestDto(val addresses: List<String>, val sign: Boolean, val acceptsV6: Boolean)
 
 /** `revoked`/`expired`/`tier` are parsed but unused — do not re-derive keyless from them. */
 @Serializable
@@ -79,12 +79,14 @@ class RecipientKeyClient(
         deviceId: String,
         deviceSecret: String,
         addresses: List<String>,
+        /** Whether the message will be signed: a v6 key then counts only if this account has one too. */
+        sign: Boolean,
     ): RecipientKeyResult {
         // No addresses is a local answer, not a round trip.
         if (addresses.isEmpty()) return RecipientKeyResult.Success(emptyList())
         val url = pairingEndpoint(serverUrl, "/api/pgp/recipients/check")
             ?: return RecipientKeyResult.Failed("Server URL is not valid")
-        val payload = json.encodeToString(RecipientCheckRequestDto(addresses))
+        val payload = json.encodeToString(RecipientCheckRequestDto(addresses, sign, acceptsV6 = true))
         val request = Request.Builder().url(url).post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .pairingAuthHeaders(deviceId, deviceSecret)
             .build()

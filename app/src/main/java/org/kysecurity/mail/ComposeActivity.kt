@@ -1045,6 +1045,8 @@ class ComposeActivity : LockedActivity() {
         }
         signChip.setOnCheckedChangeListener { _, checked ->
             if (checked && clientSideAccount && !encryptChip.isChecked) encryptChip.isChecked = true
+            // Which of a recipient's keys can be used depends on it.
+            if (!lockMovesEncrypt) runPreflight()
             saveDraftMenuItem?.isVisible = draftSaveAllowed()
         }
         webmailChip.setOnClickListener { handOffToWebmail() }
@@ -1069,7 +1071,7 @@ class ComposeActivity : LockedActivity() {
         // Not Main.immediate: a lookup that answers at once would finish inside the caller, which may
         // be Send adding a typed address, and before this job is the one the next change cancels.
         preflightJob = lifecycleScope.launch(Dispatchers.Main) {
-            val hosted = pgpController.hostedCheck(addresses).check
+            val hosted = pgpController.hostedCheck(addresses, signIsOn()).check
             if (hosted != HostedCheck.NotHosted) {
                 applyHostedCheck(hosted)
                 return@launch
@@ -1078,7 +1080,7 @@ class ComposeActivity : LockedActivity() {
                 hideKeylessWarning()
                 return@launch
             }
-            val keyless = pgpController.keylessRecipients(addresses)
+            val keyless = pgpController.keylessRecipients(addresses, signIsOn())
             if (keyless.isEmpty()) {
                 hideKeylessWarning()
             } else {
@@ -1429,7 +1431,7 @@ class ComposeActivity : LockedActivity() {
                     MailDraft(
                         to = field(to), cc = field(cc), bcc = field(bcc), subject = subject, body = html, mode = "html",
                         attachments = attachments.toList(),
-                        sign = signChip.isChecked && signChip.visibility == View.VISIBLE,
+                        sign = signIsOn(),
                         encrypt = encryptIsOn(),
                         replyToMessageId = replyTo?.messageId,
                         replyToMailbox = replyTo?.mailbox,
@@ -1450,6 +1452,8 @@ class ComposeActivity : LockedActivity() {
         }
     }
 
+    private fun signIsOn(): Boolean = signChip.isChecked && signChip.visibility == View.VISIBLE
+
     private fun encryptIsOn(): Boolean = encryptChip.isChecked && encryptChip.visibility == View.VISIBLE
 
     /** A hosted server takes mail to its own addresses only encrypted. Asked for exactly the
@@ -1461,7 +1465,7 @@ class ComposeActivity : LockedActivity() {
         named: Set<String>,
         unchanged: () -> Boolean,
     ): CheckedRecipients? {
-        val checked = pgpController.hostedCheck(addresses)
+        val checked = pgpController.hostedCheck(addresses, signIsOn())
         if (isFinishing || isDestroyed || !unchanged()) return null
         val check = checked.check
         if (check is HostedCheck.Known) {
@@ -1746,19 +1750,19 @@ class ComposeActivity : LockedActivity() {
         val resolveClient = RecipientResolveClient(callFactory = pinnedPairingCallFactory(this))
         return ClientEncryptedSender(
             opener = AndroidVaultOpener(this),
-            resolver = { addresses -> resolveClient.resolve(pairing.serverUrl, deviceId, deviceSecret, addresses) },
+            resolver = { question -> resolveClient.resolve(pairing.serverUrl, deviceId, deviceSecret, question) },
             // Load-bearing: without it the outgoing key is only whatever the relay says it is.
             localKeys = RoomLocalSignerKeys(applicationContext),
             transport = transport,
             accountAddress = address,
-            accountFingerprint = pgpController::accountFingerprint,
+            accountKeys = pgpController::accountKeys,
         )
     }
 
     private suspend fun draftSaver() = ClientEncryptedDraftSaver(
         opener = handoffOpener,
         accountAddress = composeFrom.ifBlank { pgpController.accountAddress() },
-        accountFingerprint = pgpController::accountFingerprint,
+        accountKeys = pgpController::accountKeys,
         sign = !fromIsMasked(),
     ) { encrypted ->
         // The composition's own session, as for a send: after a change of account nothing is saved.

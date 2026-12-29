@@ -2,6 +2,7 @@ package org.kysecurity.mail.pgp
 
 /** Of the key [FakeVaultOpener] holds by default. */
 internal val TEST_ACCOUNT_FINGERPRINT: String = requireNotNull(PgpFingerprint.compute(TestPgpPrivateKey.ARMORED_PUBLIC))
+internal val TEST_ACCOUNT_KEYS = AccountKeys(setOf(TEST_ACCOUNT_FINGERPRINT))
 
 internal class FakeVaultOpener(
     var outcome: OpenOutcome = OpenOutcome.Opened,

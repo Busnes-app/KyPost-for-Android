@@ -216,7 +216,14 @@ bytes under the existing authenticated vault record. Larger ring/v6 caps stay bo
 A stored ring or one-key record is replaced only by a delivered ring that matches the server's
 delivery record, has a higher generation, and keeps every held key, secret part and revocation;
 any doubt refuses and changes nothing (`pgp/KeyringSuccession.kt`, `KeyringSuccessionTest`). The read capability claim on enrollment-key
-publication does not authorize a server switch or prove import; P4 and server-side gates own that.
+publication does not authorize a server switch or prove import; server-side gates own that.
+
+A send may use v6 keys (`PostQuantumSendTest`, `PgpEncryptorTest`). The server chooses which of a
+recipient's keys to name, so it could name a classical one: a delivery to that key is never shared
+with post-quantum recipients, and the Sent copy records the addresses it was used for. A v6 key
+beside a pinned v4 key is taken only while the v4 key still matches, and never replaces one that was
+verified on this device. The server's word that every device reads v6 only chooses between two keys
+held here and named by the account; it can't add a key to the user's own copies.
 
 The message list decrypts the subject and sender name of the rows on screen with a key the user has
 already unlocked, never by asking for it. They stay in memory, separate per account, are erased with

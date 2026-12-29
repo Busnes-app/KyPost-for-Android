@@ -464,8 +464,8 @@ Owns production Android app code and resources.
   equal the declared inventory exactly, and each active fingerprint names exactly one member of its declared key version.
   v1 uses `activeFingerprint`; v2 replaces it with `active: {v4?: <40-hex>, v6?: <64-hex>}`,
   at least one present, with all other fields unchanged. The caller's delivery fingerprint must
-  name an active member. The default signer remains v4 when present; v6 sending is refused until
-  P4 supplies the profile and delivery-group split. Original v1/v2 bytes persist unchanged under
+  name an active member. `PgpKeyring.active` is the v4 one when present; what a send or a draft signs
+  with is chosen per message version (`ActiveSigners`, below). Original v1/v2 bytes persist unchanged under
   the existing authenticated KEYRING record kind; its local plaintext cap is 512 KiB. The caller
   passes the active fingerprint it committed to in the AAD and the ring must name that key as active:
   every AAD input is public, so a self-consistent ring alone could name any active key its author
@@ -483,7 +483,7 @@ Owns production Android app code and resources.
   `CharArray`, or one validated `PgpKeyring` — and exposes only scoped access: `withDecryptionKeys`
   (every member but the address secret below, so history and hidden recipients decrypt), `withSigner` (the explicit active
   member, or a legacy collection's first ring; null means unusable and callers must fail, never
-  substitute a historical member), `withLegacyArmor` (legacy only, for the merge) and
+  substitute a historical member), `withSigners` (the active members by key version), `withLegacyArmor` (legacy only, for the merge) and
   `withKeyring`. There is no raw accessor, so a keyring can never reach the armor parser.
   **Keys of private addresses are calculated, not stored.** One ring member may be the secret of the account's
   private addresses (`PgpKeyringMember.isAddressSecret`, by its form: v6 Ed25519, no subkey, the user ID
@@ -507,7 +507,10 @@ Owns production Android app code and resources.
   prompt answered after a lock, an unpair or a removal cannot bring the key back. A caller that
   clears for memory alone clears only a held key, or it would cancel an unlock in progress.
   `PgpDecryptor` tries every encryption-capable key for a hidden (zero) recipient key id;
-  `PgpEncryptor` signs only with the given ring's own unrevoked, unexpired signing key, and
+  `PgpEncryptor` writes one key version per message: v6 recipients get PKESK v6 and SEIPDv2/OCB with a
+  v6 signature, v4 ones the integrity packet with a v4 signature, and a mix of recipients or signer
+  is refused. It signs only with the given ring's own unrevoked, unexpired signing key, prefers the
+  post-quantum one of two encryption subkeys made at the same moment, and
   encrypts only to a subkey whose key flags allow encryption (`isEncryptionKey` is the algorithm
   only; no flags at all falls back to it) under an unrevoked, unexpired primary.
   `PgpStrengthPolicy` gates new encryption/signing and positive signature trust: RSA >=2048 bits,
@@ -763,9 +766,18 @@ Owns production Android app code and resources.
     are plain text, which differs from `/check`.
   - The address split is `splitRecipientFields`, **not** `splitAddresses`: the latter dedupes across
     To/CC/BCC and would collapse a BCC recipient into the To header.
-  - To+CC share delivery 0; each BCC gets its own ciphertext, so no BCC recipient's key id appears
-    in a packet another recipient can read. Delivery 0 must stay first — index 0 failing is a hard
-    502 while later failures only become a `warning`.
+  - To+CC share one ciphertext per `KeyProfile` (key version, post-quantum or not); each BCC gets its
+    own, so no BCC recipient's key id appears in a packet another recipient can read. A classical key
+    in a post-quantum message would undo it, so the two never share one. The To+CC groups must stay
+    first — index 0 failing is a hard 502 while later failures only become a `warning`.
+  - **Which version a send uses** (`PostQuantumSendTest`). The resolve request says `acceptsV6` and
+    whether the message is signed; the relay then names each recipient's v6 key when it has one that
+    may be used. Each group is signed by the account's active key of its own version. A signed send
+    whose ring here holds no v6 signer asks once more with `acceptsV6: false`; an unsigned one needs
+    none. The Sent copy and drafts use the account's v6 key only when bootstrap says `v6Ready` (every
+    device reads it) and the ring holds it, else v4 (`ActiveSigners.forOwnCopies`).
+  - The Sent copy alone carries `X-KyPost-Classical-Recipients`, the addresses reached without
+    post-quantum encryption, inside the ciphertext. It names Bcc, so no delivery may carry it.
   - `OutgoingEnvelope` has no `bcc` field by construction, and the writer emits a fixed, closed
     header set — that is what structurally guarantees the relay's forbidden headers (`Received`,
     `Authentication-Results`, `Return-Path`, `Bcc`) can never appear.
@@ -775,10 +787,10 @@ Owns production Android app code and resources.
     never to bootstrap's `publicKey`: a hostile server supplying "your" key would otherwise get a
     readable copy of every message sent.
   - **The held key must be the account's before it signs a send or a draft.** `ClientEncryptedSender`
-    and `ClientEncryptedDraftSaver` ask `accountFingerprint` (`ComposePgpController.accountFingerprint`:
-    a fresh bootstrap, the fingerprint computed from its `publicKey`) before the unlock prompt and
-    compare the last answer with the active signer inside `withSigner`; after a prompt they ask
-    again, because the key can change while it is up. No answer is `AccountKeyUnconfirmed`,
+    and `ClientEncryptedDraftSaver` ask `accountKeys` (`ComposePgpController.accountKeys`:
+    a fresh bootstrap, the fingerprints computed from its `publicKey` and `publicKeyV6`) before the
+    unlock prompt and compare the last answer with every key they sign or encrypt an own copy with
+    inside `withSigners`; after a prompt they ask again, because the key can change while it is up. No answer is `AccountKeyUnconfirmed`,
     another key is `KeyNotTheAccounts`; both send and save nothing, signed or not. It only ever
     refuses: what is encrypted to stays the local key. Never compare against the cached bootstrap,
     which a key change outdates.
@@ -788,6 +800,10 @@ Owns production Android app code and resources.
     pinned bytes on a match. It is the write-path counterpart of `RoomLocalSignerKeys` on the read
     path; without it the outgoing key is only whatever the relay chose to hand back. `localKeys` is
     deliberately not defaulted.
+  - A contact pinned by a v4 key whose relay answer is a v6 key is asked for again with
+    `acceptsV6: false`. Only when that v4 key still matches the pin is the v6 key an addition; else it
+    is `KeyChanged`. A pin made or confirmed on this device then keeps its v4 key until the new one is
+    verified; a merely synced key moves to v6. A failed second ask sends nothing.
   - Two rules make that pin **fail closed**, and both were once open. A pin that will not
     fingerprint is a REFUSAL, not an absence: `ContactMappers.toEntity` stores a relay key verbatim
     when `PgpFingerprint.compute` rejects it (unbound subkey, trailing ring) and keeps the previous
@@ -1587,6 +1603,8 @@ The `krotri` brand (`krotriPlay`, `krotriGithub`, `krotriFdroid`) overrides the 
 
 - `PqcInteropTest` uses BC 1.87 through the app decryptor for v6 PKESK, SEIPDv2/OCB and ID 35,
   including strict policy, and verifies ML-DSA-65+Ed25519 signatures with tamper rejection.
+- `PgpEncryptorTest` writes and reads back all four kinds of key (v4, v4 with ML-KEM, v6, v6 with
+  ML-KEM); `PostQuantumSendTest` holds the rules of a send.
 - PGP QR generation and comparison retain all 40 v4 or 64 v6 hex digits, case-insensitively;
   truncated and mismatched fingerprints remain failures.
 

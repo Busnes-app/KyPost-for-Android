@@ -23,7 +23,7 @@ class RecipientKeyClientTest {
         val client = RecipientKeyClient(callFactory = FakeCallFactory { request -> response(request, body, 200) })
 
         val result = client.check(
-            "https://relay.example.com", "d", "s", listOf("bob@example.com", "carol@example.com"),
+            "https://relay.example.com", "d", "s", listOf("bob@example.com", "carol@example.com"), sign = false,
         )
 
         assertEquals(listOf("carol@example.com"), (result as RecipientKeyResult.Success).keyless)
@@ -37,7 +37,7 @@ class RecipientKeyClientTest {
         val body = """{"results":[{"address":"dave@example.com","hasKey":false,"revoked":true,"expired":false,"tier":"none"}]}"""
         val client = RecipientKeyClient(callFactory = FakeCallFactory { request -> response(request, body, 200) })
 
-        val result = client.check("https://relay.example.com", "d", "s", listOf("dave@example.com"))
+        val result = client.check("https://relay.example.com", "d", "s", listOf("dave@example.com"), sign = true)
 
         assertEquals(listOf("dave@example.com"), (result as RecipientKeyResult.Success).keyless)
     }
@@ -47,14 +47,14 @@ class RecipientKeyClientTest {
         val callFactory = BodyRecordingCallFactory { request -> response(request, """{"results":[]}""", 200) }
         val client = RecipientKeyClient(callFactory = callFactory)
 
-        client.check("https://relay.example.com/", "d", "s", listOf("bob@example.com"))
+        client.check("https://relay.example.com/", "d", "s", listOf("bob@example.com"), sign = true)
 
         val sent = callFactory.requests.single()
         assertEquals("https://relay.example.com/api/pgp/recipients/check", sent.url.toString())
         assertEquals("POST", sent.method)
         assertEquals("d", sent.header(HEADER_DEVICE_ID))
         assertEquals("s", sent.header(HEADER_DEVICE_SECRET))
-        assertEquals("""{"addresses":["bob@example.com"]}""", callFactory.bodies.single())
+        assertEquals("""{"addresses":["bob@example.com"],"sign":true,"acceptsV6":true}""", callFactory.bodies.single())
     }
 
     /** A failed preflight must not read as "everyone has a key" — that would let the compose
@@ -63,7 +63,7 @@ class RecipientKeyClientTest {
     fun httpFailureIsDistinctFromNoKeylessRecipients() = runBlocking {
         val client = RecipientKeyClient(callFactory = FakeCallFactory { request -> response(request, "boom", 500) })
 
-        val result = client.check("https://relay.example.com", "d", "s", listOf("bob@example.com"))
+        val result = client.check("https://relay.example.com", "d", "s", listOf("bob@example.com"), sign = true)
 
         assertTrue("expected Failed, got $result", result is RecipientKeyResult.Failed)
     }
@@ -72,7 +72,7 @@ class RecipientKeyClientTest {
     fun networkThrowIsFailed() = runBlocking {
         val client = RecipientKeyClient(callFactory = ThrowingCallFactory(IOException("offline")))
 
-        val result = client.check("https://relay.example.com", "d", "s", listOf("bob@example.com"))
+        val result = client.check("https://relay.example.com", "d", "s", listOf("bob@example.com"), sign = true)
 
         assertTrue("expected Failed, got $result", result is RecipientKeyResult.Failed)
     }
@@ -83,7 +83,7 @@ class RecipientKeyClientTest {
         val callFactory = FakeCallFactory { request -> response(request, """{"results":[]}""", 200) }
         val client = RecipientKeyClient(callFactory = callFactory)
 
-        val result = client.check("https://relay.example.com", "d", "s", emptyList())
+        val result = client.check("https://relay.example.com", "d", "s", emptyList(), sign = true)
 
         assertEquals(emptyList<String>(), (result as RecipientKeyResult.Success).keyless)
         assertTrue("expected no request, sent ${callFactory.requests}", callFactory.requests.isEmpty())

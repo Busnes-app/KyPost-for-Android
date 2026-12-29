@@ -30,6 +30,33 @@ internal fun ownFingerprintFromBootstrap(result: PgpBootstrapResult): String? = 
     is PgpBootstrapResult.Failed -> null
 }
 
+/** Whether [fingerprint], as [PgpFingerprint] writes it, is a v6 key's (32 bytes) and not a v4 one's (20). */
+internal fun isV6Fingerprint(fingerprint: String): Boolean = fingerprint.count { it != ' ' } == 64
+
+/** The account's current certificates, as fingerprints computed here from the keys themselves. */
+internal data class AccountKeys(
+    private val fingerprints: Set<String>,
+    /** From the server: it only chooses which of the held keys the account's own copies go to. */
+    val v6Ready: Boolean = false,
+) {
+    fun hasVersion(version: Int): Boolean = fingerprints.any { isV6Fingerprint(it) == (version == 6) }
+
+    operator fun contains(ring: org.bouncycastle.openpgp.PGPSecretKeyRing): Boolean = PgpFingerprint.of(ring.publicKey) in fingerprints
+}
+
+/** Null when it can't be told: no answer, or a certificate that does not hold together. */
+internal fun accountKeysFromBootstrap(result: PgpBootstrapResult): AccountKeys? {
+    val success = result as? PgpBootstrapResult.Success ?: return null
+    val named = listOf(success.publicKey, success.publicKeyV6).filter { it.isNotBlank() }
+    val fingerprints = named.map { PgpFingerprint.compute(it) ?: return null }
+    return if (fingerprints.isEmpty()) null else AccountKeys(fingerprints.toSet(), success.v6Ready)
+}
+
+/** The held ring the account's own copies are encrypted to and signed with: the v6 one once every
+ *  device can read it or when there is no other. */
+internal fun ActiveSigners.forOwnCopies(account: AccountKeys): org.bouncycastle.openpgp.PGPSecretKeyRing? =
+    if (account.v6Ready) this[6] ?: this[4] else this[4] ?: this[6]
+
 internal sealed class OwnFingerprint {
     /** From this device's own private key: the only fingerprint the QR may carry. */
     data class Local(val fingerprint: String) : OwnFingerprint()

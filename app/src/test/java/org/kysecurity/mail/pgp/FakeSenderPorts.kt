@@ -14,10 +14,16 @@ internal class FakeRecipientKeyResolver(
 ) : RecipientKeyResolver {
     var calls = 0
     var lastAddresses: List<String> = emptyList()
+    val questions = mutableListOf<KeyQuestion>()
 
-    override suspend fun resolve(addresses: List<String>): ResolveResult {
+    /** What the server says when asked without v6; the same answer unless a test sets it. */
+    var withoutV6: ResolveResult? = null
+
+    override suspend fun resolve(question: KeyQuestion): ResolveResult {
         calls++
-        lastAddresses = addresses
+        questions += question
+        lastAddresses = question.addresses
+        withoutV6?.let { if (!question.acceptsV6) return it }
         return result
     }
 }

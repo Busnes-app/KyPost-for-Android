@@ -64,6 +64,22 @@ class PgpBootstrapClientTest {
         )
     }
 
+    @Test
+    fun parsesTheV6KeyAndWhetherEveryDeviceReadsIt() = runBlocking {
+        for ((extra, key, ready) in listOf(
+            Triple(""","publicKeyV6":"v6 armor","v6Ready":true""", "v6 armor", true),
+            Triple(""","publicKeyV6":"v6 armor","v6Ready":false""", "v6 armor", false),
+            Triple("", "", false),
+        )) {
+            val body = """{"hasIdentity":true,"protection":"client","publicKey":"v4 armor"$extra}"""
+            val client = PgpBootstrapClient(callFactory = FakeCallFactory { request -> response(request, body, 200) })
+            val result = client.fetch("https://relay.example.com", "device-1", "secret-1") as PgpBootstrapResult.Success
+            assertEquals("v4 armor", result.publicKey)
+            assertEquals(key, result.publicKeyV6)
+            assertEquals(ready, result.v6Ready)
+        }
+    }
+
     /** A failed bootstrap must be distinguishable from a successful "no identity", or the compose
      *  screen cannot honor couldn't-check-is-not-no. */
     @Test

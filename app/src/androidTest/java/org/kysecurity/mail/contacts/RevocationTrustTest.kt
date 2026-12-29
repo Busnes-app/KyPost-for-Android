@@ -61,11 +61,11 @@ class RevocationTrustTest {
             override suspend fun open(): OpenOutcome = OpenOutcome.Failed("unused")
             override fun sealedKind(): VaultRecordKind? = null
         },
-        resolver = { addresses -> ResolveResult.Success(addresses.map { ResolvedRecipientKey(it, discovered, "", "discovered", true) }) },
+        resolver = { (addresses) -> ResolveResult.Success(addresses.map { ResolvedRecipientKey(it, discovered, "", "discovered", true) }) },
         transport = { MailOutcome.Success(MailSendOutcome(true, "")) },
         localKeys = RoomLocalSignerKeys { db },
         accountAddress = "me@example.invalid",
-        accountFingerprint = { "unused" },
+        accountKeys = { org.kysecurity.mail.pgp.AccountKeys(setOf("unused")) },
     ).send(MailDraft(to = ALICE, subject = "s", body = "b", mode = "plain"), sign = false)
 
     @Test

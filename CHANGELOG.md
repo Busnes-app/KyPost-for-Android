@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Encrypted mail to people whose keys support it is now also protected against future quantum computers, as in
+  webmail. Your Sent copies and drafts follow once all your devices can read the new format. If you verified a
+  contact's older key yourself, the app keeps using it until you verify the new one.
 - Once your encrypted mail is unlocked, the message list shows the real subject and sender name of encrypted
   messages instead of a placeholder. They are kept in memory only and go when the app locks. Very large
   messages keep the placeholder.

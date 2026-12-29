@@ -1,10 +1,13 @@
 package org.kysecurity.mail.pgp
 
+import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
 import org.bouncycastle.openpgp.PGPEncryptedDataList
+import org.bouncycastle.openpgp.PGPPublicKeyEncryptedData
 import org.bouncycastle.openpgp.PGPUtil
 import org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -173,5 +176,69 @@ class PgpEncryptorTest {
         )
 
         assertTrue("oversized plaintext must be refused", result is EncryptResult.Failed)
+    }
+
+    private fun key(name: String) = PgpKeyringV2Test.fixture("$name.asc")
+
+    private fun packetsOf(armored: String): List<PGPPublicKeyEncryptedData> {
+        val factory = JcaPGPObjectFactory(PGPUtil.getDecoderStream(armored.byteInputStream(Charsets.UTF_8)))
+        return generateSequence { factory.nextObject() }.filterIsInstance<PGPEncryptedDataList>().first()
+            .encryptedDataObjects.asSequence().map { it as PGPPublicKeyEncryptedData }.toList()
+    }
+
+    @Test
+    fun aKeysProfileIsItsVersionAndWhatEncryptsToIt() {
+        assertEquals(KeyProfile(4, postQuantum = false), PgpEncryptor.profileOf(key("v4.pub")))
+        assertEquals("subkeys of one age: the post-quantum one", KeyProfile(4, postQuantum = true), PgpEncryptor.profileOf(key("v4-pqc.pub")))
+        assertEquals(KeyProfile(6, postQuantum = false), PgpEncryptor.profileOf(key("v6.pub")))
+        assertEquals(KeyProfile(6, postQuantum = true), PgpEncryptor.profileOf(key("v6-pqc.pub")))
+        assertNull(PgpEncryptor.profileOf("not a key"))
+    }
+
+    /** Each kind of key gets the packets its version takes, read back strictly and verified. */
+    @Test
+    fun everyKindOfKeyIsWrittenAndSignedInItsOwnVersion() {
+        for (name in listOf("v4", "v4-pqc", "v6", "v6-pqc")) {
+            val result = PgpEncryptor.encrypt("To $name.\n".toByteArray(), listOf(key("$name.pub")), key("$name.sec").toCharArray())
+            val armored = (result as? EncryptResult.Ok ?: error("$name: $result")).armored
+
+            val packet = packetsOf(armored).single()
+            assertEquals("$name: AEAD only with v6", name.startsWith("v6"), packet.isAEAD)
+            assertEquals("$name: post-quantum", name.endsWith("pqc"), packet.algorithm == PublicKeyAlgorithmTags.MLKEM768_X25519)
+            assertTrue("$name: integrity protected", packet.isIntegrityProtected)
+
+            val opened = PgpDecryptor.decrypt(key("$name.sec").toCharArray(), armored, listOf(key("$name.pub")), refuseLegacy = true)
+            assertEquals("To $name.\n", String((opened as? DecryptResult.Ok ?: error("$name: $opened")).plaintext))
+            assertTrue("$name: the signature must verify", opened.signature.valid)
+        }
+    }
+
+    @Test
+    fun oneV6MessageOpensForEveryRecipient() {
+        val names = listOf("v6", "v6-pqc")
+        val result = PgpEncryptor.encrypt("Both.\n".toByteArray(), names.map { key("$it.pub") }, key("v6-pqc.sec").toCharArray())
+        val armored = (result as EncryptResult.Ok).armored
+
+        assertEquals(2, packetsOf(armored).size)
+        for (name in names) {
+            val opened = PgpDecryptor.decrypt(key("$name.sec").toCharArray(), armored, listOf(key("v6-pqc.pub")), refuseLegacy = true)
+            assertEquals(name, "Both.\n", String((opened as DecryptResult.Ok).plaintext))
+            assertTrue("$name: named as an intended recipient", opened.signature.valid)
+        }
+    }
+
+    @Test
+    fun aMessageNeverMixesKeyVersions() {
+        val plain = "x".toByteArray()
+        assertEquals(
+            EncryptResult.Failed("the recipient keys are of different versions"),
+            PgpEncryptor.encrypt(plain, listOf(key("v4.pub"), key("v6.pub")), null as CharArray?),
+        )
+        for ((to, by) in listOf("v4" to "v6", "v6" to "v4")) {
+            assertEquals(
+                EncryptResult.Failed("the signing key is of another version than the recipient keys"),
+                PgpEncryptor.encrypt(plain, listOf(key("$to.pub")), key("$by.sec").toCharArray()),
+            )
+        }
     }
 }

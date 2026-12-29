@@ -16,6 +16,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 
+/** What a send asks about its recipients. The server names one key for each: with [acceptsV6] the
+ *  v6 one where it can be used, which for a signed message needs a v6 key of the sender too. */
+data class KeyQuestion(val addresses: List<String>, val sign: Boolean, val acceptsV6: Boolean = true)
+
 /** [usable] already folds in revocation and expiry — do not re-derive it from [tier]. */
 data class ResolvedRecipientKey(
     val address: String,
@@ -39,7 +43,7 @@ sealed class ResolveResult {
 }
 
 @Serializable
-private data class ResolveRequestDto(val addresses: List<String>)
+private data class ResolveRequestDto(val addresses: List<String>, val sign: Boolean, val acceptsV6: Boolean)
 
 @Serializable
 private data class ResolvedKeyDto(
@@ -66,13 +70,13 @@ class RecipientResolveClient(
         serverUrl: String,
         deviceId: String,
         deviceSecret: String,
-        addresses: List<String>,
+        question: KeyQuestion,
     ): ResolveResult {
         // No addresses is a local answer, not a round trip.
-        if (addresses.isEmpty()) return ResolveResult.Success(emptyList())
+        if (question.addresses.isEmpty()) return ResolveResult.Success(emptyList())
         val url = pairingEndpoint(serverUrl, "/api/pgp/recipients/resolve")
             ?: return ResolveResult.Failed("Server URL is not valid")
-        val payload = json.encodeToString(ResolveRequestDto(addresses))
+        val payload = json.encodeToString(ResolveRequestDto(question.addresses, question.sign, question.acceptsV6))
         val request = Request.Builder().url(url).post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .pairingAuthHeaders(deviceId, deviceSecret)
             .build()

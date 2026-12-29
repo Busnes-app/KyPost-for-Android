@@ -110,13 +110,13 @@ class PinnedKeyRevocationTest {
                 override suspend fun open(): OpenOutcome = OpenOutcome.Failed("unused").also { vaultOpened = true }
                 override fun sealedKind(): VaultRecordKind? = null
             },
-            resolver = { addresses ->
+            resolver = { (addresses) ->
                 ResolveResult.Success(addresses.map { ResolvedRecipientKey(it, REVOKED, "", "discovered", true) })
             },
             transport = { message -> sent += message; MailOutcome.Success(MailSendOutcome(true, "")) },
             localKeys = RoomLocalSignerKeys { db },
             accountAddress = "me@example.invalid",
-            accountFingerprint = { "unused" },
+            accountKeys = { org.kysecurity.mail.pgp.AccountKeys(setOf("unused")) },
         )
 
         val outcome = sender.send(MailDraft(to = ALICE, subject = "s", body = "b", mode = "plain"), sign = false)
