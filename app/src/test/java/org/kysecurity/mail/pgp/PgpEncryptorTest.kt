@@ -227,6 +227,18 @@ class PgpEncryptorTest {
         }
     }
 
+    /** The caller sorts recipients by kind of key first; a key that is of another kind by now is refused. */
+    @Test
+    fun aKeyOfAnotherKindThanTheCallerTookItForIsRefused() {
+        val plain = "x".toByteArray()
+        val kinds = listOf("v4", "v4-pqc", "v6", "v6-pqc").associateWith { PgpEncryptor.profileOf(key("$it.pub"))!! }
+        for ((name, own) in kinds) for (expected in kinds.values) {
+            val result = PgpEncryptor.encrypt(plain, listOf(key("$name.pub")), null as org.bouncycastle.openpgp.PGPSecretKeyRing?, expected)
+            if (expected == own) assertTrue(name, result is EncryptResult.Ok)
+            else assertEquals(name, EncryptResult.Failed("a recipient key expired just now; try again"), result)
+        }
+    }
+
     @Test
     fun aMessageNeverMixesKeyVersions() {
         val plain = "x".toByteArray()

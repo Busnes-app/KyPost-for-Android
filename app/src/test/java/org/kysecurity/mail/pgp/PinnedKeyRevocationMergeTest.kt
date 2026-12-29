@@ -153,7 +153,7 @@ class PinnedKeyRevocationMergeTest {
         assertNull(withVerifiedRevocation(public(C), subkeyRevoked(C, NEWEST_SUBKEY, signer = B)))
     }
 
-    private companion object {
+    internal companion object {
         const val ALICE = "alice@example.invalid"
         const val NEWEST_SUBKEY = 1
         /** Two encryption subkeys; the newer one is the one a send picks. */

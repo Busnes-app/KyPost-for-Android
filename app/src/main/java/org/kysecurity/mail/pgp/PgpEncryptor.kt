@@ -54,7 +54,7 @@ internal object PgpEncryptor {
             runCatching { armor.useArmoredStream(::orderedSecretKeyRings)?.firstOrNull() }.getOrNull()
                 ?: return EncryptResult.Failed("the signing key is unusable")
         }
-        return encrypt(plaintext, recipientPublicKeys, ring)
+        return encrypt(plaintext, recipientPublicKeys, ring, expected = null)
     }
 
     fun encrypt(
@@ -65,6 +65,10 @@ internal object PgpEncryptor {
         /** The one ring that signs, or null to encrypt without signing. Only this ring's own
          *  signing key is considered: a historical member is never a fallback. */
         signingRing: PGPSecretKeyRing?,
+        /** What the caller took every one of these keys for. The key that encrypts is picked here, and one
+         *  that was good a moment ago can have expired since: then another kind may be left. Null only for
+         *  the account's own copies. No default, so that no caller forgets it. */
+        expected: KeyProfile?,
     ): EncryptResult = runCatching {
         if (plaintext.size > MAX_DECRYPTED_PLAINTEXT_BYTES) {
             return EncryptResult.Failed("this message is too large to encrypt")
@@ -76,6 +80,10 @@ internal object PgpEncryptor {
         // An unparseable recipient key is a hard failure, never a skip.
         val encryptionKeys = recipientPublicKeys.map { armored ->
             encryptionKeyOf(armored) ?: return EncryptResult.Failed("a recipient key is unusable")
+        }
+
+        if (expected != null && encryptionKeys.any { (primary, key) -> profileOf(primary, key) != expected }) {
+            return EncryptResult.Failed("a recipient key expired just now; try again")
         }
 
         // A v6 key takes a v6 PKESK with SEIPDv2, a v4 key a v3 PKESK with SEIPDv1; RFC 9580 lets no
@@ -152,9 +160,9 @@ internal object PgpEncryptor {
     }.getOrNull()
 
     /** How [encrypt] writes to this key, or null when it can't. */
-    fun profileOf(armoredPublicKey: String): KeyProfile? = encryptionKeyOf(armoredPublicKey)?.let { (primary, key) ->
-        KeyProfile(primary.version, key.isPostQuantum())
-    }
+    fun profileOf(armoredPublicKey: String): KeyProfile? = encryptionKeyOf(armoredPublicKey)?.let { (primary, key) -> profileOf(primary, key) }
+
+    private fun profileOf(primary: PGPPublicKey, key: PGPPublicKey) = KeyProfile(primary.version, key.isPostQuantum())
 
     private fun PGPPublicKey.isPostQuantum(): Boolean = algorithm == PublicKeyAlgorithmTags.MLKEM768_X25519
 

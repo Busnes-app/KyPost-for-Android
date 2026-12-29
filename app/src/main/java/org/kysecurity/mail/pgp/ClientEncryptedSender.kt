@@ -11,6 +11,19 @@ import java.time.ZoneOffset
 /** Discovery found a key whose fingerprint does not match the one pinned to that contact. */
 private const val TIER_KEY_CHANGED = "key_changed"
 
+/** How often one send starts over because a contact's keys changed on this device meanwhile. */
+private const val KEY_CHOICES = 3
+
+/** The relay's caps (`maxClientCiphertextBytes`, `mailmsg.MaxInboundMessageBytes`): all copies of one send
+ *  together, and one copy. */
+private const val MAX_SEND_BYTES = 64L * 1024 * 1024
+private const val MAX_COPY_BYTES = 25L * 1024 * 1024
+
+/** How many attachment bytes a send of this many [copies] can carry; each repeats them in full. The same sum
+ *  as webmail's `encryptedAttachmentBudget`: 16/9 of them reach the wire, and 1 MiB is for all the rest. */
+internal fun encryptedAttachmentBudget(copies: Int): Long =
+    (minOf(MAX_COPY_BYTES * 9 / 16, MAX_SEND_BYTES * 9 / (16 * copies.coerceAtLeast(1))) - 1024 * 1024).coerceAtLeast(0)
+
 /** Every way a client-encrypted send can end. One per row of the compose screen's exit table. */
 internal sealed class ClientSendOutcome {
     /** [scheduledAt] is set when the relay is holding it for later. */
@@ -107,10 +120,28 @@ internal class ClientEncryptedSender(
         val addresses = fields.to + fields.cc + fields.bcc
 
         // Resolve BEFORE unlocking: a send that will be refused anyway must not cost a biometric prompt.
-        var keys = when (val result = recipientKeys(addresses, sign, acceptsV6 = true)) {
-            is RecipientKeys.Ready -> result.byAddress
+        var chosen = when (val result = recipientKeys(addresses, sign, acceptsV6 = true)) {
+            is RecipientKeys.Ready -> result
             is RecipientKeys.Refused -> return result.outcome
         }
+
+        // To and CC share one ciphertext per kind of key: one message can't carry both versions, and a
+        // classical key in it would undo the post-quantum ones. Each BCC gets their own, so no BCC
+        // recipient's key id appears in a packet another recipient can read.
+        fun groupsFor(keys: Map<String, RecipientKey>) =
+            (fields.to + fields.cc).groupBy { keys.getValue(it.lowercase()).profile }.values + fields.bcc.map { listOf(it) }
+
+        /** The refusal when the attachments don't fit every copy, before the work and not as the relay's 413. */
+        fun tooLarge(keys: Map<String, RecipientKey>): ClientSendOutcome? {
+            val copies = groupsFor(keys).size + if (sendAt != null || held) 2 else 1
+            val attached = draft.attachments.sumOf { it.bytes.size.toLong() }
+            val budget = encryptedAttachmentBudget(copies)
+            if (attached <= budget) return null
+            return ClientSendOutcome.EncryptFailed(
+                "the attachments are ${megabytes(attached)} together, and ${megabytes(budget)} fit in a message of $copies encrypted copies",
+            )
+        }
+        tooLarge(chosen.byAddress)?.let { return it }
 
         // The key held here must be the account's before it signs anything. Asked before the
         // prompt, which a refusal would make pointless.
@@ -129,15 +160,32 @@ internal class ClientEncryptedSender(
         }
         // The keys were chosen before anything was known of the vault. Without a v6 key in it, a signed message goes to
         // the recipients' v4 keys instead; when that can't be, this device lacks a key of the account.
-        if (sign && keys.values.any { it.profile.version == 6 } && EnrollmentSession.withSigners { it[6] == null } == true) {
-            keys = when (val result = recipientKeys(addresses, sign, acceptsV6 = false)) {
-                is RecipientKeys.Ready -> result.byAddress
-                is RecipientKeys.Refused -> {
-                    val forWantOfV6 = result.outcome is ClientSendOutcome.KeyChanged || result.outcome is ClientSendOutcome.KeysMissing
-                    return if (forWantOfV6 && account.hasVersion(6)) ClientSendOutcome.KeyNotTheAccounts else result.outcome
+        // And a contact sync can bring a revocation or another pin while the prompt is up or the relay answers. So
+        // the last thing before encryption is to see that the choice still rests on what this device trusts.
+        var choices = 1
+        while (true) {
+            if (sign && chosen.byAddress.values.any { it.profile.version == 6 } &&
+                EnrollmentSession.withSigners { it[6] == null } == true
+            ) {
+                chosen = when (val result = recipientKeys(addresses, sign, acceptsV6 = false)) {
+                    is RecipientKeys.Ready -> result
+                    is RecipientKeys.Refused -> {
+                        val forWantOfV6 = result.outcome is ClientSendOutcome.KeyChanged || result.outcome is ClientSendOutcome.KeysMissing
+                        return if (forWantOfV6 && account.hasVersion(6)) ClientSendOutcome.KeyNotTheAccounts else result.outcome
+                    }
                 }
             }
+            if (trustedKeys(addresses) == chosen.trusted) break
+            if (choices++ == KEY_CHOICES) return ClientSendOutcome.EncryptFailed("a contact's keys are changing right now; try again")
+            chosen = when (val result = recipientKeys(addresses, sign, acceptsV6 = true)) {
+                is RecipientKeys.Ready -> result
+                is RecipientKeys.Refused -> return result.outcome
+            }
         }
+        val keys = chosen.byAddress
+        val groups = groupsFor(keys)
+        tooLarge(keys)?.let { return it }
+
         // Built once and shared by every delivery, so no recipient can receive a subtly different
         // message from another. The Sent copy alone also names who was reached without post-quantum
         // encryption, Bcc included, so it is never what a recipient gets.
@@ -157,12 +205,6 @@ internal class ClientEncryptedSender(
 
         val date = rfc5322Date(sendAt?.atOffset(ZoneOffset.UTC) ?: now())
 
-        // To and CC share one ciphertext per kind of key: one message can't carry both versions, and a
-        // classical key in it would undo the post-quantum ones. Each BCC gets their own, so no BCC
-        // recipient's key id appears in a packet another recipient can read.
-        val groups = (fields.to + fields.cc).groupBy { keys.getValue(it.lowercase()).profile }.values +
-            fields.bcc.map { listOf(it) }
-
         // Scoped to withSigners: the explicit active signers, never a historical member; null means the app locked meanwhile.
         val ciphertexts = EnrollmentSession.withSigners { signers ->
             val ownRing = signers.forOwnCopies(account) ?: return@withSigners EncryptedBundle.Failed(
@@ -171,7 +213,8 @@ internal class ClientEncryptedSender(
             if (ownRing !in account) return@withSigners EncryptedBundle.NotTheAccounts
             val deliveries = groups.map { recipients ->
                 val to = recipients.map { keys.getValue(it.lowercase()) }
-                val version = to.first().profile.version
+                val profile = to.first().profile
+                val version = profile.version
                 val signer = if (sign) signers[version] else null
                 if (sign && signer == null) {
                     // Another device of the account has the key, or no device has.
@@ -180,7 +223,7 @@ internal class ClientEncryptedSender(
                     )
                 }
                 if (signer != null && signer !in account) return@withSigners EncryptedBundle.NotTheAccounts
-                when (val encrypted = PgpEncryptor.encrypt(protectedContent, to.map { it.armored }, signer)) {
+                when (val encrypted = PgpEncryptor.encrypt(protectedContent, to.map { it.armored }, signer, expected = profile)) {
                     is EncryptResult.Failed -> return@withSigners EncryptedBundle.Failed(encrypted.message)
                     is EncryptResult.Ok -> ClientEncryptedDelivery(
                         recipients = recipients,
@@ -198,7 +241,7 @@ internal class ClientEncryptedSender(
             // copy of every message sent, with nothing on screen looking any different.
             val ownKey = PgpEncryptor.ownPublicKey(ownRing)
                 ?: return@withSigners EncryptedBundle.Failed("could not derive this account's own key")
-            val sentCopy = when (val encrypted = PgpEncryptor.encrypt(sentContent, listOf(ownKey), ownRing.takeIf { sign })) {
+            val sentCopy = when (val encrypted = PgpEncryptor.encrypt(sentContent, listOf(ownKey), ownRing.takeIf { sign }, expected = null)) {
                 is EncryptResult.Failed -> return@withSigners EncryptedBundle.Failed(encrypted.message)
                 is EncryptResult.Ok -> encrypted.armored
             }
@@ -243,7 +286,8 @@ internal class ClientEncryptedSender(
     private class RecipientKey(val armored: String, val profile: KeyProfile)
 
     private sealed class RecipientKeys {
-        class Ready(val byAddress: Map<String, RecipientKey>) : RecipientKeys()
+        /** [trusted]: what [trustedKeys] said when these were chosen. */
+        class Ready(val byAddress: Map<String, RecipientKey>, val trusted: Map<String, List<LocalSignerKey>>) : RecipientKeys()
         class Refused(val outcome: ClientSendOutcome) : RecipientKeys()
     }
 
@@ -260,8 +304,14 @@ internal class ClientEncryptedSender(
         is ResolveResult.Failed -> Asked.Refused(ClientSendOutcome.ResolveFailed(result.message))
     }
 
+    /** The keys this device itself holds for [addresses], by lowercase address. */
+    private suspend fun trustedKeys(addresses: List<String>): Map<String, List<LocalSignerKey>> =
+        addresses.associate { address -> address.lowercase() to localKeys.keysFor(address).filter { it.publicKey.isNotBlank() } }
+
     /** Asks for every recipient's key and checks each answer against this device's own pins. */
     private suspend fun recipientKeys(addresses: List<String>, sign: Boolean, acceptsV6: Boolean): RecipientKeys {
+        // Read once, before the relay is asked: [send] compares it again right before it encrypts.
+        val trustedKeys = trustedKeys(addresses)
         val byAddress = when (val asked = ask(KeyQuestion(addresses, sign, acceptsV6))) {
             is Asked.Keys -> asked.byAddress
             is Asked.Refused -> return RecipientKeys.Refused(asked.outcome)
@@ -271,7 +321,7 @@ internal class ClientEncryptedSender(
         // revoked is the reason the send cannot happen. Only pins: the synced fallback key of an
         // unpinned address is not "the key you verified".
         val revoked = addresses.filter { address ->
-            val trusted = localKeys.keysFor(address).filter { it.publicKey.isNotBlank() }
+            val trusted = trustedKeys.getValue(address.lowercase())
             trusted.isNotEmpty() && trusted.all { it.pinned && isPrimaryRevoked(it.publicKey) }
         }
         if (revoked.isNotEmpty()) return RecipientKeys.Refused(ClientSendOutcome.RecipientKeyRevoked(revoked))
@@ -281,7 +331,7 @@ internal class ClientEncryptedSender(
         if (changed.isNotEmpty()) return RecipientKeys.Refused(ClientSendOutcome.KeyChanged(changed))
 
         // The tier above is bookkeeping the relay controls; a pinned fingerprint is not.
-        val pinned = applyPins(addresses, byAddress, sign, acceptsV6)
+        val pinned = applyPins(addresses, byAddress, trustedKeys, sign, acceptsV6)
         pinned.refused?.let { return RecipientKeys.Refused(it) }
         if (pinned.mismatched.isNotEmpty()) return RecipientKeys.Refused(ClientSendOutcome.KeyChanged(pinned.mismatched))
 
@@ -299,7 +349,7 @@ internal class ClientEncryptedSender(
                 ?: return RecipientKeys.Refused(ClientSendOutcome.EncryptFailed("a recipient key is unusable"))
             address.lowercase() to RecipientKey(armored, profile)
         }
-        return RecipientKeys.Ready(ready)
+        return RecipientKeys.Ready(ready, trustedKeys)
     }
 
     /** Relay keys with pinned material substituted in, and the addresses whose pin disagreed. */
@@ -323,6 +373,7 @@ internal class ClientEncryptedSender(
     private suspend fun applyPins(
         addresses: List<String>,
         byAddress: Map<String, ResolvedRecipientKey>,
+        trustedKeys: Map<String, List<LocalSignerKey>>,
         sign: Boolean,
         acceptsV6: Boolean,
     ): PinnedRecipientKeys {
@@ -340,7 +391,7 @@ internal class ClientEncryptedSender(
             // not fingerprint — and treating that as never-pinned let a relay erase an in-person pin
             // by serving a broken key, then substitute any key it liked. A pin we cannot verify is
             // a refusal.
-            val trusted = localKeys.keysFor(address).filter { it.publicKey.isNotBlank() }
+            val trusted = trustedKeys.getValue(lower)
             if (trusted.isEmpty()) continue
             // A revoked key is still the key this device trusts; it just may not be used.
             val recorded = trusted.filterNot { isPrimaryRevoked(it.publicKey) }
@@ -383,6 +434,8 @@ internal class ClientEncryptedSender(
         data class Failed(val message: String) : EncryptedBundle()
         object NotTheAccounts : EncryptedBundle()
     }
+
+    private fun megabytes(bytes: Long): String = String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0))
 
     private fun String.asContentType(): String = if (equals("plain", ignoreCase = true)) "text/plain" else "text/html"
 }

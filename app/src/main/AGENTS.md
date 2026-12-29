@@ -804,6 +804,14 @@ Owns production Android app code and resources.
     `acceptsV6: false`. Only when that v4 key still matches the pin is the v6 key an addition; else it
     is `KeyChanged`. A pin made or confirmed on this device then keeps its v4 key until the new one is
     verified; a merely synced key moves to v6. A failed second ask sends nothing.
+  - The choice of keys rests on what this device trusted when the relay was asked. `send` reads that
+    again (`trustedKeys`) after its last wait, right before it encrypts, and chooses anew when a contact
+    sync changed it meanwhile; after three choices it sends nothing. Put no suspending call between
+    that check and `withSigners`.
+  - `PgpEncryptor.encrypt` picks the subkey itself, so the caller passes the `KeyProfile` it grouped by
+    and a key of another kind by then (one subkey expired) is refused.
+  - Every copy repeats the attachments. `encryptedAttachmentBudget` (the same sum as webmail's, from the
+    relay's 25 MiB per message and 64 MiB per request) refuses too much before the unlock prompt.
   - Two rules make that pin **fail closed**, and both were once open. A pin that will not
     fingerprint is a REFUSAL, not an absence: `ContactMappers.toEntity` stores a relay key verbatim
     when `PgpFingerprint.compute` rejects it (unbound subkey, trailing ring) and keeps the previous

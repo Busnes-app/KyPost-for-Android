@@ -126,7 +126,7 @@ internal fun encryptDraftCopy(
         attachments = draft.attachments.map { OutgoingMimeAttachment(it.name, it.mimeType, it.bytes) },
     ).toByteArray(Charsets.UTF_8)
     try {
-        val result = PgpEncryptor.encrypt(content, listOf(ownKey), signer.takeIf { sign })
+        val result = PgpEncryptor.encrypt(content, listOf(ownKey), signer.takeIf { sign }, expected = null)
         if (result !is EncryptResult.Ok) return null
         return wrapAsPgpMime(OutgoingEnvelope(from, fields.to, emptyList(), date), result.armored)
     } finally {

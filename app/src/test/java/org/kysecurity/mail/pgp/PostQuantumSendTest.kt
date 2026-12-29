@@ -9,6 +9,7 @@ import org.junit.Test
 import org.kysecurity.mail.mail.ClientEncryptedMessage
 import org.kysecurity.mail.mail.MailDraft
 import org.kysecurity.mail.mail.MailOutcome
+import org.kysecurity.mail.mail.OutgoingAttachment
 
 private const val ALICE = "alice@example.invalid"
 private const val BOB = "bob@example.invalid"
@@ -36,6 +37,11 @@ class PostQuantumSendTest {
         EnrollmentSession.putKeyring(requireNotNull(parsePgpKeyring(bytes, active.values.first())))
     }
 
+    private fun revokedByOwner(name: String): String {
+        val ring = requireNotNull(sec(name).toCharArray().useArmoredStream(::orderedSecretKeyRings)).first()
+        return PinnedKeyRevocationMergeTest.revoked(ring, signer = ring)
+    }
+
     private fun keys(vararg of: Pair<String, String>, tier: String = "contact-verified") = ResolveResult.Success(
         of.flatMap { (address, armored) -> resolvedAll(listOf(address), armored, tier).results },
     )
@@ -52,9 +58,12 @@ class PostQuantumSendTest {
         bcc: String = "",
         sign: Boolean = true,
         sendAt: java.time.Instant? = null,
+        attached: Int = 0,
+        trusted: FakePinnedKeys = FakePinnedKeys(pins),
     ): ClientSendOutcome = runBlocking {
-        ClientEncryptedSender(opener, resolver, transport, FakePinnedKeys(pins), "me@example.invalid", { account })
-            .send(MailDraft(to = to, cc = cc, bcc = bcc, subject = "Subject", body = "<p>Body</p>", mode = "html"), sign, sendAt)
+        val files = if (attached == 0) emptyList() else listOf(OutgoingAttachment("a.bin", "application/octet-stream", ByteArray(attached)))
+        ClientEncryptedSender(opener, resolver, transport, trusted, "me@example.invalid", { account })
+            .send(MailDraft(to = to, cc = cc, bcc = bcc, subject = "Subject", body = "<p>Body</p>", mode = "html", attachments = files), sign, sendAt)
     }
 
     private fun sent(outcome: ClientSendOutcome): ClientEncryptedMessage {
@@ -236,6 +245,92 @@ class PostQuantumSendTest {
         val message = sent(send(resolver, pins = pinned("v4")))
 
         assertTrue(read("v6-pqc", message.deliveries.single().ciphertext, signer = "v6-pqc") != null)
+    }
+
+    /** A contact sync runs beside a send: what it changes while the prompt is up or the relay answers counts. */
+    @Test
+    fun aKeyRevokedOrReplacedWhileTheSendWaitsIsNotUsed() {
+        val revoked = LocalSignerKey(revokedByOwner("v4"), confirmed = true, pinned = true)
+        val other = LocalSignerKey(pub("v4-pqc"), confirmed = true, pinned = true)
+        for ((now, expected) in listOf(
+            revoked to ClientSendOutcome.RecipientKeyRevoked(listOf(ALICE)),
+            other to ClientSendOutcome.KeyChanged(listOf(ALICE)),
+        )) for (whilePrompted in listOf(true, false)) {
+            EnrollmentSession.clear()
+            if (!whilePrompted) hold("v4")
+            val trusted = FakePinnedKeys(pinned("v4", confirmed = true, pinned = true))
+            val change = { trusted.byAddress = mapOf(ALICE to listOf(now)) }
+            val opener = FakeVaultOpener(keyToHold = null, during = { hold("v4"); change() })
+            val resolver = FakeRecipientKeyResolver(keys(ALICE to pub("v4")))
+            if (!whilePrompted) resolver.during = { change() }
+
+            assertEquals(expected, send(resolver, account = v4Only, opener = opener, trusted = trusted))
+            assertEquals(if (whilePrompted) 1 else 0, opener.opened)
+        }
+        assertTrue(transport.sent.isEmpty())
+    }
+
+    /** The same while the relay is asked for the older key. */
+    @Test
+    fun aKeyRevokedDuringTheSecondQuestionIsNotUsed() {
+        hold("v4", "v6")
+        val trusted = FakePinnedKeys(pinned("v4", confirmed = true, pinned = true))
+        val resolver = FakeRecipientKeyResolver(keys(ALICE to pub("v6-pqc"))).apply {
+            withoutV6 = keys(ALICE to pub("v4"))
+            during = { if (!it.acceptsV6) trusted.byAddress = mapOf(ALICE to listOf(LocalSignerKey(revokedByOwner("v4"), confirmed = true, pinned = true))) }
+        }
+
+        assertEquals(ClientSendOutcome.RecipientKeyRevoked(listOf(ALICE)), send(resolver, trusted = trusted))
+        assertTrue(transport.sent.isEmpty())
+    }
+
+    /** A key verified meanwhile is the one used, not a reason to fail. */
+    @Test
+    fun aKeyVerifiedWhileTheSendWaitsIsUsed() {
+        val trusted = FakePinnedKeys(pinned("v4"))
+        val opener = FakeVaultOpener(keyToHold = null, during = { hold("v4", "v6"); trusted.byAddress = pinned("v4", confirmed = true) })
+        val resolver = FakeRecipientKeyResolver(keys(ALICE to pub("v6-pqc"))).apply { withoutV6 = keys(ALICE to pub("v4")) }
+
+        val message = sent(send(resolver, opener = opener, trusted = trusted))
+
+        assertTrue(read("v4", message.deliveries.single().ciphertext, signer = "v4-pqc") != null)
+    }
+
+    @Test
+    fun keysThatNeverStopChangingSendNothing() {
+        hold("v4", "v6")
+        val trusted = FakePinnedKeys()
+        var turn = 0
+        val resolver = FakeRecipientKeyResolver(keys(ALICE to pub("v6-pqc"))).apply {
+            withoutV6 = keys(ALICE to pub("v4"))
+            during = { if (it.acceptsV6) trusted.byAddress = if (turn++ % 2 == 0) pinned("v4") else emptyMap() }
+        }
+
+        val outcome = send(resolver, trusted = trusted)
+
+        assertTrue("$outcome", outcome is ClientSendOutcome.EncryptFailed)
+        assertEquals(3, resolver.questions.count { it.acceptsV6 })
+        assertTrue(transport.sent.isEmpty())
+    }
+
+    /** Every copy repeats the attachments, and the relay refuses a request over 64 MiB. */
+    @Test
+    fun attachmentsThatDoNotFitEveryCopyAreRefusedBeforeThePrompt() {
+        // Webmail's figures for 1, 2, 3, 4 and 40 copies.
+        assertEquals(
+            listOf(13_697_024L, 13_697_024L, 11_534_336L, 8_388_608L, 0L),
+            listOf(1, 2, 3, 4, 40).map(::encryptedAttachmentBudget),
+        )
+        val resolver = FakeRecipientKeyResolver(keys(ALICE to pub("v6-pqc"), "bob@example.invalid" to pub("v4"), "cy@example.invalid" to pub("v4-pqc")))
+        val opener = FakeVaultOpener()
+
+        val outcome = send(resolver, opener = opener, cc = "bob@example.invalid, cy@example.invalid", attached = 8_388_609)
+
+        assertEquals(
+            ClientSendOutcome.EncryptFailed("the attachments are 8.0 MB together, and 8.0 MB fit in a message of 4 encrypted copies"),
+            outcome,
+        )
+        assertEquals(0, opener.opened)
     }
 
     /** The v6 key is an addition only while the known v4 key is still there. */

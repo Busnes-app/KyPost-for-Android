@@ -94,14 +94,15 @@ encryption**.
 
 ### OpenPGP's own construction (SHA-1 MDC, CFB, PKCS#1 v1.5)
 
-New messages use SEIPD v1: AES-256 in OpenPGP CFB mode, with a SHA-1 modification detection code,
+A message to a v6 key uses SEIPD v2 (AES-256 in OCB mode). A message to a v4 key uses SEIPD v1:
+AES-256 in OpenPGP CFB mode, with a SHA-1 modification detection code,
 and RSA recipients get the session key with PKCS#1 v1.5 padding. These are fixed by the OpenPGP
 format that recipients support today. RFC 9580's SEIPD v2 (AEAD) is not supported by GnuPG, so
-using it would make mail unreadable for most recipients. The MDC is not a signature: its security
+using it for v4 keys would make mail unreadable for most of their owners. The MDC is not a signature: its security
 does not rest on SHA-1 collision resistance, which is what makes SHA-1 unacceptable for
 signatures. Integrity failures fail closed and zero the plaintext, including thrown AEAD failures during streaming or final verification (`PgpDecryptor.kt`). Bouncy
-Castle's PKCS#1 v1.5 decoding is the library's own. Upgrade path: send SEIPD v2 when every
-recipient key advertises it.
+Castle's PKCS#1 v1.5 decoding is the library's own. Upgrade path: send SEIPD v2 to v4
+keys that advertise it.
 
 ### Android Keystore OAEP (MGF1-SHA-1)
 

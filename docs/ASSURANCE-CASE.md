@@ -163,8 +163,9 @@ The full list, with costs, is in [SECURITY.md](../SECURITY.md). The largest:
   would lose a held key or revocation never replaces one; [migration guidance](../SECURITY.md#openpgp-strength-and-existing-keys)
   explains how to retain archives. By default old mail still decrypts with short keys and
   64-bit-block ciphers; [STRONG-CRYPTO.md](STRONG-CRYPTO.md) states the risk, and "Refuse legacy
-  encryption" closes it. New messages use SEIPD v1 (SHA-1 MDC, CFB) because recipients do not yet
-  read SEIPD v2. TLS 1.2 handshake signature algorithms are Conscrypt's, not the app's.
+  encryption" closes it. Messages to v4 keys use SEIPD v1 (SHA-1 MDC, CFB) because their owners'
+  programs may not read SEIPD v2; messages to v6 keys use SEIPD v2 (OCB). TLS 1.2 handshake
+  signature algorithms are Conscrypt's, not the app's.
 - FCM payloads are readable by the push relay and Google; with Content Preview on, they include
   the sender and subject.
 - ZXing processes camera frames locally for pairing and PGP key verification.
