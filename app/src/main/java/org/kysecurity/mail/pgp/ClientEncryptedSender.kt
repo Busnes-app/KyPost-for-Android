@@ -22,7 +22,7 @@ private const val MAX_COPY_BYTES = 25L * 1024 * 1024
 /** How many attachment bytes a send of this many [copies] can carry; each repeats them in full. The same sum
  *  as webmail's `encryptedAttachmentBudget`: 16/9 of them reach the wire, and 1 MiB is for all the rest. */
 internal fun encryptedAttachmentBudget(copies: Int): Long =
-    (minOf(MAX_COPY_BYTES * 9 / 16, MAX_SEND_BYTES * 9 / (16 * copies.coerceAtLeast(1))) - 1024 * 1024).coerceAtLeast(0)
+    (minOf(MAX_COPY_BYTES * 9 / 16, MAX_SEND_BYTES * 9 / (16L * copies.coerceAtLeast(1))) - 1024 * 1024).coerceAtLeast(0)
 
 /** Every way a client-encrypted send can end. One per row of the compose screen's exit table. */
 internal sealed class ClientSendOutcome {
@@ -132,8 +132,8 @@ internal class ClientEncryptedSender(
             (fields.to + fields.cc).groupBy { keys.getValue(it.lowercase()).profile }.values + fields.bcc.map { listOf(it) }
 
         /** The refusal when the attachments don't fit every copy, before the work and not as the relay's 413. */
-        fun tooLarge(keys: Map<String, RecipientKey>): ClientSendOutcome? {
-            val copies = groupsFor(keys).size + if (sendAt != null || held) 2 else 1
+        fun tooLarge(groups: Int): ClientSendOutcome? {
+            val copies = groups + if (sendAt != null || held) 2 else 1
             val attached = draft.attachments.sumOf { it.bytes.size.toLong() }
             val budget = encryptedAttachmentBudget(copies)
             if (attached <= budget) return null
@@ -141,7 +141,9 @@ internal class ClientEncryptedSender(
                 "the attachments are ${megabytes(attached)} together, and ${megabytes(budget)} fit in a message of $copies encrypted copies",
             )
         }
-        tooLarge(chosen.byAddress)?.let { return it }
+        // The keys can still change below, and with them the number of copies. Before the prompt only what no
+        // choice of keys can fit is refused: To and CC in one copy.
+        tooLarge(fields.bcc.size + if (fields.to.isEmpty() && fields.cc.isEmpty()) 0 else 1)?.let { return it }
 
         // The key held here must be the account's before it signs anything. Asked before the
         // prompt, which a refusal would make pointless.
@@ -184,7 +186,7 @@ internal class ClientEncryptedSender(
         }
         val keys = chosen.byAddress
         val groups = groupsFor(keys)
-        tooLarge(keys)?.let { return it }
+        tooLarge(groups.size)?.let { return it }
 
         // Built once and shared by every delivery, so no recipient can receive a subtly different
         // message from another. The Sent copy alone also names who was reached without post-quantum
@@ -257,6 +259,10 @@ internal class ClientEncryptedSender(
         }
         val (deliveries, sentCopyArmored, draftCopy) = bundle
 
+        // Encrypting takes time too. This is the moment the send is decided on: what changes later comes after it.
+        if (trustedKeys(addresses) != chosen.trusted) {
+            return ClientSendOutcome.EncryptFailed("a contact's key changed just now; try again")
+        }
         val outcome = transport.send(
             ClientEncryptedMessage(
                 from = from,
@@ -304,9 +310,9 @@ internal class ClientEncryptedSender(
         is ResolveResult.Failed -> Asked.Refused(ClientSendOutcome.ResolveFailed(result.message))
     }
 
-    /** The keys this device itself holds for [addresses], by lowercase address. */
+    /** The keys this device itself holds for [addresses] at one moment, by lowercase address. */
     private suspend fun trustedKeys(addresses: List<String>): Map<String, List<LocalSignerKey>> =
-        addresses.associate { address -> address.lowercase() to localKeys.keysFor(address).filter { it.publicKey.isNotBlank() } }
+        localKeys.keysForAll(addresses).entries.associate { (address, keys) -> address.lowercase() to keys.filter { it.publicKey.isNotBlank() } }
 
     /** Asks for every recipient's key and checks each answer against this device's own pins. */
     private suspend fun recipientKeys(addresses: List<String>, sign: Boolean, acceptsV6: Boolean): RecipientKeys {

@@ -807,11 +807,14 @@ Owns production Android app code and resources.
   - The choice of keys rests on what this device trusted when the relay was asked. `send` reads that
     again (`trustedKeys`) after its last wait, right before it encrypts, and chooses anew when a contact
     sync changed it meanwhile; after three choices it sends nothing. Put no suspending call between
-    that check and `withSigners`.
+    that check and `withSigners`. It reads them once more when the message is encrypted, right before
+    the transport, and sends nothing if they changed. Each read is one database transaction for all
+    recipients (`keysForAll`), never one per address.
   - `PgpEncryptor.encrypt` picks the subkey itself, so the caller passes the `KeyProfile` it grouped by
     and a key of another kind by then (one subkey expired) is refused.
   - Every copy repeats the attachments. `encryptedAttachmentBudget` (the same sum as webmail's, from the
-    relay's 25 MiB per message and 64 MiB per request) refuses too much before the unlock prompt.
+    relay's 25 MiB per message and 64 MiB per request) is measured against the copies of the final
+    keys. Before the unlock prompt only what fits under no choice of keys is refused.
   - Two rules make that pin **fail closed**, and both were once open. A pin that will not
     fingerprint is a REFUSAL, not an absence: `ContactMappers.toEntity` stores a relay key verbatim
     when `PgpFingerprint.compute` rejects it (unbound subkey, trailing ring) and keeps the previous

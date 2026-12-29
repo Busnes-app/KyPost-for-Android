@@ -1,6 +1,7 @@
 package org.kysecurity.mail.contacts
 
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.bouncycastle.bcpg.ArmoredOutputStream
@@ -14,6 +15,7 @@ import org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder
 import org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider
 import org.bouncycastle.openpgp.operator.bc.BcPGPKeyPair
 import org.kysecurity.mail.data.AppDatabase
+import org.kysecurity.mail.data.RecipientPinEntity
 import org.kysecurity.mail.mail.ClientEncryptedMessage
 import org.kysecurity.mail.mail.MailDraft
 import org.kysecurity.mail.mail.MailOutcome
@@ -32,6 +34,10 @@ import org.kysecurity.mail.pgp.VaultOpener
 import org.kysecurity.mail.pgp.VaultRecordKind
 import org.kysecurity.mail.pgp.signatureStateFor
 import org.kysecurity.mail.pgp.signerKeyIdsOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -169,6 +175,29 @@ class RecipientPinRetentionTest {
         emptyList(),
         RoomLocalSignerKeys { db }.keysFor(ALICE),
     )
+
+    /** A sync that replaces several pins together is seen for all of a message's recipients or for none. */
+    @Test
+    fun theKeysOfSeveralRecipients_areReadAsTheyWereAtOneMoment() = runBlocking {
+        val addresses = (1..12).map { "person$it@example.invalid" }
+        suspend fun pinAll(key: String) = db.withTransaction {
+            db.recipientPinDao().clearAll()
+            db.recipientPinDao().upsertAll(addresses.map { RecipientPinEntity(it, requireNotNull(PgpFingerprint.compute(key)), key, true) })
+        }
+        pinAll(KEY_A)
+        val writer = launch(Dispatchers.IO) {
+            while (isActive) { pinAll(KEY_B); pinAll(KEY_A) }
+        }
+        try {
+            repeat(100) {
+                val read = RoomLocalSignerKeys { db }.keysForAll(addresses)
+                assertEquals(addresses.toSet(), read.keys)
+                assertEquals("one key for everybody", 1, read.values.map { it.single().publicKey }.distinct().size)
+            }
+        } finally {
+            writer.cancelAndJoin()
+        }
+    }
 
     @Test
     fun aQrKeySavedWithoutVerifying_isSeenBefore_neverConfirmed() = runBlocking {

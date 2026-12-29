@@ -313,9 +313,23 @@ class PostQuantumSendTest {
         assertTrue(transport.sent.isEmpty())
     }
 
+    /** Read when the keys are chosen, before encryption, and once more when the message is ready to leave. */
+    @Test
+    fun aKeyThatChangesDuringEncryptionSendsNothing() {
+        hold("v4")
+        val trusted = FakePinnedKeys(pinned("v4", confirmed = true, pinned = true))
+        trusted.before = { if (it == 3) trusted.byAddress = mapOf(ALICE to listOf(LocalSignerKey(revokedByOwner("v4"), confirmed = true, pinned = true))) }
+
+        val outcome = send(FakeRecipientKeyResolver(keys(ALICE to pub("v4"))), account = v4Only, trusted = trusted)
+
+        assertEquals(ClientSendOutcome.EncryptFailed("a contact's key changed just now; try again"), outcome)
+        assertEquals(3, trusted.snapshots)
+        assertTrue(transport.sent.isEmpty())
+    }
+
     /** Every copy repeats the attachments, and the relay refuses a request over 64 MiB. */
     @Test
-    fun attachmentsThatDoNotFitEveryCopyAreRefusedBeforeThePrompt() {
+    fun attachmentsThatDoNotFitEveryCopyAreRefused() {
         // Webmail's figures for 1, 2, 3, 4 and 40 copies.
         assertEquals(
             listOf(13_697_024L, 13_697_024L, 11_534_336L, 8_388_608L, 0L),
@@ -324,13 +338,33 @@ class PostQuantumSendTest {
         val resolver = FakeRecipientKeyResolver(keys(ALICE to pub("v6-pqc"), "bob@example.invalid" to pub("v4"), "cy@example.invalid" to pub("v4-pqc")))
         val opener = FakeVaultOpener()
 
-        val outcome = send(resolver, opener = opener, cc = "bob@example.invalid, cy@example.invalid", attached = 8_388_609)
-
+        // No choice of keys makes room for this one, so nobody is asked to unlock for it.
         assertEquals(
-            ClientSendOutcome.EncryptFailed("the attachments are 8.0 MB together, and 8.0 MB fit in a message of 4 encrypted copies"),
-            outcome,
+            ClientSendOutcome.EncryptFailed("the attachments are 13.1 MB together, and 13.1 MB fit in a message of 2 encrypted copies"),
+            send(resolver, opener = opener, cc = "bob@example.invalid, cy@example.invalid", attached = 13_697_025),
         )
         assertEquals(0, opener.opened)
+
+        hold("v4", "v6")
+        assertEquals(
+            ClientSendOutcome.EncryptFailed("the attachments are 8.0 MB together, and 8.0 MB fit in a message of 4 encrypted copies"),
+            send(resolver, opener = opener, cc = "bob@example.invalid, cy@example.invalid", attached = 8_388_609),
+        )
+        assertTrue(transport.sent.isEmpty())
+    }
+
+    /** Without the v6 key here both are reached by v4, in one copy, which has room for more than two have. */
+    @Test
+    fun attachmentsAreMeasuredAgainstTheCopiesThatAreSent() {
+        hold("v4")
+        val bob = "bob@example.invalid"
+        val resolver = FakeRecipientKeyResolver(keys(ALICE to pub("v6-pqc"), bob to pub("v4"))).apply {
+            withoutV6 = keys(ALICE to pub("v4"), bob to pub("v4"))
+        }
+
+        val message = sent(send(resolver, account = v4Only, cc = bob, attached = 12 * 1024 * 1024))
+
+        assertEquals(listOf(ALICE, bob), message.deliveries.single().recipients)
     }
 
     /** The v6 key is an addition only while the known v4 key is still there. */

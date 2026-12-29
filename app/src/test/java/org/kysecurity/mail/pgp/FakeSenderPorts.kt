@@ -73,6 +73,15 @@ internal class FakePinnedKeys(
 ) : LocalSignerKeyLookup {
     override suspend fun keysFor(address: String): List<LocalSignerKey> =
         byAddress[address.lowercase()].orEmpty()
+
+    /** How often all of a message's keys were read together, and what happens elsewhere before each time. */
+    var snapshots = 0
+    var before: (Int) -> Unit = {}
+
+    override suspend fun keysForAll(addresses: List<String>): Map<String, List<LocalSignerKey>> {
+        before(++snapshots)
+        return super.keysForAll(addresses)
+    }
 }
 
 /** The same primary key with every subkey removed: it fingerprints identically but, the primary
