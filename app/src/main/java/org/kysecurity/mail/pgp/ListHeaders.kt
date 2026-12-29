@@ -101,7 +101,19 @@ internal fun Email.withHeader(header: ListHeader, noSubject: String): Email = co
  *  with the key that opened them: [EnrollmentSession.clear] calls [forget]. */
 internal object ListHeaders {
     /** A null value: read, and nothing to show. */
-    private val held = LinkedHashMap<HeaderKey, ListHeader?>()
+    private val kept = LinkedHashMap<HeaderKey, ListHeader?>()
+
+    /** The [EnrollmentSession.epoch] [kept] was read under. */
+    private var keptUnder = 0L
+
+    /** Only what the key held now opened. Call it under this object's lock. */
+    private val held: LinkedHashMap<HeaderKey, ListHeader?>
+        get() {
+            val epoch = EnrollmentSession.epoch
+            if (keptUnder != epoch) kept.clear()
+            keptUnder = epoch
+            return kept
+        }
 
     @Synchronized
     fun get(key: HeaderKey): ListHeader? = held[key]
@@ -112,7 +124,8 @@ internal object ListHeaders {
     /** False, keeping nothing, when the key was cleared or replaced since [epoch] was read. */
     @Synchronized
     fun put(key: HeaderKey, header: ListHeader?, epoch: Long): Boolean {
-        if (EnrollmentSession.epoch != epoch) return false
+        val held = held
+        if (keptUnder != epoch) return false
         held.remove(key)
         held[key] = header
         if (held.size > LIST_HEADERS_KEPT) held.remove(held.keys.first())
@@ -132,7 +145,7 @@ internal object ListHeaders {
     }
 
     fun forget() {
-        synchronized(this) { held.clear() }
+        synchronized(this) { kept.clear() }
         whenForgotten.forEach { it() }
     }
 }

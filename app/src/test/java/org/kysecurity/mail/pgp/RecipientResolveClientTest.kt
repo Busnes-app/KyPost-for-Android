@@ -24,7 +24,7 @@ class RecipientResolveClientTest {
         ]}"""
         val client = RecipientResolveClient(callFactory = FakeCallFactory { request -> response(request, body, 200) })
 
-        val results = (client.resolve("https://relay.example.com/", "d", "s", listOf("a@example.invalid", "b@example.invalid", "c@example.invalid")) as ResolveResult.Success).results
+        val results = (client.resolve("https://relay.example.com/", "d", "s", KeyQuestion(listOf("a@example.invalid", "b@example.invalid", "c@example.invalid"), sign = true)) as ResolveResult.Success).results
 
         assertEquals(listOf("expired", "revoked", "tier-from-the-future"), results.map { it.tier })
         assertEquals(listOf(false, false, true), results.map { it.usable })
@@ -43,7 +43,7 @@ class RecipientResolveClientTest {
             "https://relay.example.com/",
             "device-1",
             "secret-1",
-            listOf("alice@example.invalid", "bob@example.invalid"),
+            KeyQuestion(listOf("alice@example.invalid", "bob@example.invalid"), sign = true, acceptsV6 = false),
         )
 
         val results = (result as ResolveResult.Success).results
@@ -59,6 +59,11 @@ class RecipientResolveClientTest {
         assertEquals("POST", sent.method)
         assertEquals("device-1", sent.header(HEADER_DEVICE_ID))
         assertEquals("secret-1", sent.header(HEADER_DEVICE_SECRET))
+        // Both always named: the server's own default for a missing one is another.
+        assertEquals(
+            """{"addresses":["alice@example.invalid","bob@example.invalid"],"sign":true,"acceptsV6":false}""",
+            okio.Buffer().also { sent.body!!.writeTo(it) }.readUtf8(),
+        )
     }
 
     /** The account is not client-protected, so the server encrypts on its own and this endpoint is
@@ -68,7 +73,7 @@ class RecipientResolveClientTest {
         val body = """{"error":"this account's PGP key is not client-protected; the server encrypts on its own"}"""
         val client = RecipientResolveClient(callFactory = FakeCallFactory { request -> response(request, body, 409) })
 
-        val result = client.resolve("https://relay.example.com", "d", "s", listOf("a@example.invalid"))
+        val result = client.resolve("https://relay.example.com", "d", "s", KeyQuestion(listOf("a@example.invalid"), sign = true))
 
         assertTrue("expected NotClientProtected, got $result", result is ResolveResult.NotClientProtected)
     }
@@ -78,7 +83,7 @@ class RecipientResolveClientTest {
         val body = """{"error":"too many addresses (maximum 500)"}"""
         val client = RecipientResolveClient(callFactory = FakeCallFactory { request -> response(request, body, 413) })
 
-        val result = client.resolve("https://relay.example.com", "d", "s", listOf("a@example.invalid"))
+        val result = client.resolve("https://relay.example.com", "d", "s", KeyQuestion(listOf("a@example.invalid"), sign = true))
 
         assertTrue("expected TooMany, got $result", result is ResolveResult.TooMany)
     }
@@ -91,7 +96,7 @@ class RecipientResolveClientTest {
             callFactory = FakeCallFactory { request -> response(request, "failed to open contacts store", 500) },
         )
 
-        val result = client.resolve("https://relay.example.com", "d", "s", listOf("a@example.invalid"))
+        val result = client.resolve("https://relay.example.com", "d", "s", KeyQuestion(listOf("a@example.invalid"), sign = true))
 
         assertTrue("expected Failed, got $result", result is ResolveResult.Failed)
     }
@@ -101,7 +106,7 @@ class RecipientResolveClientTest {
         val callFactory = FakeCallFactory { request -> response(request, "{}", 200) }
         val client = RecipientResolveClient(callFactory = callFactory)
 
-        val result = client.resolve("https://relay.example.com", "d", "s", emptyList())
+        val result = client.resolve("https://relay.example.com", "d", "s", KeyQuestion(emptyList(), sign = true))
 
         assertEquals(emptyList<ResolvedRecipientKey>(), (result as ResolveResult.Success).results)
         assertTrue("no addresses is a local answer", callFactory.requests.isEmpty())
@@ -111,7 +116,7 @@ class RecipientResolveClientTest {
     fun malformedBodyIsFailed() = runBlocking {
         val client = RecipientResolveClient(callFactory = FakeCallFactory { request -> response(request, "not json", 200) })
 
-        val result = client.resolve("https://relay.example.com", "d", "s", listOf("a@example.invalid"))
+        val result = client.resolve("https://relay.example.com", "d", "s", KeyQuestion(listOf("a@example.invalid"), sign = true))
 
         assertTrue("expected Failed, got $result", result is ResolveResult.Failed)
     }
@@ -120,7 +125,7 @@ class RecipientResolveClientTest {
     fun aFullLookupLimitIsSaidInItsOwnWords() = runBlocking {
         fun resolve(body: String) = runBlocking {
             RecipientResolveClient(callFactory = FakeCallFactory { request -> response(request, body, 429) })
-                .resolve("https://relay.example.com/", "d", "s", listOf("a@example.invalid"))
+                .resolve("https://relay.example.com/", "d", "s", KeyQuestion(listOf("a@example.invalid"), sign = true))
         }
         assertEquals(ResolveResult.TooMany(org.kysecurity.mail.mail.KEY_LOOKUP_LIMIT_MESSAGE), resolve("""{"code":"key_lookup_limit"}"""))
         assertTrue(resolve("locked out") is ResolveResult.Failed)

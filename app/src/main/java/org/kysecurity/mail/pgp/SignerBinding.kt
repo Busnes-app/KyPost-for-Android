@@ -113,6 +113,10 @@ internal data class LocalSignerKey(val publicKey: String, val confirmed: Boolean
 internal fun interface LocalSignerKeyLookup {
     /** Empty when this device holds no key for [address] — including when [address] is blank. */
     suspend fun keysFor(address: String): List<LocalSignerKey>
+
+    /** [keysFor] each of [addresses], as they all were at one moment. This default is only for a lookup whose
+     *  keys can't change between two reads. */
+    suspend fun keysForAll(addresses: List<String>): Map<String, List<LocalSignerKey>> = addresses.associateWith { keysFor(it) }
 }
 
 /** Local keys win. With none, a relay key can show a signature is bad, never that the sender is

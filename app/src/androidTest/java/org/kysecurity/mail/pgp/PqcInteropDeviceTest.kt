@@ -29,6 +29,17 @@ class PqcInteropDeviceTest {
         assertFalse(PgpDecryptor.verifyDetached(key, bytes("message.txt") + 1, text("v6-pqc.sig.asc"), emptyList()).valid)
     }
 
+    /** Key encapsulation, AEAD and the ML-DSA signature are all made by this runtime here. */
+    @Test fun rfc9980EncryptsAndSignsWithoutTheAndroidJceProvider() {
+        val key = text("v6-pqc.pub.asc")
+        val sealed = PgpEncryptor.encrypt(bytes("message.txt"), listOf(key), text("v6-pqc.sec.asc").toCharArray())
+        assertTrue("$sealed", sealed is EncryptResult.Ok)
+        val result = PgpDecryptor.decrypt(text("v6-pqc.sec.asc").toCharArray(), (sealed as EncryptResult.Ok).armored, listOf(key), true)
+        assertTrue("$result", result is DecryptResult.Ok)
+        assertArrayEquals(bytes("message.txt"), (result as DecryptResult.Ok).plaintext)
+        assertTrue("${result.signature}", result.signature.valid)
+    }
+
     @Test fun xwingGoEnvelopeAndSasMatchOnAndroid() {
         val vector = Json.parseToJsonElement(text("device-envelope-xwing.json")).jsonObject
         fun field(name: String) = vector.getValue(name).jsonPrimitive.content

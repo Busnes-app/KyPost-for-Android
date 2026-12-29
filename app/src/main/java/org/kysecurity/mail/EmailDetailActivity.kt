@@ -1196,7 +1196,7 @@ class EmailDetailActivity : LockedActivity() {
         }
         val rememberAs = rememberedAttendee(event) ?: attendee
         // The reply is readable, so nobody on this server may get it. Nothing else has asked yet.
-        val checked = pgp.hostedCheck(listOf(event.organizer))
+        val checked = pgp.hostedCheck(listOf(event.organizer), sign = false)
         val permitted = if (checked.account == account) org.kysecurity.mail.pgp.readableReply(checked.check) else org.kysecurity.mail.pgp.ReadableReply.UNKNOWN
         if (permitted != org.kysecurity.mail.pgp.ReadableReply.ALLOWED) {
             if (!isFinishing && !isDestroyed) explainNoMailReply(permitted, event.organizer)

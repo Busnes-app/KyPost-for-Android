@@ -32,7 +32,7 @@ class ClientEncryptedSenderTest {
         transport = transport,
         localKeys = localKeys,
         accountAddress = accountAddress,
-        accountFingerprint = askAccount,
+        accountKeys = { askAccount()?.let { AccountKeys(setOf(it)) } },
     )
 
     private fun draft(to: String = "alice@example.invalid", cc: String = "", bcc: String = "", subject: String = "Subject") =

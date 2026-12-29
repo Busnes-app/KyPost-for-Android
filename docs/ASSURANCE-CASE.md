@@ -163,8 +163,9 @@ The full list, with costs, is in [SECURITY.md](../SECURITY.md). The largest:
   would lose a held key or revocation never replaces one; [migration guidance](../SECURITY.md#openpgp-strength-and-existing-keys)
   explains how to retain archives. By default old mail still decrypts with short keys and
   64-bit-block ciphers; [STRONG-CRYPTO.md](STRONG-CRYPTO.md) states the risk, and "Refuse legacy
-  encryption" closes it. New messages use SEIPD v1 (SHA-1 MDC, CFB) because recipients do not yet
-  read SEIPD v2. TLS 1.2 handshake signature algorithms are Conscrypt's, not the app's.
+  encryption" closes it. Messages to v4 keys use SEIPD v1 (SHA-1 MDC, CFB) because their owners'
+  programs may not read SEIPD v2; messages to v6 keys use SEIPD v2 (OCB). TLS 1.2 handshake
+  signature algorithms are Conscrypt's, not the app's.
 - FCM payloads are readable by the push relay and Google; with Content Preview on, they include
   the sender and subject.
 - ZXing processes camera frames locally for pairing and PGP key verification.
@@ -216,7 +217,14 @@ bytes under the existing authenticated vault record. Larger ring/v6 caps stay bo
 A stored ring or one-key record is replaced only by a delivered ring that matches the server's
 delivery record, has a higher generation, and keeps every held key, secret part and revocation;
 any doubt refuses and changes nothing (`pgp/KeyringSuccession.kt`, `KeyringSuccessionTest`). The read capability claim on enrollment-key
-publication does not authorize a server switch or prove import; P4 and server-side gates own that.
+publication does not authorize a server switch or prove import; server-side gates own that.
+
+A send may use v6 keys (`PostQuantumSendTest`, `PgpEncryptorTest`). The server chooses which of a
+recipient's keys to name, so it could name a classical one: a delivery to that key is never shared
+with post-quantum recipients, and the Sent copy records the addresses it was used for. A v6 key
+beside a pinned v4 key is taken only while the v4 key still matches, and never replaces one that was
+verified on this device. The server's word that every device reads v6 only chooses between two keys
+held here and named by the account; it can't add a key to the user's own copies.
 
 The message list decrypts the subject and sender name of the rows on screen with a key the user has
 already unlocked, never by asking for it. They stay in memory, separate per account, are erased with

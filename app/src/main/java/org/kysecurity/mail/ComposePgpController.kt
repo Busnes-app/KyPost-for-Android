@@ -10,9 +10,11 @@ import org.kysecurity.mail.mail.mailAccount
 import org.kysecurity.mail.mail.mailAddress
 import org.kysecurity.mail.mail.mailDomain
 import org.kysecurity.mail.mail.splitRecipients
+import org.kysecurity.mail.pgp.AccountKeys
 import org.kysecurity.mail.pgp.CheckedRecipients
 import org.kysecurity.mail.pgp.EnrollmentVault
 import org.kysecurity.mail.pgp.HostedCheck
+import org.kysecurity.mail.pgp.accountKeysFromBootstrap
 import org.kysecurity.mail.pgp.hostedCheckOf
 import org.kysecurity.mail.pgp.PgpBootstrapClient
 import org.kysecurity.mail.pgp.PgpBootstrapResult
@@ -20,7 +22,6 @@ import org.kysecurity.mail.pgp.PgpComposeState
 import org.kysecurity.mail.pgp.RecipientKeyClient
 import org.kysecurity.mail.pgp.RecipientKeyResult
 import org.kysecurity.mail.pgp.isEnrolled
-import org.kysecurity.mail.pgp.ownFingerprintFromBootstrap
 import org.kysecurity.mail.pgp.pgpComposeStateOf
 import org.kysecurity.mail.pgp.probeEnrollment
 import org.kysecurity.mail.push.PairingData
@@ -87,11 +88,11 @@ class ComposePgpController(
     /** Every address this account sends as; empty when unknown. */
     suspend fun accountAddresses(): List<String> = bootstrap()?.addresses.orEmpty()
 
-    /** The account's key fingerprint as the server has it now, computed here from the key itself.
+    /** The account's keys as the server has them now, their fingerprints computed here from the key itself.
      *  Never from the cache: after a key change and a new enrollment the cached key would refuse
      *  the right one. Null means couldn't-check. */
-    suspend fun accountFingerprint(): String? = bootstrap(fresh = true)?.let {
-        withContext(Dispatchers.Default) { ownFingerprintFromBootstrap(it) }
+    internal suspend fun accountKeys(): AccountKeys? = bootstrap(fresh = true)?.let {
+        withContext(Dispatchers.Default) { accountKeysFromBootstrap(it) }
     }
 
     /** Why these files can't go to [recipients]; null when they can. The cached rule can be older than a payment
@@ -143,7 +144,7 @@ class ComposePgpController(
     /** What the hosted server says about [addresses], each in its one form ([mailAddress]);
      *  [HostedCheck.NotHosted] without any request. Without a pairing nobody can be asked: during a
      *  reconnect the next account may well be a hosted one. */
-    internal suspend fun hostedCheck(addresses: List<String>): CheckedRecipients {
+    internal suspend fun hostedCheck(addresses: List<String>, sign: Boolean): CheckedRecipients {
         val pairing = withContext(Dispatchers.IO) { pairingProvider() }
             ?: return if (demoModeProvider()) {
                 CheckedRecipients(HostedCheck.NotHosted, org.kysecurity.mail.demo.DemoMode.demoAccount())
@@ -151,17 +152,17 @@ class ComposePgpController(
                 CheckedRecipients(HostedCheck.Unknown)
             }
         val account = pairing.mailAccount()
-        return CheckedRecipients(if (isHosted(pairing.serverUrl)) hostedAnswer(pairing, account, addresses) else HostedCheck.NotHosted, account)
+        return CheckedRecipients(if (isHosted(pairing.serverUrl)) hostedAnswer(pairing, account, addresses, sign) else HostedCheck.NotHosted, account)
     }
 
-    private suspend fun hostedAnswer(pairing: PairingData, account: MailAccount, addresses: List<String>): HostedCheck {
+    private suspend fun hostedAnswer(pairing: PairingData, account: MailAccount, addresses: List<String>, sign: Boolean): HostedCheck {
         val deviceId = pairing.deviceId
         val deviceSecret = pairing.deviceSecret
         if (deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return HostedCheck.Unknown
         val unusable = addresses.filter { mailAddress(it).isEmpty() }
         if (unusable.isNotEmpty()) return HostedCheck.NotAddresses(unusable)
         val asked = addresses.map(::mailAddress).distinctBy { it.lowercase() }
-        return when (val result = recipientKeyClient.check(pairing.serverUrl, deviceId, deviceSecret, asked)) {
+        return when (val result = recipientKeyClient.check(pairing.serverUrl, deviceId, deviceSecret, asked, sign)) {
             // Without the account's own domains the answer can't be checked against them.
             is RecipientKeyResult.Success -> if (result.unanswered.isNotEmpty()) {
                 HostedCheck.Unknown
@@ -189,13 +190,13 @@ class ComposePgpController(
     }
 
     /** A lower bound, never a promise: the send path also runs WKD and keyserver discovery. */
-    suspend fun keylessRecipients(addresses: List<String>): List<String> {
+    suspend fun keylessRecipients(addresses: List<String>, sign: Boolean): List<String> {
         // Same off-main-thread rationale as composeState() above.
         val pairing = withContext(Dispatchers.IO) { pairingProvider() }
         val deviceId = pairing?.deviceId
         val deviceSecret = pairing?.deviceSecret
         if (pairing == null || deviceId.isNullOrBlank() || deviceSecret.isNullOrBlank()) return emptyList()
-        return when (val result = recipientKeyClient.check(pairing.serverUrl, deviceId, deviceSecret, addresses)) {
+        return when (val result = recipientKeyClient.check(pairing.serverUrl, deviceId, deviceSecret, addresses, sign)) {
             is RecipientKeyResult.Success -> result.keyless
             else -> emptyList()
         }

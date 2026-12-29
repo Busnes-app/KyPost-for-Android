@@ -1,6 +1,7 @@
 package org.kysecurity.mail.pgp
 
 import android.content.Context
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.kysecurity.mail.contacts.toDto
@@ -14,20 +15,28 @@ import org.kysecurity.mail.mail.mailAddress
 internal class RoomLocalSignerKeys(private val database: () -> AppDatabase) : LocalSignerKeyLookup {
     constructor(context: Context) : this({ DataRuntime.graph(context.applicationContext).database })
 
-    override suspend fun keysFor(address: String): List<LocalSignerKey> {
-        if (address.isBlank()) return emptyList()
+    override suspend fun keysFor(address: String): List<LocalSignerKey> = keysForAll(listOf(address)).getValue(address)
+
+    /** One transaction: a contact sync that writes meanwhile is seen for every address or for none. */
+    override suspend fun keysForAll(addresses: List<String>): Map<String, List<LocalSignerKey>> {
+        if (addresses.all { it.isBlank() }) return addresses.associateWith { emptyList() }
         return withContext(Dispatchers.IO) {
             val db = database()
-            // pinnedForEmail, never search: search is capped at five name-ordered rows, which let
-            // relay-supplied contacts evict the pin. Exact match in Kotlin, not the SQL LIKE, so a
-            // substring cannot admit a lookalike. Asked for the part before the @ only: the domain
-            // may be written in another way there.
-            val contactKeys = db.contactDao().pinnedForEmail(mailAddress(address).ifEmpty { address.trim() }.substringBeforeLast('@'))
-                .filter { it.hasEmail(address) }
-                .mapNotNull { it.toLocalSignerKey() }
-            // Read-only: revocations reach pins when a contact is saved (ContactSyncRepository).
-            authoritativeKeys(db.recipientPinDao().forAddress(address), contactKeys)
+            db.withTransaction { addresses.associateWith { keysIn(db, it) } }
         }
+    }
+
+    private suspend fun keysIn(db: AppDatabase, address: String): List<LocalSignerKey> {
+        if (address.isBlank()) return emptyList()
+        // pinnedForEmail, never search: search is capped at five name-ordered rows, which let
+        // relay-supplied contacts evict the pin. Exact match in Kotlin, not the SQL LIKE, so a
+        // substring cannot admit a lookalike. Asked for the part before the @ only: the domain
+        // may be written in another way there.
+        val contactKeys = db.contactDao().pinnedForEmail(mailAddress(address).ifEmpty { address.trim() }.substringBeforeLast('@'))
+            .filter { it.hasEmail(address) }
+            .mapNotNull { it.toLocalSignerKey() }
+        // Read-only: revocations reach pins when a contact is saved (ContactSyncRepository).
+        return authoritativeKeys(db.recipientPinDao().forAddress(address), contactKeys)
     }
 }
 

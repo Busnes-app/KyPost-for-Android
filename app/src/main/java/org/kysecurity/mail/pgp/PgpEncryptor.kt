@@ -1,8 +1,10 @@
 package org.kysecurity.mail.pgp
 
+import org.bouncycastle.bcpg.AEADAlgorithmTags
 import org.bouncycastle.bcpg.ArmoredOutputStream
 import org.bouncycastle.bcpg.CompressionAlgorithmTags
 import org.bouncycastle.bcpg.HashAlgorithmTags
+import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
 import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
 import org.bouncycastle.openpgp.PGPCompressedDataGenerator
 import org.bouncycastle.openpgp.PGPEncryptedDataGenerator
@@ -32,6 +34,10 @@ internal sealed class EncryptResult {
     data class Failed(val message: String) : EncryptResult()
 }
 
+/** How a message to a key is written: by the version of its certificate, and whether what encrypts to it
+ *  is post-quantum. One message never mixes versions; see [PgpEncryptor.encrypt]. */
+internal data class KeyProfile(val version: Int, val postQuantum: Boolean)
+
 /** Bc* operators, never Jce*: Android's stripped "BC" JCE provider makes the Jce path differ. */
 internal object PgpEncryptor {
 
@@ -48,7 +54,7 @@ internal object PgpEncryptor {
             runCatching { armor.useArmoredStream(::orderedSecretKeyRings)?.firstOrNull() }.getOrNull()
                 ?: return EncryptResult.Failed("the signing key is unusable")
         }
-        return encrypt(plaintext, recipientPublicKeys, ring)
+        return encrypt(plaintext, recipientPublicKeys, ring, expected = null)
     }
 
     fun encrypt(
@@ -59,6 +65,10 @@ internal object PgpEncryptor {
         /** The one ring that signs, or null to encrypt without signing. Only this ring's own
          *  signing key is considered: a historical member is never a fallback. */
         signingRing: PGPSecretKeyRing?,
+        /** What the caller took every one of these keys for. The key that encrypts is picked here, and one
+         *  that was good a moment ago can have expired since: then another kind may be left. Null only for
+         *  the account's own copies. No default, so that no caller forgets it. */
+        expected: KeyProfile?,
     ): EncryptResult = runCatching {
         if (plaintext.size > MAX_DECRYPTED_PLAINTEXT_BYTES) {
             return EncryptResult.Failed("this message is too large to encrypt")
@@ -72,11 +82,29 @@ internal object PgpEncryptor {
             encryptionKeyOf(armored) ?: return EncryptResult.Failed("a recipient key is unusable")
         }
 
+        if (expected != null && encryptionKeys.any { (primary, key) -> profileOf(primary, key) != expected }) {
+            return EncryptResult.Failed("a recipient key expired just now; try again")
+        }
+
+        // A v6 key takes a v6 PKESK with SEIPDv2, a v4 key a v3 PKESK with SEIPDv1; RFC 9580 lets no
+        // message carry both, and a signature follows its message.
+        val version = encryptionKeys.map { it.first.version }.distinct().singleOrNull()
+            ?: return EncryptResult.Failed("the recipient keys are of different versions")
+        if (signingRing != null && signingRing.publicKey.version != version) {
+            return EncryptResult.Failed("the signing key is of another version than the recipient keys")
+        }
+
         val generator = PGPEncryptedDataGenerator(
             BcPGPDataEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256)
                 // Integrity protection is not optional: PgpDecryptor fails closed on a message
                 // without it, so omitting it would make our own output unreadable by our own reader.
-                .setWithIntegrityPacket(true)
+                .apply {
+                    if (version == 6) {
+                        setWithAEAD(AEADAlgorithmTags.OCB, AEAD_CHUNK_SIZE).setUseV6AEAD()
+                    } else {
+                        setWithIntegrityPacket(true)
+                    }
+                }
                 .setSecureRandom(SecureRandom()),
         )
         encryptionKeys.forEach { generator.addMethod(BcPublicKeyKeyEncryptionMethodGenerator(it.second)) }
@@ -131,6 +159,13 @@ internal object PgpEncryptor {
         out.toString(Charsets.UTF_8.name())
     }.getOrNull()
 
+    /** How [encrypt] writes to this key, or null when it can't. */
+    fun profileOf(armoredPublicKey: String): KeyProfile? = encryptionKeyOf(armoredPublicKey)?.let { (primary, key) -> profileOf(primary, key) }
+
+    private fun profileOf(primary: PGPPublicKey, key: PGPPublicKey) = KeyProfile(primary.version, key.isPostQuantum())
+
+    private fun PGPPublicKey.isPostQuantum(): Boolean = algorithm == PublicKeyAlgorithmTags.MLKEM768_X25519
+
     /** (primary, encryption key): only the subkey encrypts, and the relay-supplied blob is
      *  validated locally before use. */
     private fun encryptionKeyOf(armoredPublicKey: String): Pair<PGPPublicKey, PGPPublicKey>? = runCatching {
@@ -141,12 +176,13 @@ internal object PgpEncryptor {
         ).keyRings.asSequence()
             .flatMap { ring -> ring.publicKeys.asSequence().map { ring.publicKey to it } }
             .filter { (primary, key) ->
-                primary.version == 4 && key.isEncryptionKey && !key.hasRevocation() && !key.hasExpired() &&
+                (primary.version == 4 || primary.version == 6) && key.isEncryptionKey && !key.hasRevocation() && !key.hasExpired() &&
                     !primary.hasRevocation() && !primary.hasExpired() && key.mayEncrypt(primary)
             }
             .filter { (primary, key) -> PgpStrengthPolicy.memberAllowed(primary, key) }
             // Newest, not "last in the serialisation": a ring may carry a rotated-away subkey.
-            .maxByOrNull { it.second.creationTime.time }
+            // Made at the same time, the post-quantum one: the server's choice too.
+            .maxWithOrNull(compareBy({ it.second.creationTime.time }, { it.second.isPostQuantum() }))
     }.getOrNull()
 
     /** Key flags, as [SignerBinding] reads them for signing: `isEncryptionKey` only says the
@@ -172,8 +208,6 @@ internal object PgpEncryptor {
         ring: PGPSecretKeyRing,
         intendedRecipients: List<PGPPublicKey>,
     ): PGPSignatureGenerator? = runCatching {
-        // P3 qualifies reads only. P4 adds the v6 profile and split delivery groups.
-        if (ring.publicKey.version != 4) return null
         val secretKey = ring.secretKeys.asSequence()
             .firstOrNull { it.isSigningKey && !it.publicKey.hasRevocation() && !it.publicKey.hasExpired() }
             ?: return null
@@ -198,4 +232,7 @@ internal object PgpEncryptor {
     }.getOrNull()
 
     private const val BUFFER_BYTES = 1 shl 16
+
+    /** Chunks of 2^(6+6) = 4 KiB. */
+    private const val AEAD_CHUNK_SIZE = 6
 }

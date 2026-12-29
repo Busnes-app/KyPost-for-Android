@@ -215,7 +215,7 @@ class ComposePgpControllerTest {
 
     /** Asked fresh each time and computed from the key, never the cached or claimed value. */
     @Test
-    fun accountFingerprint_isTheServersKeyRightNow() = runBlocking {
+    fun accountKeys_areTheServersRightNow() = runBlocking {
         var status = 200
         var key = TestPgpPrivateKey.ARMORED_PUBLIC
         val callFactory = FakeCallFactory { request ->
@@ -234,13 +234,13 @@ class ComposePgpControllerTest {
         )
 
         controller.composeState()
-        assertEquals(PgpFingerprint.compute(TestPgpPrivateKey.ARMORED_PUBLIC), controller.accountFingerprint())
+        assertEquals(org.kysecurity.mail.pgp.AccountKeys(setOf(PgpFingerprint.compute(TestPgpPrivateKey.ARMORED_PUBLIC)!!)), controller.accountKeys())
         key = TestPgpSecondKey.ARMORED_PUBLIC
-        assertEquals(PgpFingerprint.compute(TestPgpSecondKey.ARMORED_PUBLIC), controller.accountFingerprint())
+        assertEquals(org.kysecurity.mail.pgp.AccountKeys(setOf(PgpFingerprint.compute(TestPgpSecondKey.ARMORED_PUBLIC)!!)), controller.accountKeys())
         key = ""
-        assertNull(controller.accountFingerprint())
+        assertNull(controller.accountKeys())
         status = 503
-        assertNull(controller.accountFingerprint())
+        assertNull(controller.accountKeys())
     }
 
     @Test
@@ -325,7 +325,7 @@ class ComposePgpControllerTest {
 
         assertEquals(
             listOf("b@example.com"),
-            controller.keylessRecipients(listOf("a@example.com", "b@example.com")),
+            controller.keylessRecipients(listOf("a@example.com", "b@example.com"), sign = false),
         )
     }
 
@@ -334,7 +334,7 @@ class ComposePgpControllerTest {
     fun keylessRecipients_isEmptyOnFailure() = runBlocking {
         val controller = controllerWith(recipientStatus = 500, recipientBody = "boom")
 
-        assertTrue(controller.keylessRecipients(listOf("a@example.com")).isEmpty())
+        assertTrue(controller.keylessRecipients(listOf("a@example.com"), sign = false).isEmpty())
     }
 
     @Test
@@ -345,7 +345,7 @@ class ComposePgpControllerTest {
             recipientKeyClient = RecipientKeyClient(callFactory = FakeCallFactory { request -> response(request, "{}", 200) }),
         )
 
-        assertTrue(controller.keylessRecipients(listOf("a@example.com")).isEmpty())
+        assertTrue(controller.keylessRecipients(listOf("a@example.com"), sign = false).isEmpty())
     }
 
     @Test
@@ -405,13 +405,13 @@ class ComposePgpControllerTest {
 
         assertEquals(
             HostedCheck.Known(listOf("key@krotri.example"), listOf("none@krotri.example"), listOf("out@far.example")),
-            controllerWith(recipientBody = body(true), serverUrl = HOSTED).hostedCheck(asked).check,
+            controllerWith(recipientBody = body(true), serverUrl = HOSTED).hostedCheck(asked, sign = false).check,
         )
         assertEquals(
             HostedCheck.Known(listOf("key@krotri.example"), emptyList(), listOf("none@krotri.example", "out@far.example")),
-            controllerWith(recipientBody = body(false), serverUrl = HOSTED).hostedCheck(asked).check,
+            controllerWith(recipientBody = body(false), serverUrl = HOSTED).hostedCheck(asked, sign = false).check,
         )
-        assertEquals(HostedCheck.NotHosted, controllerWith(recipientBody = body(true)).hostedCheck(asked).check)
+        assertEquals(HostedCheck.NotHosted, controllerWith(recipientBody = body(true)).hostedCheck(asked, sign = false).check)
     }
 
     /** A server that calls everyone an outsider changes nothing for our domain and the account's. */
@@ -423,10 +423,10 @@ class ComposePgpControllerTest {
             recipientBody = asked.joinToString(",", """{"results":[""", "]}") { """{"address":"$it","hasKey":false}""" },
             serverUrl = HOSTED,
         )
-        assertEquals(HostedCheck.Known(emptyList(), asked.take(3), asked.drop(3)), controller.hostedCheck(asked).check)
+        assertEquals(HostedCheck.Known(emptyList(), asked.take(3), asked.drop(3)), controller.hostedCheck(asked, sign = false).check)
         // Without the account's addresses the answer can't be checked against them.
         ComposePgpController.resetSessionCache()
-        assertEquals(HostedCheck.Unknown, controllerWith(bootstrapBody = "no", recipientBody = """{"results":[{"address":"d@far.example"}]}""", serverUrl = HOSTED).hostedCheck(listOf("d@far.example")).check)
+        assertEquals(HostedCheck.Unknown, controllerWith(bootstrapBody = "no", recipientBody = """{"results":[{"address":"d@far.example"}]}""", serverUrl = HOSTED).hostedCheck(listOf("d@far.example"), sign = false).check)
     }
 
     /** The lookup, the domain rule and the message all use one form of an address. */
@@ -440,9 +440,9 @@ class ComposePgpControllerTest {
             onLookup = { requests += okio.Buffer().also { body -> it.body!!.writeTo(body) }.readUtf8() },
         )
         val written = listOf("bob@company.example (Bob)", "Bob <\"bob\"@COMPANY.example>", "out@far.example(Out)")
-        assertEquals(HostedCheck.Known(emptyList(), listOf("bob@company.example"), listOf("out@far.example")), controller.hostedCheck(written).check)
-        assertEquals(listOf("""{"addresses":["bob@company.example","out@far.example"]}"""), requests)
-        assertEquals(HostedCheck.NotAddresses(listOf("bob@company.example eve")), controller.hostedCheck(written + "bob@company.example eve").check)
+        assertEquals(HostedCheck.Known(emptyList(), listOf("bob@company.example"), listOf("out@far.example")), controller.hostedCheck(written, sign = false).check)
+        assertEquals(listOf("""{"addresses":["bob@company.example","out@far.example"],"sign":false,"acceptsV6":true}"""), requests)
+        assertEquals(HostedCheck.NotAddresses(listOf("bob@company.example eve")), controller.hostedCheck(written + "bob@company.example eve", sign = false).check)
         assertEquals(1, requests.size, "nobody is looked up while an entry is unusable")
         assertEquals("bob@company.example,out@far.example", oneFormOf(written.joinToString(", ")))
     }
@@ -453,16 +453,16 @@ class ComposePgpControllerTest {
         val nobody = FakeCallFactory { error("no request without a pairing") }
         fun unpaired(demo: Boolean) =
             ComposePgpController({ null }, PgpBootstrapClient(callFactory = nobody), RecipientKeyClient(callFactory = nobody), demoModeProvider = { demo })
-        assertEquals(org.kysecurity.mail.pgp.CheckedRecipients(HostedCheck.Unknown), unpaired(demo = false).hostedCheck(listOf("a@b.example")))
-        assertEquals(HostedCheck.NotHosted, unpaired(demo = true).hostedCheck(listOf("a@b.example")).check)
-        assertEquals(org.kysecurity.mail.demo.DemoMode.demoAccount(), unpaired(demo = true).hostedCheck(listOf("a@b.example")).account)
+        assertEquals(org.kysecurity.mail.pgp.CheckedRecipients(HostedCheck.Unknown), unpaired(demo = false).hostedCheck(listOf("a@b.example"), sign = false))
+        assertEquals(HostedCheck.NotHosted, unpaired(demo = true).hostedCheck(listOf("a@b.example"), sign = false).check)
+        assertEquals(org.kysecurity.mail.demo.DemoMode.demoAccount(), unpaired(demo = true).hostedCheck(listOf("a@b.example"), sign = false).account)
     }
 
     /** An answer holds for the account that was asked, whichever kind of server it is on. */
     @Test
     fun hostedCheck_saysWhoseAnswerItIs() = runBlocking {
         for (server in listOf(HOSTED, testPairing().serverUrl)) {
-            val answer = controllerWith(serverUrl = server).hostedCheck(emptyList())
+            val answer = controllerWith(serverUrl = server).hostedCheck(emptyList(), sign = false)
             assertEquals(org.kysecurity.mail.mail.MailAccount("sub-1", server), answer.account)
         }
     }
@@ -477,10 +477,10 @@ class ComposePgpControllerTest {
             serverUrl = HOSTED,
             mailboxes = mailboxes,
         )
-        for (unread in listOf(null, emptyList<String>())) assertEquals(HostedCheck.Unknown, controller(unread).hostedCheck(asked).check)
+        for (unread in listOf(null, emptyList<String>())) assertEquals(HostedCheck.Unknown, controller(unread).hostedCheck(asked, sign = false).check)
         assertEquals(
             HostedCheck.Known(emptyList(), asked.take(2), asked.drop(2)),
-            controller(listOf("me@company.example", "team@second.example")).hostedCheck(asked).check,
+            controller(listOf("me@company.example", "team@second.example")).hostedCheck(asked, sign = false).check,
         )
     }
 
@@ -489,22 +489,22 @@ class ComposePgpControllerTest {
     fun whatIsCachedBelongsToOneAccount() = runBlocking {
         val asked = listOf("a@second.example")
         val body = """{"results":[{"address":"a@second.example","hasKey":false}]}"""
-        controllerWith(recipientBody = body, serverUrl = HOSTED, mailboxes = listOf("me@second.example")).hostedCheck(asked)
+        controllerWith(recipientBody = body, serverUrl = HOSTED, mailboxes = listOf("me@second.example")).hostedCheck(asked, sign = false)
         val next = controllerWith(
             bootstrapBody = """{"hasIdentity":false,"suggestedUserIDs":["next@far.example"]}""",
             recipientBody = body, serverUrl = HOSTED, mailboxes = listOf("next@far.example"), subscriber = "sub-2",
         )
         assertEquals("next@far.example", next.accountAddress())
-        assertEquals(HostedCheck.Known(emptyList(), emptyList(), asked), next.hostedCheck(asked).check)
+        assertEquals(HostedCheck.Known(emptyList(), emptyList(), asked), next.hostedCheck(asked, sign = false).check)
     }
 
     @Test
     fun hostedCheck_saysWhyItCannotTellWhenItKnows() = runBlocking {
         val asked = listOf("a@krotri.example")
         val limit = """{"code":"key_lookup_limit","error":"later"}"""
-        assertEquals(HostedCheck.LookupLimit, controllerWith(recipientStatus = 429, recipientBody = limit, serverUrl = HOSTED).hostedCheck(asked).check)
-        assertEquals(HostedCheck.Unknown, controllerWith(recipientStatus = 429, recipientBody = "locked out", serverUrl = HOSTED).hostedCheck(asked).check)
-        assertEquals(HostedCheck.TooMany, controllerWith(recipientStatus = 413, recipientBody = "{}", serverUrl = HOSTED).hostedCheck(asked).check)
+        assertEquals(HostedCheck.LookupLimit, controllerWith(recipientStatus = 429, recipientBody = limit, serverUrl = HOSTED).hostedCheck(asked, sign = false).check)
+        assertEquals(HostedCheck.Unknown, controllerWith(recipientStatus = 429, recipientBody = "locked out", serverUrl = HOSTED).hostedCheck(asked, sign = false).check)
+        assertEquals(HostedCheck.TooMany, controllerWith(recipientStatus = 413, recipientBody = "{}", serverUrl = HOSTED).hostedCheck(asked, sign = false).check)
     }
 
     @Test
@@ -517,9 +517,9 @@ class ComposePgpControllerTest {
     @Test
     fun hostedCheck_isUnknownWhenTheLookupFailsOrLeavesSomeoneOut() = runBlocking {
         val failed = controllerWith(recipientStatus = 503, recipientBody = "later", serverUrl = HOSTED)
-        assertEquals(HostedCheck.Unknown, failed.hostedCheck(listOf("a@krotri.example")).check)
+        assertEquals(HostedCheck.Unknown, failed.hostedCheck(listOf("a@krotri.example"), sign = false).check)
         val partial = controllerWith(recipientBody = """{"results":[{"address":"a@krotri.example"}]}""", serverUrl = HOSTED)
-        assertEquals(HostedCheck.Unknown, partial.hostedCheck(listOf("a@krotri.example", "b@krotri.example")).check)
+        assertEquals(HostedCheck.Unknown, partial.hostedCheck(listOf("a@krotri.example", "b@krotri.example"), sign = false).check)
     }
 
     @Test

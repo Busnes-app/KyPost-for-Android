@@ -34,7 +34,7 @@ Nothing below needs configuring. Every row is what the app produces or accepts o
 |---|---|---|
 | TLS, every connection the app opens (relay API, pairing, KyIdentity sign-on, push register/pull, MFA, contacts, mail, OpenPGP payloads, wipe deregistration) | TLS 1.3 and 1.2 only. ECDHE key exchange with AES-GCM or ChaCha20-Poly1305 only (OkHttp `RESTRICTED_TLS`): no CBC, 3DES, RC4, static-RSA key exchange or SHA-1 MAC. Every certificate on the platform-validated path, anchor included, has RSA >= 2048 or EC >= 256 bits; every certificate below the anchor is signed with SHA-256/384/512 (RSA PKCS#1 or ECDSA). Platform trust (system anchors only), hostname checks, and the leaf SPKI pin after pairing all still apply. | `PairingAuthHeaders.kt` (`basePairingClient`), `security/StrongTls.kt`, `res/xml/network_security_config.xml` |
 | KyIdentity sign-on token binding (`kypost-signon-pop/1`) | Ephemeral P-256 key per attempt (software JCA, never stored); its SPKI SHA-256 goes into the ID token via KyAuth, and the relay requires an ECDSA P-256 / SHA-256 signature over the relay origin and the token's SHA-256. | `signon/SignOnProof.kt` |
-| New OpenPGP messages, drafts and Sent copies | AES-256, integrity-protected (SEIPD v1 with MDC), ZIP compression, SHA-256 signatures. Every recipient key and the signing key: RSA >= 2048, or ECDH/ECDSA/EdDSA/X25519/X448/Ed25519/Ed448 >= 224 bits, with a SHA-2/SHA-3 subkey binding. Any weak recipient refuses the whole send. | `pgp/PgpEncryptor.kt`, `pgp/PgpStrengthPolicy.kt` |
+| New OpenPGP messages, drafts and Sent copies | AES-256, ZIP compression, SHA-256 signatures. To v6 keys: SEIPD v2 with OCB in 4 KiB chunks and v6 signatures; to v4 keys: SEIPD v1 with MDC and v4 signatures. One message never mixes the versions. The app encrypts to the newest usable encryption subkey of a recipient's key. Where that is ML-KEM-768+X25519, the message is post-quantum and no classical key can open it; a v6 account signs with ML-DSA-65+Ed25519 when its key is of that kind. A contact verified by a v4 key keeps that key until the new one is verified. Every recipient key and the signing key: RSA >= 2048, or ECDH/ECDSA/EdDSA/X25519/X448/Ed25519/Ed448 >= 224 bits, with a SHA-2/SHA-3 subkey binding. Any weak recipient refuses the whole send. | `pgp/PgpEncryptor.kt`, `pgp/PgpStrengthPolicy.kt` |
 | OpenPGP keys | Not generated on the device. They arrive by enrollment (below); ECDH keys whose KDF is below SHA-256 or whose key wrap is not AES/Camellia do not parse (Bouncy Castle). | `pgp/KeyringImport.kt`, `pgp/PgpKeyring.kt` |
 | Keys of private addresses | Calculated when a message needs one and held in memory only: HKDF-SHA-512 over a 32-byte secret in the key ring, one output per purpose and address. v4: Ed25519 + X25519. v6: ML-DSA-65+Ed25519 + ML-KEM-768+X25519. Used only for decryption, and only when both fingerprints equal those in the account's list. | `pgp/AddressKeys.kt`, `pgp/AddressKeySearch.kt` |
 | OpenPGP signature trust | Only SHA-256/384/512 and SHA3-256/512 signatures from keys meeting the key floor can earn a badge; anything else is shown as **Signature not checked**. | `pgp/PgpDecryptor.kt`, `pgp/SignerBinding.kt` |
@@ -94,14 +94,15 @@ encryption**.
 
 ### OpenPGP's own construction (SHA-1 MDC, CFB, PKCS#1 v1.5)
 
-New messages use SEIPD v1: AES-256 in OpenPGP CFB mode, with a SHA-1 modification detection code,
+A message to a v6 key uses SEIPD v2 (AES-256 in OCB mode). A message to a v4 key uses SEIPD v1:
+AES-256 in OpenPGP CFB mode, with a SHA-1 modification detection code,
 and RSA recipients get the session key with PKCS#1 v1.5 padding. These are fixed by the OpenPGP
 format that recipients support today. RFC 9580's SEIPD v2 (AEAD) is not supported by GnuPG, so
-using it would make mail unreadable for most recipients. The MDC is not a signature: its security
+using it for v4 keys would make mail unreadable for most of their owners. The MDC is not a signature: its security
 does not rest on SHA-1 collision resistance, which is what makes SHA-1 unacceptable for
 signatures. Integrity failures fail closed and zero the plaintext, including thrown AEAD failures during streaming or final verification (`PgpDecryptor.kt`). Bouncy
-Castle's PKCS#1 v1.5 decoding is the library's own. Upgrade path: send SEIPD v2 when every
-recipient key advertises it.
+Castle's PKCS#1 v1.5 decoding is the library's own. Upgrade path: send SEIPD v2 to v4
+keys that advertise it.
 
 ### Android Keystore OAEP (MGF1-SHA-1)
 
@@ -158,8 +159,9 @@ The enrollment-key publication and every enrollment-state report carry
 suite. The server reads an omitted list as v4-only, and the account moves to v6 only once every
 enrolled device reports v6. Each app start restates the state once, silently, on the first
 authenticated sync: an older server accepts the list without storing it, so the device cannot
-know when it has landed. No new enrollment is needed. This is a read-codec claim, never proof of durable enrollment. Classical sending
-remains the default for a dual-active ring; v6 sending waits for P4's profile and split groups.
+know when it has landed. No new enrollment is needed. This is a read-codec claim, never proof of durable enrollment. A send uses a recipient's
+v6 key when the server names one; the Sent copy and drafts use the account's own v6 key only once
+the server says that every enrolled device reads it, else the v4 key.
 A different stored ring is replaced only by a newer one that keeps every key, secret part and
 revocation the device has (`pgp/KeyringSuccession.kt`). QR fingerprints carry all 40 or 64 hex digits.
 

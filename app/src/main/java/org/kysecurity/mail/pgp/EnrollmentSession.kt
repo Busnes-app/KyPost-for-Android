@@ -8,6 +8,13 @@ import org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator
 import org.kysecurity.mail.ProcessScopedState
 import org.kysecurity.mail.ProcessState
 
+/** The account's active signing rings, by OpenPGP version. */
+internal class ActiveSigners(private val byVersion: Map<Int, PGPSecretKeyRing>) {
+    operator fun get(version: Int): PGPSecretKeyRing? = byVersion[version]
+
+    fun isEmpty(): Boolean = byVersion.isEmpty()
+}
+
 /**
  * Holds the opened material for one unlock session: either the legacy armored collection, as a
  * wipeable [CharArray], or one validated complete [PgpKeyring]. Consumers never see the raw
@@ -84,7 +91,7 @@ internal object EnrollmentSession : ProcessScopedState {
     }
 
     /**
-     * The one ring that signs and that self-encryption targets: the explicit active member of a
+     * The ring this device shows as the account's: the explicit active member of a
      * keyring, or the first (current) ring of legacy armor. A null argument means no usable
      * signer, which callers must fail on; a historical member is never substituted.
      */
@@ -92,6 +99,19 @@ internal object EnrollmentSession : ProcessScopedState {
         null -> null
         is Held.Legacy -> block(runCatching { h.armor.useArmoredStream(::orderedSecretKeyRings)?.firstOrNull() }.getOrNull())
         is Held.Keyring -> block(h.ring.active.ring)
+    }
+
+    /** Every ring that may sign, and that the account's own copies may be encrypted to: the active
+     *  members of a keyring, or the first (current) ring of legacy armor. Never a historical one. */
+    fun <T> withSigners(block: (ActiveSigners) -> T): T? = when (val h = held) {
+        null -> null
+        is Held.Legacy -> withSigner { ring -> block(ActiveSigners(listOfNotNull(ring).associateBy { it.publicKey.version })) }
+        is Held.Keyring -> block(
+            ActiveSigners(
+                h.ring.members.filter { it.fingerprint in h.ring.activeFingerprints.values }
+                    .associate { it.ring.publicKey.version to it.ring },
+            ),
+        )
     }
 
     /** Legacy armor only, for the legacy merge. Null when nothing or a keyring is held, so a

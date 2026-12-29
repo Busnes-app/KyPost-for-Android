@@ -129,8 +129,9 @@ private fun parseRing(plaintext: ByteArray, expected: String?): PgpKeyring? = ru
     if (materialGeneration !in 1..MAX_SAFE_GENERATION) return null
 
     if (expected != null && expected !in activeFingerprints.values) return null
-    // Keep classical sending as the default until the P4 delivery-group rollout. A delivery may
-    // bind either active certificate; opening a ring never promotes a historical member.
+    // The v4 one stands for the account where one fingerprint is shown; a send picks by the
+    // recipient's version. A delivery may bind either active certificate; opening a ring never
+    // promotes a historical member.
     val activeFingerprint = activeFingerprints["v4"] ?: activeFingerprints.getValue("v6")
     val inventory = root["keyFingerprints"]?.jsonArray ?: return null
     if (inventory.isEmpty() || inventory.size > MemoryBudget.PGP_KEYRING_FINGERPRINT_COUNT) return null

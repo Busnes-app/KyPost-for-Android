@@ -14,10 +14,20 @@ internal class FakeRecipientKeyResolver(
 ) : RecipientKeyResolver {
     var calls = 0
     var lastAddresses: List<String> = emptyList()
+    val questions = mutableListOf<KeyQuestion>()
 
-    override suspend fun resolve(addresses: List<String>): ResolveResult {
+    /** What the server says when asked without v6; the same answer unless a test sets it. */
+    var withoutV6: ResolveResult? = null
+
+    /** What happens elsewhere while the relay answers this question. */
+    var during: (KeyQuestion) -> Unit = {}
+
+    override suspend fun resolve(question: KeyQuestion): ResolveResult {
+        during(question)
         calls++
-        lastAddresses = addresses
+        questions += question
+        lastAddresses = question.addresses
+        withoutV6?.let { if (!question.acceptsV6) return it }
         return result
     }
 }
@@ -59,10 +69,19 @@ internal fun armorOf(delivery: String): String {
 
 /** Contact keys pinned on this device, keyed by exact address the way `RoomLocalSignerKeys` is. */
 internal class FakePinnedKeys(
-    private val byAddress: Map<String, List<LocalSignerKey>> = emptyMap(),
+    var byAddress: Map<String, List<LocalSignerKey>> = emptyMap(),
 ) : LocalSignerKeyLookup {
     override suspend fun keysFor(address: String): List<LocalSignerKey> =
         byAddress[address.lowercase()].orEmpty()
+
+    /** How often all of a message's keys were read together, and what happens elsewhere before each time. */
+    var snapshots = 0
+    var before: (Int) -> Unit = {}
+
+    override suspend fun keysForAll(addresses: List<String>): Map<String, List<LocalSignerKey>> {
+        before(++snapshots)
+        return super.keysForAll(addresses)
+    }
 }
 
 /** The same primary key with every subkey removed: it fingerprints identically but, the primary
@@ -77,3 +96,10 @@ internal fun strippedOfSubkeys(armoredPublicKey: String): String {
     ArmoredOutputStream(out).use { it.write(stripped.encoded) }
     return out.toString(Charsets.UTF_8.name())
 }
+
+/** For tests that write a message without a sender, which has no expectation of its keys. */
+internal fun PgpEncryptor.encrypt(
+    plaintext: ByteArray,
+    recipientPublicKeys: List<String>,
+    signingRing: org.bouncycastle.openpgp.PGPSecretKeyRing?,
+): EncryptResult = encrypt(plaintext, recipientPublicKeys, signingRing, expected = null)

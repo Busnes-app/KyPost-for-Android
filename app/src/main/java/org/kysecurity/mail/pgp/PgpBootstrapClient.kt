@@ -23,6 +23,10 @@ sealed class PgpBootstrapResult {
         val addresses: List<String> = emptyList(),
         /** The rule for files in outgoing mail; null where the server has none. */
         val outboundFiles: OutboundFiles? = null,
+        /** The account's v6 certificate beside [publicKey]; blank without one. */
+        val publicKeyV6: String = "",
+        /** Every device of the account can read v6 mail, so its own copies may be v6. */
+        val v6Ready: Boolean = false,
     ) : PgpBootstrapResult()
 
     data class Failed(val message: String) : PgpBootstrapResult()
@@ -40,6 +44,8 @@ private data class PgpBootstrapDto(
      *  KyPost-Server#453; an empty array is that relay's real answer, not a reason to fall back. */
     val accountAddresses: List<String>? = null,
     val outboundFiles: OutboundFiles? = null,
+    val publicKeyV6: String = "",
+    val v6Ready: Boolean = false,
 )
 
 class PgpBootstrapClient(
@@ -71,6 +77,8 @@ class PgpBootstrapClient(
             accountAddress = parsed.suggestedUserIDs.firstOrNull().orEmpty(),
             addresses = parsed.accountAddresses ?: parsed.suggestedUserIDs,
             outboundFiles = parsed.outboundFiles,
+            publicKeyV6 = parsed.publicKeyV6,
+            v6Ready = parsed.v6Ready,
         )
     }
 }

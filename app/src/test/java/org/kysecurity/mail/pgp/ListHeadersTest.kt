@@ -155,6 +155,22 @@ class ListHeadersTest {
         assertFalse(ListHeaders.knows(key("1")))
     }
 
+    /** Held up on its way here, a clearing already counts: what the old key opened is not shown. */
+    @Test
+    fun nothingOfTheOldKeyShowsWhileAClearingIsUnderWay() {
+        val before = EnrollmentSession.epoch
+        assertTrue(ListHeaders.put(key("1"), ListHeader("real", null), before))
+        val clearing = Thread { EnrollmentSession.clear() }
+        synchronized(ListHeaders) {
+            clearing.start()
+            val until = System.nanoTime() + 5_000_000_000
+            while (EnrollmentSession.epoch == before && System.nanoTime() < until) Thread.sleep(1)
+            assertFalse(ListHeaders.knows(key("1")))
+            assertNull(ListHeaders.get(key("1")))
+        }
+        clearing.join(5_000)
+    }
+
     @Test
     fun theProcessWideResetForgetsThem() {
         assertTrue(ListHeaders.put(key("1"), ListHeader("real", null), EnrollmentSession.epoch))

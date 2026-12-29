@@ -80,7 +80,7 @@ class EnrollmentKeyringCrashDurabilityTest {
         }
         val ownKey = requireNotNull(EnrollmentSession.withSigner { it?.let { ring -> PgpEncryptor.ownPublicKey(ring) } })
         assertEquals(active, PgpFingerprint.compute(ownKey)!!.replace(" ", ""))
-        val signed = EnrollmentSession.withSigner { PgpEncryptor.encrypt("after restart".toByteArray(), listOf(ownKey), it) }
+        val signed = EnrollmentSession.withSigner { PgpEncryptor.encrypt("after restart".toByteArray(), listOf(ownKey), it, expected = null) }
         assertTrue(signed is EncryptResult.Ok)
 
         assertEquals(emptyList<String>(), vault.destroy())

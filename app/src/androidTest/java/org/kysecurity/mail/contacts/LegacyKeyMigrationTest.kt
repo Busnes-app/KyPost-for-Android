@@ -77,11 +77,11 @@ class LegacyKeyMigrationTest {
                 override suspend fun open(): OpenOutcome = OpenOutcome.Failed("unused").also { onVault() }
                 override fun sealedKind(): VaultRecordKind? = null
             },
-            resolver = { addresses -> ResolveResult.Success(addresses.map { ResolvedRecipientKey(it, discovered, "", "discovered", true) }) },
+            resolver = { (addresses) -> ResolveResult.Success(addresses.map { ResolvedRecipientKey(it, discovered, "", "discovered", true) }) },
             transport = { message -> sent += message; MailOutcome.Success(MailSendOutcome(true, "")) },
             localKeys = RoomLocalSignerKeys { database },
             accountAddress = "me@example.invalid",
-            accountFingerprint = { "unused" },
+            accountKeys = { org.kysecurity.mail.pgp.AccountKeys(setOf("unused")) },
         )
 
     @Test
