@@ -11,6 +11,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -63,6 +64,17 @@ class ComposeFileRuleTest {
     }
 
     @Test
+    fun beforeAPaymentDriveIsNotSuggested() {
+        compose(allowed = true, to = "bob@outside.test", granted = true).use { scenario ->
+            scenario.attachAndSend()
+            val text = scenario.dialogText()
+            assertEquals(context.getString(R.string.compose_files_outside_granted, "bob@outside.test"), text)
+            assertFalse("Drive is suggested", BuildConfig.BRAND_DRIVE_NAME in text.orEmpty())
+        }
+        assertTrue("sent anyway", source.sends.isEmpty())
+    }
+
+    @Test
     fun aFileForAColleagueIsSent() {
         compose(allowed = true, to = "ann@example.test").use { scenario ->
             scenario.attachAndSend()
@@ -79,9 +91,9 @@ class ComposeFileRuleTest {
         }
     }
 
-    private fun compose(allowed: Boolean, to: String): ActivityScenario<ComposeActivity> {
+    private fun compose(allowed: Boolean, to: String, granted: Boolean = false): ActivityScenario<ComposeActivity> {
         ComposeActivity.pgpControllerForTest = controllerAnswering(
-            """{"hasIdentity":false,"outboundFiles":{"localDomains":["example.test"],"allowed":$allowed}}""",
+            """{"hasIdentity":false,"outboundFiles":{"localDomains":["example.test"],"allowed":$allowed,"granted":$granted}}""",
         )
         val intent = ComposeActivity.internalIntent(context)
             .putExtra(ComposeActivity.EXTRA_TO, to)

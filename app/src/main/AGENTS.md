@@ -282,7 +282,8 @@ Owns production Android app code and resources.
   `ComposePgpController.fileRefusal` for the finished draft, before anything is encrypted, and every later re-send
   uses that same draft. `filesInText` counts `data:` addresses in the text as files. Keep both the same as the web
   app's `outboundFilesRefusal` and `filesInText` (`frontend/src/app/compose.ts`), words included. The rule is asked
-  again for each message with files; the cached one counts only when the server doesn't answer.
+  again for each message with files; the cached one counts only when the server doesn't answer. `granted` (#1209) means
+  outside mail before a payment: the refusal then doesn't suggest Drive, whose public links are closed too.
 - Scheduled send (KyPost-Server #388) is offered only where this device holds the key
   (`clientSideAccount`): its fallback copy for Drafts is encrypted here, to the account's own key,
   and server-held keys get no new features. Compose's overflow "Schedule send" asks `pickWhen`

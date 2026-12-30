@@ -149,11 +149,12 @@ class ComposePgpControllerTest {
     @Test
     fun theFileRuleIsAskedAgainForAMessageWithFiles() = runBlocking {
         var allowed = false
+        var granted = ""
         var online = true
         var calls = 0
         val callFactory = FakeCallFactory { request ->
             calls++
-            val body = """{"hasIdentity":false,"outboundFiles":{"localDomains":["example.test"],"allowed":$allowed}}"""
+            val body = """{"hasIdentity":false,"outboundFiles":{"localDomains":["example.test"],"allowed":$allowed$granted}}"""
             if (online) response(request, body, 200) else response(request, "unavailable", 503)
         }
         val controller = ComposePgpController(
@@ -177,6 +178,13 @@ class ComposePgpControllerTest {
             FileRefusal.Outside(listOf("bob@outside.test")),
             controller.fileRefusal(inside + "bob@outside.test", files = 1),
             "without an answer the last known rule counts",
+        )
+
+        online = true
+        granted = ""","granted":true"""
+        assertEquals(
+            FileRefusal.Outside(listOf("bob@outside.test"), granted = true),
+            controller.fileRefusal(listOf("bob@outside.test"), files = 1),
         )
     }
 

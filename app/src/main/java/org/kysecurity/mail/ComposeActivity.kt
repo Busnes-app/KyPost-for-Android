@@ -1577,8 +1577,10 @@ class ComposeActivity : LockedActivity() {
     private fun explainFileRefusal(refusal: FileRefusal) {
         val message = when (refusal) {
             FileRefusal.NotYet -> getString(R.string.compose_files_not_yet)
-            is FileRefusal.Outside ->
-                getString(R.string.compose_files_outside, refusal.addresses.joinToString(", "), BuildConfig.BRAND_DRIVE_NAME)
+            is FileRefusal.Outside -> refusal.addresses.joinToString(", ").let { outside ->
+                if (refusal.granted) getString(R.string.compose_files_outside_granted, outside)
+                else getString(R.string.compose_files_outside, outside, BuildConfig.BRAND_DRIVE_NAME)
+            }
         }
         // FLAG_SECURE: it names recipients.
         activeDialog = AlertDialog.Builder(this)

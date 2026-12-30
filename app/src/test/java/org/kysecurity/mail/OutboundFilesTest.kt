@@ -30,6 +30,14 @@ class OutboundFilesTest {
     }
 
     @Test
+    fun outsideMailBeforeAPaymentIsPartOfTheAnswer() {
+        val granted = rule.copy(granted = true)
+        assertNull(fileRefusal(granted, listOf("ann@example.test"), 1))
+        assertEquals(FileRefusal.Outside(listOf("bob@outside.test"), granted = true), fileRefusal(granted, listOf("bob@outside.test"), 1))
+        assertEquals(FileRefusal.NotYet, fileRefusal(granted.copy(allowed = false), listOf("bob@outside.test"), 1))
+    }
+
+    @Test
     fun beforeFilesAreAllowedNobodyGetsOne() {
         assertEquals(FileRefusal.NotYet, fileRefusal(rule.copy(allowed = false), listOf("ann@example.test"), 1))
     }
