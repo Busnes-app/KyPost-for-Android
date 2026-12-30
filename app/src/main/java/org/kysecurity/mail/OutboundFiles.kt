@@ -4,16 +4,22 @@ import kotlinx.serialization.Serializable
 import org.jsoup.Jsoup
 
 /** The server's rule for files in outgoing mail (`outboundFiles` in `GET /api/pgp/bootstrap`,
- *  KyPost-Server #1063). A server without the rule leaves the field out. An incomplete one allows nothing. */
+ *  KyPost-Server #1063). A server without the rule leaves the field out. An incomplete one allows nothing.
+ *  [granted] means outside mail before a payment (#1209): Drive's public links are closed then too. */
 @Serializable
-data class OutboundFiles(val localDomains: List<String> = emptyList(), val allowed: Boolean = false)
+data class OutboundFiles(
+    val localDomains: List<String> = emptyList(),
+    val allowed: Boolean = false,
+    val granted: Boolean = false,
+)
 
 sealed interface FileRefusal {
     /** The account can't send files to anybody yet. */
     data object NotYet : FileRefusal
 
-    /** Files stay inside the organization; these recipients are outside it. */
-    data class Outside(val addresses: List<String>) : FileRefusal
+    /** Files stay inside the organization; these recipients are outside it. Drive can share them instead,
+     *  unless the account is [granted] outside mail before a payment. */
+    data class Outside(val addresses: List<String>, val granted: Boolean = false) : FileRefusal
 }
 
 /** Why this many files can't go to [recipients], or null when they can. The web app decides the same way
@@ -23,7 +29,7 @@ fun fileRefusal(rule: OutboundFiles?, recipients: List<String>, files: Int): Fil
     if (!rule.allowed) return FileRefusal.NotYet
     val local = rule.localDomains.map { it.lowercase() }.toSet()
     val outside = recipients.filter { it.substringAfterLast('@').lowercase() !in local }
-    return if (outside.isEmpty()) null else FileRefusal.Outside(outside)
+    return if (outside.isEmpty()) null else FileRefusal.Outside(outside, rule.granted)
 }
 
 /** Attributes that are words, never an address. */

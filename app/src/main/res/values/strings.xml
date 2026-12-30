@@ -137,6 +137,8 @@
     <string name="compose_files_not_yet">New accounts can\'t send files until 7 days after their first payment.</string>
     <!-- 1: recipients, 2: the Drive app's name -->
     <string name="compose_files_outside">Files can\'t be sent to outside recipients (%1$s). Remove them and share them with %2$s instead.</string>
+    <!-- 1: recipients. Drive's public links are closed in the free months, so it is not suggested. -->
+    <string name="compose_files_outside_granted">Files can\'t be sent to outside recipients (%1$s) during your free months. Remove them.</string>
     <string name="compose_attachment_unreadable">Couldn\'t read %1$s</string>
     <string name="email_attachments">Attachments</string>
     <string name="email_images_blocked_message">Images are blocked to protect your privacy.</string>
