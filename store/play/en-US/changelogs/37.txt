@@ -1,0 +1,5 @@
+• Encrypted mail now encrypts to post-quantum and OpenPGP v6 recipient keys.
+• Once unlocked, the message list shows real subjects and sender names for encrypted messages.
+• UnifiedPush notifications and test notifications work in non-Google builds.
+• Masked addresses never leak your real address or signature in replies and forwards.
+• Fixed sign-in after unpairing and improved HTML mail display in dark mode.
