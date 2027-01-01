@@ -74,15 +74,15 @@ biometric = "1.4.0"
 workRuntime = "2.12.0"
 lifecycleProcess = "2.11.0"
 room = "2.8.5"
-sqlcipher = "4.21.0"
-ksp = "2.3.15"
+sqlcipher = "4.22.0"
+ksp = "2.3.16"
 bouncyCastlePgp = "1.87"
 # GHSA-65r4-943x-97jj (CVE-2026-75140, XmlTreeBuilder memory exhaustion) affects < 1.23.2.
 # 1.23.2 and later parse `</p>` inside <svg> as browsers do. That left QuotedHtmlSanitizer
 # output inert but not a whitespace fixed point while it pretty-printed; it no longer does
 # (Run4SanitizerMxssProbeTest.everyOutputIsStableUnderReSanitization).
 jsoup = "1.24.1"
-zxingCore = "3.5.4"
+zxingCore = "3.6.0"
 zxingEmbedded = "4.3.0"
 richHtmlEditor = "1.1.0"
 unifiedPush = "3.3.6"
