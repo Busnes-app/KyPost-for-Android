@@ -1,6 +1,6 @@
 # Krotri Mail Android — Play Data safety draft
 
-For `org.kysecurity.mail`, Krotri Play 0.6.1.2 (36). This is a review worksheet. Confirm the answers against the signed bundle, hosted configuration, current Firebase disclosures and actual retention practices before submission.
+For `org.kysecurity.mail`, Krotri Play 0.6.1.3 (37). This is a review worksheet. Confirm the answers against the signed bundle, hosted configuration, current Firebase disclosures and actual retention practices before submission.
 
 ## Play Console answers to review
 
